@@ -54,6 +54,12 @@ try {
         throw "Godot 4 binary not found. Set GODOT_BIN or add godot to PATH."
     }
 
+    if (-not (Test-Path (Join-Path $RepoRoot ".godot/global_script_class_cache.cfg"))) {
+        Write-Host "==> First run in this checkout: importing assets"
+        & $GodotBin --headless --import --path $RepoRoot
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
     Write-Host "==> [5/6] Godot headless project load ($GodotBin)"
     & $GodotBin --headless --quit --path $RepoRoot
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

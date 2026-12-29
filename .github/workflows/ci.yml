@@ -57,10 +57,18 @@ jobs:
           unzip -q /tmp/godot.zip -d ~/.cache/godot-${GODOT_VERSION}
           chmod +x ~/.cache/godot-${GODOT_VERSION}/Godot_v${GODOT_VERSION}-stable_linux.x86_64
           rm -f /tmp/godot.zip
+      # A fresh checkout has no .godot/ cache, so global classes and models are unknown until this runs.
+      - name: Import assets and register script classes
+        run: |
+          GODOT_BIN="$HOME/.cache/godot-${GODOT_VERSION}/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          "$GODOT_BIN" --headless --import --path .
+      # Godot exits 0 even when scripts fail to parse, so the log is checked too.
       - name: Headless project & scene validation
         run: |
           GODOT_BIN="$HOME/.cache/godot-${GODOT_VERSION}/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
-          "$GODOT_BIN" --headless --quit --path .
+          set -o pipefail
+          "$GODOT_BIN" --headless --quit --path . 2>&1 | tee /tmp/load.log
+          if grep -q "SCRIPT ERROR" /tmp/load.log; then exit 1; fi
       - name: Authoritative simulation & GOAP invariant suite
         run: |
           GODOT_BIN="$HOME/.cache/godot-${GODOT_VERSION}/Godot_v${GODOT_VERSION}-stable_linux.x86_64"

@@ -33,6 +33,11 @@ if [[ -z "$GODOT_BIN" ]]; then
   fi
 fi
 
+if [[ ! -f "$REPO_ROOT/.godot/global_script_class_cache.cfg" ]]; then
+  echo "==> First run in this checkout: importing assets"
+  "$GODOT_BIN" --headless --import --path "$REPO_ROOT"
+fi
+
 echo "==> [5/6] Godot headless project load ($GODOT_BIN)"
 "$GODOT_BIN" --headless --quit --path "$REPO_ROOT"
 
