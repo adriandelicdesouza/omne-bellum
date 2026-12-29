@@ -16,7 +16,9 @@
 - **AI & Saves:** Full GOAP squad/soldier planner + SQLite campaign saves + JSON era/mod packs
 - **Asset Pipeline:** AI-generated 3D meshes & PBR textures standardized in Blender + procedural triplanar mud/grass/concrete shaders & dynamic weather/wetness
 - **Camera:** First-person default with optional third-person toggle in vehicles/field
-- **Lead Era (Vertical Slice):** WW2 (wooden dugout HQ, grease-pencil map, field phone, iron sights, trenches, field artillery)
+- **HUD & Medical:** Ultra-minimal diegetic field HUD + adaptable medical realism (basic bandage → elaborate trauma/evac)
+- **World Cycle:** Dynamic weather & full 24h day/night cycle (+ optional seasonal drift across multi-week wars)
+- **Lead Era (Vertical Slice):** WW2 — wet autumn Normandy hedgerow/farmland (wooden dugout HQ, grease-pencil map, field phone, iron sights, trenches, field artillery)
 - **Permadeath Rule:** Commander-Bound (swapped soldiers die permanently; only HQ Commander death ends the war)
 - **Victory / Defeat:** Dynamic Theater Control + Exhaustion (enemy capital falls OR army manpower/morale breaks)
 - **Visual Style:** *Ravenfield*-style clean low-poly models + realistic muted palettes, lighting, and heavy VFX

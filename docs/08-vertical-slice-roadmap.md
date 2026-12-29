@@ -4,7 +4,8 @@
 **Goal:** Prove the **HQ Dugout ↔ Field Infantry ↔ Logistics ↔ Artillery** loop, slow-paced tension, and distant accurate audio in the smallest shippable **Godot 4** build.
 
 - **Era:** WW2 only.
-- **Map:** 1 contested sector (~2km × 2km): 1 village, 1 treeline ridge, 1 dirt supply highway.
+- **Biome:** **Wet autumn Normandy hedgerow/farmland** (mud roads, sunken lanes, church village, treeline ridge) with **dynamic weather and full 24h day/night cycle**.
+- **Map:** 1 contested sector (~2km × 2km).
 - **Sites:** 1 Player Dugout HQ (Map Table + Field Phone/Radio Desk + Bunk), 1 Backline Depot, 1 Forward Depot, 1 Enemy Outpost.
 - **Units:** 2 friendly squads (6 AI each), 1 logistics truck, 1 field artillery piece, 2 enemy squads.
 

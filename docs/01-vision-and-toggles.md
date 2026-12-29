@@ -23,6 +23,8 @@ You live inside an active, persistent war with **no disembodied god-eye camera**
 | **Offline Persistence** | Classic save/load; war only ticks in-session. | War advances using real-world elapsed time between sessions (safe-cap 24–72h). Opens with a **Morning Sitrep**. |
 | **Permadeath** | Commander death respawns/replaces HQ persona. | **Commander-Bound:** Swapped frontline soldiers die permanently and snap you back to HQ; dying as your HQ Commander ends the war. |
 | **Human Layer** | Pure tactical/logistics sandbox; bunk is a simple time-skip. | Enables fatigue/sleep, soldier identities, family profiles, procedural letters home, and morale feedback. |
+| **Medical Realism** | **Basic:** Single bandage stabilizes and restores combat effectiveness. | **Adaptable Spectrum:** Scales up to bleeding, tourniquets, limb penalties, field-medic stabilization, and evac for severe trauma. |
+| **Seasonal Drift** | Locked to chosen biome season. | Gradual seasonal transitions across multi-week campaigns (e.g., autumn rain/mud → winter frost/snow). |
 
 ## War Victory & Defeat Conditions
 **Dynamic Theater Control + Exhaustion:** A campaign ends when either side loses its **theater capital/HQ stronghold**, **OR** collapses from **manpower and morale exhaustion** (unable to sustain frontline regiments).

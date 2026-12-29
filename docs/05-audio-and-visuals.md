@@ -2,7 +2,8 @@
 
 ## Visual Direction: Ravenfield-Poly + Realistic Atmosphere
 - **Geometry:** Clean, readable low-poly silhouettes inspired by *Ravenfield*—keeps draw distances large, destructible trench meshes cheap, and multi-era asset production realistic for a small team/solo dev.
-- **Color & Lighting:** Grounded, muted military palettes (mud, wet olive, slate, overcast sky, winter dust) with strong directional sun/fog, dynamic weather, and time-of-day shifts.
+- **Color & Lighting:** Grounded, muted military palettes (mud, wet olive, slate, overcast sky, winter dust) with **dynamic weather and a full 24h day/night cycle** (dark tense nights where flares and muzzle flashes pop) plus optional **seasonal drift** over multi-week campaigns.
+- **Field HUD:** **Ultra-minimal & diegetic**—no permanent minimap or arcade clutter. Check compass/pocket watch/map physically, perform physical magazine checks, and read fire intensity through subtle suppression vignettes.
 - **VFX Weight:** Crisp muzzle flashes, tracer arcs, lingering volumetric smoke, dirt plumes, mud kickup, and lingering battlefield debris make simple geometry feel serious and tense.
 
 ## Audio Direction: Distant Physically Accurate Soundscape
@@ -13,3 +14,4 @@ Audio is a **primary gameplay & mood pillar**, not decorative background noise.
 3. **Interior / Terrain Occlusion:** Dugouts, canvas tents, basements, and trenches apply dynamic low-pass reverb and muffled earth vibration when shells land nearby. Opening the HQ door instantly reveals the crisp exterior soundscape.
 4. **Live Tier 2 Ambient Events:** Off-screen Tier 2 firefights and barrages emit real directional sound events weighted by range, caliber, and terrain—you *hear* a sector heating up before the radio desk reports it.
 5. **Radio & Comms Presentation:** Filtered radio text log + era-appropriate audio cues (field-phone ring, analog static click, digital chime, whistle) + short procedural voice barks—atmospheric without drowning the player in chatter.
+6. **Audio Asset Pipeline:** **Layered Foley + CC0/Library recordings + procedural Godot DSP** (distance low-pass filtering, ~343 m/s propagation delay queues, and interior dugout/bunker reverb).
