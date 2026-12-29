@@ -61,6 +61,8 @@ static func wrapped(b: Button) -> Button:
 ## Pick-list entry: a line of type with its number key, underlined when chosen.
 static func pick(slot: int, text: String, callback: Callable, enabled: bool = true, chosen: bool = false) -> Button:
 	var b := Button.new()
+	# Desk sheets are written again twice a second. Waiting for the release would lose a click whenever that falls in between.
+	b.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	b.text = "%d  %s" % [slot, text] if slot > 0 else KeyBindings.shown(text)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = Control.FOCUS_NONE

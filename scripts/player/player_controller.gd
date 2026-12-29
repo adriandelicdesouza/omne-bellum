@@ -432,7 +432,15 @@ func _process(delta: float) -> void:
 	var p := global_position
 	GameState.set_inside_hq(_kind() == "infantry" and absf(p.x) < 5.0 and absf(p.z) < 4.0 and p.y < 3.5)
 
+var _trigger_body: String = ""
+var _trigger_free: bool = false # the click that picked this man at the radio mustn't fire his rifle
+
 func _process_infantry(delta: float, jolt: Vector3) -> void:
+	if SectorSim.possessed_entity_id != _trigger_body or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_trigger_body = SectorSim.possessed_entity_id
+		_trigger_free = false
+	elif not Input.is_action_pressed("fire_weapon"):
+		_trigger_free = true
 	var ent := _entity()
 	_lean = lerpf(_lean, Input.get_action_strength("lean_right") - Input.get_action_strength("lean_left") if can_act() else 0.0, 1.0 - exp(-9.0 * delta))
 	_eye = lerpf(_eye, EYE_HEIGHT[_stance], 1.0 - exp(-9.0 * delta))
@@ -450,7 +458,7 @@ func _process_infantry(delta: float, jolt: Vector3) -> void:
 	var ready := can_act() and not GameState.is_inside_hq and not _carrying() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	weapon.tick(delta, ent, {
 		"aim": ready and Input.is_action_pressed("aim"),
-		"trigger": ready and Input.is_action_pressed("fire_weapon"),
+		"trigger": ready and _trigger_free and Input.is_action_pressed("fire_weapon"),
 		"reload": ready and _reload_pressed,
 		"sprinting": _is_sprinting(held) and _speed > 3.0,
 		"digging": bool(ent.get("digging", false)),
