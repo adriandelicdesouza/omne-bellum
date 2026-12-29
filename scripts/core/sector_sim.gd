@@ -61,6 +61,7 @@ const OBSERVE_SPLASH_M: float = 330.0
 const SMOKE_SEC: float = 45.0
 const CONTACT_MEMORY_CLOCK_SEC: float = 3600.0 * 1.5
 const CAPTURE_SEC: float = 40.0
+const MAX_STEP_SEC: float = 0.25
 const CAPTURE_MEN: int = 3
 const START_RESERVES: Dictionary = {"friendly": 10, "enemy": 12}
 const START_MORTAR_BOMBS: int = 36
@@ -479,7 +480,10 @@ func _process(delta: float) -> void:
 	var scaled_delta := delta * GameState.time_speed
 	if scaled_delta <= 0.0 or in_transit or stands_still():
 		return
-	step_simulation(scaled_delta)
+	while scaled_delta > 0.0 and not stands_still(): # a slow frame at 4x must not become one long step
+		var step := minf(scaled_delta, MAX_STEP_SEC)
+		step_simulation(step)
+		scaled_delta -= step
 
 ## Deterministic simulation step (callable directly in headless unit tests).
 func step_simulation(scaled_delta: float) -> void:

@@ -21,6 +21,7 @@ func run(t: SceneTree) -> void:
 	_test_tally_saved(t)
 	_test_war_over(t)
 	_test_guide(t)
+	_test_stations(t)
 	_test_keys(t)
 	_test_credits(t)
 	await _test_held_sound(t)
@@ -250,6 +251,17 @@ func _test_guide(t: SceneTree) -> void:
 	note.free()
 	UserSettings.values = kept
 	t.check(not FileAccess.file_exists(path), "the test wrote no settings")
+
+func _test_stations(t: SceneTree) -> void:
+	var table := InteractableStation.new()
+	t.root.add_child(table)
+	table.global_position = Vector3(0.0, 0.55, 0.0)
+	var level := Vector3(0.0, 0.0, -1.0)
+	t.check(InteractableStation.faced_from(Vector3(0.0, 1.65, 2.0), level, [table]) == table, "a man at the table needn't look down to use it")
+	t.check(InteractableStation.faced_from(Vector3(0.0, 1.65, 2.0), -level, [table]) == null, "but he has to face it")
+	t.check(InteractableStation.faced_from(Vector3(0.0, 1.65, 3.0), level, [table]) == null, "and stand near it")
+	t.root.remove_child(table)
+	table.free()
 
 func _test_keys(t: SceneTree) -> void:
 	PlayerInput.register()

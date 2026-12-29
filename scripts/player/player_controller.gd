@@ -293,6 +293,9 @@ func _update_target() -> void:
 			if col is InteractableStation and SectorSim.possessed_entity_id != "hq_commander":
 				return # the desks belong to the Commander
 			_target = col
+	if _target == null and SectorSim.possessed_entity_id == "hq_commander" and GameState.current_mode == GameState.Mode.HQ_ON_FOOT:
+		var eye: Camera3D = $Head/FPCamera
+		_target = InteractableStation.faced_from(eye.global_position, -eye.global_basis.z, get_tree().get_nodes_in_group("stations"))
 
 func get_interact_prompt() -> String:
 	if not can_act() or menu_open:
