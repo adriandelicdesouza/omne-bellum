@@ -17,6 +17,8 @@ const SHOT_KINDS: Array[String] = ["rifle", "mg_burst", "crack", "crack_burst"]
 const BURST_GAP_SEC: float = 0.115 # assumption: about 520 rounds a minute
 const WORLD_VOICES: int = 32
 
+const RAIN_LEVEL: float = 0.06 # assumption: just enough to tell that it rains
+
 ## kind -> takes -> one stream per cutoff. Several takes keep repeated shots from sounding copied.
 var _streams: Dictionary = {}
 var _voices: Array[AudioStreamPlayer3D] = []
@@ -44,7 +46,7 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_local.append(p)
-	for loop_name in ["rain", "wind", "engine", "buzz", "rotor"]:
+	for loop_name in ["rain", "engine", "buzz", "rotor"]:
 		var p := AudioStreamPlayer.new()
 		p.volume_db = -80.0
 		add_child(p)
@@ -71,14 +73,13 @@ func _process(delta: float) -> void:
 	hold_still(GameState.time_speed <= 0.0 or SectorSim.stands_still())
 	var rain := WeatherModel.rain(GameState.sim_seconds)
 	var inside := GameState.is_inside_hq
-	_fade("rain", rain * (0.10 if inside else 0.42), delta)
-	_fade("wind", (0.04 if inside else 0.10 + 0.10 * rain), delta)
+	_fade("rain", rain * (0.0 if inside else RAIN_LEVEL), delta) # dry air is silent: a steady wash only hides the battle
 	_fade("engine", _engine_level(), delta)
 	_fade("buzz", _flight_level(["recon", "strike"], 0.42, 0.045), delta)
 	_fade("rotor", _flight_level(["lift"], 0.75, 0.012), delta)
 
 ## While the clock stands still so does the battlefield: what is already sounding stops where it is and
-## goes on with the clock (D4). Wind, rain and the player's own hands belong to the room and carry on.
+## goes on with the clock (D4). Rain and the player's own hands belong to the room and carry on.
 func hold_still(held: bool) -> void:
 	if held:
 		for v in _voices: # every frame, because a voice only begins to sound the frame after play()
@@ -249,8 +250,7 @@ func _synthesize_all() -> void:
 	out["cloth"] = [[_wav(_squelch(rng, 0.7, 2600.0), 0.35, false)]]
 	out["paper"] = [[_wav(_squelch(rng, 0.35, 5200.0), 0.35, false)]]
 	out["radio"] = [[_wav(_squelch(rng, 0.5, 3600.0), 0.3, false)]]
-	out["rain"] = [[_wav(_noise_loop(rng, 2.5, 5200.0, 600.0), 0.5, true)]]
-	out["wind"] = [[_wav(_noise_loop(rng, 4.0, 320.0, 60.0), 0.8, true)]]
+	out["rain"] = [[_wav(_noise_loop(rng, 2.5, 2400.0, 300.0), 0.5, true)]]
 	out["engine"] = [[_wav(_engine(rng), 0.6, true)]]
 	out["buzz"] = [[_wav(_buzz(rng), 0.5, true)]]
 	out["rotor"] = [[_wav(_rotor(rng), 0.85, true)]]

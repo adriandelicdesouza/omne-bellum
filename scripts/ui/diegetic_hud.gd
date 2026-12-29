@@ -557,7 +557,7 @@ func _show_orders() -> void:
 		strengths.append(WarWords.squad(id))
 	if SectorSim.squad_reports.is_empty():
 		if SectorSim.base.active:
-			_card_box.add_child(PaperKit.label(("You have %d men and no units. Decide at the personnel desk who fights, who builds and who carries. " % SectorSim.count_fit("friendly") if names.is_empty() else "%s formed. " % (" and ".join(names) + (" is" if names.size() == 1 else " are"))) + "Nobody can tell us how many of the enemy there are, where they lie or what they mean to do. Send men to look, and expect to be found.", 15))
+			_card_box.add_child(PaperKit.label((_nobody_words() if SectorSim.count_fit("friendly") == 0 else "You have %d men and no units. Decide at the personnel desk who fights, who builds and who carries. " % SectorSim.count_fit("friendly") if names.is_empty() else "%s formed. " % (" and ".join(names) + (" is" if names.size() == 1 else " are"))) + "Nobody can tell us how many of the enemy there are, where they lie or what they mean to do. Send men to look, and expect to be found.", 15))
 		else:
 			_card_box.add_child(PaperKit.label("%s hold the line on the ridge, %.0f m east. Two enemy squads face them. Expect them to probe us within minutes." % [" and ".join(names), snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
 	else:
@@ -569,11 +569,18 @@ func _show_orders() -> void:
 			_card_box.add_child(PaperKit.label("Being built: %s." % ", ".join(sites.slice(0, 4).map(func(b: Dictionary) -> String: return "%s (%s)" % [String(b["label"]).to_lower(), MapTableView.state_of(b)])), 14))
 	if SectorSim.theatre != null:
 		_card_box.add_child(PaperKit.label("The war is won when %s, their capital, falls, or when their army has no men and no heart left. It is lost the same way. %s" % [SectorSim.theatre.sectors[TheatreSim.sector_id(SectorSim.theatre.cols - 1, SectorSim.theatre.capital_row)]["name"], WarWords.ground()], 15))
-		for id in SectorSim.theatre.contested_ids():
-			if id != SectorSim.theatre.active_id:
-				_card_box.add_child(PaperKit.label(WarWords.front(id) + ".", 14))
+		var others := SectorSim.theatre.fronts_near(_our_row()).filter(func(id: String) -> bool: return id != SectorSim.theatre.active_id)
+		for id in others.slice(0, FRONTS_TOLD):
+			_card_box.add_child(PaperKit.label(WarWords.front(id) + ".", 14))
+		if others.size() > FRONTS_TOLD:
+			_card_box.add_child(PaperKit.label("%d more fronts are on the theatre sheet of the map table." % (others.size() - FRONTS_TOLD), 14, PaperKit.FADED))
 	_card_box.add_child(PaperKit.label("%s %d crates of ammunition. When %s dry, the line stops shooting.%s" % ["Our dumps have" if SectorSim.base.active else "The Forward Depot has", SectorSim.base.near_ammo(), "they run" if SectorSim.base.active else "it runs", "" if SectorSim.supply.enabled else " No supply runs are ordered."], 14, PaperKit.RED if SectorSim.base.near_ammo() < (5 if SectorSim.base.active else 15) else PaperKit.INK))
 	_card_box.add_child(PaperKit.label("[F] Put it down      [O] Read it again      [F1] Controls", 13, PaperKit.FADED))
+
+## An army that came without a single man still has a camp, and may be sent some.
+func _nobody_words() -> String:
+	var problem: String = SectorSim.base.recruit_problem()
+	return "You have no men yet. %s " % (problem if not problem.is_empty() else "Recruits are on their way and should be here within a few hours.")
 
 ## D6: opens after time away, before anything else can be touched.
 func _show_sitrep(report: Dictionary) -> void:
@@ -601,7 +608,16 @@ func _show_controls() -> void:
 	_card_box.add_child(grid)
 	_card_box.add_child(PaperKit.label("[F] Close", 13, PaperKit.FADED))
 
-func _on_decided(result: String, reason: String) -> void:
+const FRONTS_TOLD: int = 3
+const PLACES_SHOWN: int = 6 # with "More places" they keep to the number keys and to the sheet (D16)
+
+func _our_row() -> int:
+	var th := SectorSim.theatre
+	if th.sectors.has(th.active_id):
+		return int(th.sectors[th.active_id]["row"])
+	return th.left_row if th.left_row >= 0 else th.capital_row
+
+func _on_decided(result: String, reason: String, from: int = 0) -> void:
 	if _map.visible or _radio.visible or _bunk.visible or _board.visible or _desk.visible:
 		GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
 	_open_card("end")
@@ -620,14 +636,18 @@ func _on_decided(result: String, reason: String) -> void:
 		return
 	_card_box.add_child(PaperKit.label(WarWords.ground(), 15))
 	_card_box.add_child(PaperKit.label("The front has moved. Where should headquarters go?" if result == "victory" else "We have to get out. Where should headquarters go?", 15))
-	for id in th.contested_ids():
+	var places := th.fronts_near(_our_row())
+	for id in places.slice(from, from + PLACES_SHOWN):
 		_card_pick(WarWords.front(id), func() -> void:
 			_card.visible = false
 			_journey.start(id))
+	if places.size() > PLACES_SHOWN:
+		var next := from + PLACES_SHOWN if from + PLACES_SHOWN < places.size() else 0
+		_card_pick("Places further away" if next > 0 else "Back to the nearest places", _on_decided.bind(result, reason, next))
 
 func _card_pick(text: String, callback: Callable) -> void:
 	_card_actions.append(callback)
-	_card_box.add_child(PaperKit.pick(_card_actions.size(), text, callback))
+	_card_box.add_child(PaperKit.wrapped(PaperKit.pick(_card_actions.size(), text, callback)))
 
 ## The deciding blow fell in a sector the player was not in.
 func _war_over_elsewhere() -> void:

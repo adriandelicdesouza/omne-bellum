@@ -49,7 +49,9 @@ static func road(row: int) -> String:
 	var side := "north" if off < 0 else "south"
 	if absi(off) == last:
 		return "the %sern front" % side if last == 1 else "the far %s" % side
-	return "the %s road %s of the main one" % [["first", "second", "third", "fourth"][mini(absi(off), 4) - 1], side]
+	if absi(off) > 4:
+		return "%d km %s of the main road" % [roundi(absi(off) * (WorldMap.HEX_ROW_M if th.hex else WorldMap.REGION_M) / 1000.0), side]
+	return "the %s road %s of the main one" % [["first", "second", "third", "fourth"][absi(off) - 1], side]
 
 ## One line for a front, whichever tier it is being fought in.
 static func front(id: String) -> String:

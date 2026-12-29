@@ -21,6 +21,15 @@ static func lorries(lift: Dictionary) -> int:
 		n += int(lift.get(kind, 0))
 	return n
 
+## Takes lorries off, always from the kind with the most, until the rest fit into a shorter column.
+static func fit(lift: Dictionary, column: int) -> void:
+	while lorries(lift) > column:
+		var most: String = LOADS[0]
+		for kind in LOADS:
+			if int(lift.get(kind, 0)) > int(lift.get(most, 0)):
+				most = kind
+		lift[most] = int(lift[most]) - 1
+
 static func men(lift: Dictionary) -> int:
 	return int(lift.get("men", 0)) * SEATS
 
