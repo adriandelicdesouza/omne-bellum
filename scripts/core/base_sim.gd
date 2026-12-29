@@ -1080,7 +1080,7 @@ static func tick_afar(snap: Dictionary, dt: float, th: TheatreSim) -> void:
 		state["draft_in"] = DRAFT_SEC
 		var strength := men_on_strength(ents)
 		var kept := keepable(int(snap["rear"]["rations"]) + int(snap["front"]["rations"]), int(snap["rear"]["small_arms"]) + int(snap["front"]["small_arms"]), int(state.get("rifles", 0)), strength)
-		var n := mini(mini(mini(wanted(state, strength), Deployment.SEATS), beds_of(state) - strength), mini(int(th.manpower["friendly"]), kept))
+		var n := mini(mini(mini(th.afar_share() - strength, Deployment.SEATS), beds_of(state) - strength), mini(int(th.manpower["friendly"]), kept))
 		if float(th.morale["friendly"]) >= 0.25:
 			for _i in range(maxi(0, n)):
 				th.manpower["friendly"] = float(th.manpower["friendly"]) - 1.0

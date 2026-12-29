@@ -27,6 +27,7 @@ func run(t: SceneTree) -> void:
 	_test_damage(t)
 	_test_saves(t)
 	_test_other_fronts(t)
+	_test_fronts_hold(t)
 	_test_moving_on(t)
 	_test_enemy_grows(t)
 	_test_marches(t)
@@ -394,6 +395,17 @@ func _test_other_fronts(t: SceneTree) -> void:
 			apart = apart and (a["id"] == b["id"] or (a["pos"] as Vector2).distance_to(b["pos"]) > 6.0)
 	t.check(apart, "docs/11: its buildings stand on ground of their own")
 	_step(20.0)
+
+## Nobody helps the other fronts for a day and a half: they may give ground, but don't fall apart, and
+## they leave men at home for the player.
+func _test_fronts_hold(t: SceneTree) -> void:
+	for war in [1, 12]:
+		_sim.start_campaign(war, "europe_farmland", {"opening": "outpost", "tension": 3.0})
+		var th: TheatreSim = _sim.theatre
+		for _i in range(36 * 80):
+			th.tick(3.0)
+		t.check(th.result.is_empty() and mini(th.front_col[0], th.front_col[2]) >= 1, "docs/11: in war %d the other fronts hold by themselves (%s %s)" % [war, th.front_col, th.result])
+		t.check(float(th.manpower["friendly"]) >= 20.0, "docs/11: and don't empty the depots (%d men left)" % int(th.manpower["friendly"]))
 
 func _test_moving_on(t: SceneTree) -> void:
 	var base := _open()

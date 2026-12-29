@@ -794,10 +794,37 @@ func _keep_bases() -> void:
 			BaseSim.tick_afar(snap, FLOW_SEC, self)
 			_run_front_afar(snap)
 
+## The most men a front the player is not at may gather: an even share of everybody we have or could still
+## call up, so that no commander empties the depots before the others, or the player, get theirs.
+func afar_share(side: String = "friendly") -> int:
+	var all := float(manpower[side])
+	var fronts := contested_ids()
+	for id in fronts:
+		all += _enemy_men(id) if side == "enemy" else BaseSim.men_on_strength(sim.entities if id == active_id else sectors[id]["state"]["entities"])
+	return int(all * (HELD_AT_HOME if side == "enemy" else 1.0) / maxi(1, fronts.size()))
+
+const HELD_AT_HOME: float = 0.8 # assumption: the enemy keeps a fifth of his men back, where the player decides for himself
+
+## He also goes on building, one thing after another: beds while his are full, then a post for the units he
+## has too many of. The enemy does the same behind his line.
+func _plan_front_afar(snap: Dictionary, state: Dictionary) -> void:
+	for b in state["buildings"].values():
+		if not bool(b["built"]):
+			return
+	var lines := 0
+	for squad in snap["squads"].values():
+		lines += int(squad["faction"] == "friendly" and Formations.is_line(squad))
+	var men := BaseSim.men_on_strength(snap["entities"])
+	if men + 2 >= BaseSim.beds_of(state) and men < afar_share():
+		plan_afar(state, "barracks" if int(snap["rear"]["construction"]) + int(snap["front"]["construction"]) >= Buildings.crates_for("barracks") else "tent")
+	elif lines > Buildings.HQ_SQUADS + BaseSim.total(state, "squads"):
+		plan_afar(state, "command")
+
 ## The commander of a front the player is not at sorts his own men: somebody to build, then units of
 ## whatever size he has gathered. When he has more of them than his posts can direct he makes them larger.
 func _run_front_afar(snap: Dictionary) -> void:
 	var state: Dictionary = snap["base"]
+	_plan_front_afar(snap, state)
 	var ready := Formations.waiting(snap["entities"])
 	if ready.is_empty():
 		return
@@ -889,6 +916,7 @@ func _send_men(side: String) -> void:
 			var forward: Dictionary = sim.enemy_forward if id == active_id else sectors[id]["state"]["enemy_forward"]
 			var rear := rear_stock(id, side)
 			var n := mini(int(enemy_camps.get(id, {"beds": ENEMY_BEDS})["beds"]) - men, BaseSim.keepable(int(rear["rations"]) + int(forward["rations"]), int(rear["small_arms"]) + int(forward["small_arms"]), 0, men))
+			n = mini(n, afar_share("enemy") - men)
 			n = mini(mini(n, roundi(Deployment.SEATS * FLOW_SEC / BaseSim.DRAFT_SEC)), int(manpower[side]))
 			if n > 0:
 				manpower[side] = float(manpower[side]) - n
@@ -1083,10 +1111,13 @@ func _check_exhaustion() -> void:
 		if float(manpower[side]) >= 1.0 or float(morale[side]) > 0.45:
 			continue
 		var left := 0
+		var facing := 0
 		for id in contested_ids():
+			facing += sim.count_fit(TacticalSim.other(side)) if id == active_id else TacticalSim.fit_men(sectors[id]["state"], TacticalSim.other(side)).size()
 			left += int(_reserves_of(id)[side])
 			left += sim.count_fit(side) if id == active_id else TacticalSim.fit_men(sectors[id]["state"], side).size()
-		if left <= 8 or float(morale[side]) <= BROKEN_MORALE:
+		# In a war that was built up from a camp, empty depots alone don't beat an army that is still in the field
+		if left <= 8 or (float(morale[side]) <= BROKEN_MORALE and (opening != "outpost" or left * 2 < facing)):
 			_finish("defeat" if side == "friendly" else "victory", "%s army has no men left to send and no will to go on." % ("Our" if side == "friendly" else "The enemy"))
 			return
 

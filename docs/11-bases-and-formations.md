@@ -43,7 +43,9 @@ The same day he added: *you are making assumptions about unit counts and squad s
 Shelling damages buildings, engineers repair them with more materials, and a building in ruins gives nothing.
 
 ## The enemy and the other fronts
-They grow by the same sums: beds paid for in materials and put up by men, a lorry of recruits an hour while there are beds, food and rifles, then groups of whatever size their commander has gathered when he decides to send them out. He may also make a group he has larger. A sector deep in a country is defended by a share of the men still left in its depots.
+They grow by the same sums: beds paid for in materials and put up by men, a lorry of recruits an hour while there are beds, food and rifles, then groups of whatever size their commander has gathered when he decides to send them out. He may also make a group he has larger. Our commanders elsewhere go on building beds and posts by themselves, and ask for no more than an even share of the men we have or can still call up. The enemy keeps a fifth of his back. Empty depots alone do not end such a war: an army gives up when its will is gone and it is also outnumbered two to one.
+
+A sector deep in a country is defended by a share of the men still left in its depots.
 
 ## Rules for code
 - Never write down a size. `squad["want"]` is the strength a commander set and `Formations.full_strength()` reads it; `squad["kit"]` says what was issued. `InfantrySim.SQUAD_SIZE` belongs to the old opening and old saves only.
