@@ -49,10 +49,26 @@ cd omne-bellum
 ```
 Open `project.godot` in **Godot 4.3+** and press **Play**.
 
-### Current Controls (Vertical Slice M1)
-- `WASD` Move / Drive Truck / Crank 105mm Aim · `Q`/`E` Lean · `C` Crouch · `Z` Prone
-- `F` Interact with HQ Station (**Map Table**, **Radio Desk**, **Bunk**) or Board **Logi Truck** / Man **105mm Howitzer**
-- `1–9` Pick option in open HQ Station list · `Esc` Step Away
-- `R` Load/Unload Truck Ammo Crates (at depots) or Load 105mm Shell · `Space` Fire 105mm Howitzer
-- `H` Return to HQ Commander (triggers 5s AI Hold/Resume grace window)
-- `V` Toggle 1st / 3rd Person · `T` Check Pocket Watch / Convoy Manifest / 105mm Firing Card · `F3` GOAP Plan Inspector
+### How the slice plays
+You start in the dugout at 07:00. Take the village of Sainte-Aubière and hold it.
+
+1. **Map Table:** pick a squad, pick an order, click the map. Drag to draw a trench. Call artillery on what has been reported.
+2. **Radio Desk:** answer squads that call for help, or take over a squad leader, the supply truck or the howitzer.
+3. **In the field:** shoot, dig, treat the wounded and give orders on the spot. `H` brings you back to the dugout.
+4. **Bunk:** sleep and let the front fight on. The Forward Depot runs dry in about ten minutes unless crates move.
+
+### Controls
+| Key | On foot | Truck | Howitzer |
+| :--- | :--- | :--- | :--- |
+| `WASD` | Move | Drive | Traverse and range |
+| `Shift` / `C` / `Z` | Sprint / crouch / prone | | |
+| `Q` / `E` | Lean | | |
+| Left mouse or `Space` | Fire | | Fire |
+| Right mouse | Aim | | |
+| `R` | Reload | Load or unload crates at a depot | Load a shell |
+| `F` | Use, dig, treat a casualty, take ammunition | | |
+| `B` / `G` | Bandage / throw smoke | | |
+| `Tab` | Squad orders, when you are the squad leader | | |
+| `V` | Third person | | |
+
+Everywhere: `T` watch and kit · `H` return to HQ · `1–9` pick from an open list · `Esc` step away · `F1` controls · `F3` AI plan inspector

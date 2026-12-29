@@ -15,6 +15,13 @@
 3. Swap into field artillery piece, fire 3 shells at an observer mark from the Radio Desk → shells leave real craters, consume physical crate count, and trigger accurate distant boom/delay acoustics from HQ.
 4. Return to HQ, use Bunk/Map Table to fast-forward time → frontline ammo drops and weather/time shifts accurately.
 
+### Build status (2026-12-28, branch `feat/m2-playable-sector`)
+All four criteria were run against `scenes/main.tscn` with scripted input and pass. They still need a hands-on play check, above all for sound, which has only been tested as numbers.
+
+- **Built:** the 2 km sector with hedgerows, sunken lane, village, ridge and woods; terrain cut by trenches and craters; rain and a 24 h day; two squads a side run by the GOAP planner; an enemy commander who probes, assaults and uses mortars on reported positions; rifle and light machine gun; wounds, medics, replacements and finite ammunition; support calls to answer at the Radio Desk.
+- **Winning and losing:** hold Sainte-Aubière with three men for 40 s, or exhaust the enemy. The sector is lost if the enemy holds the dugout for 40 s or nobody is left (D7).
+- **Not built yet:** saving, the 4-step artillery difficulty (only the semi-diegetic firing card exists), free-look on foot, trench props such as revetments, and a gunnery view of the fall of shot.
+
 ### Hard Non-Goals for Vertical Slice
 - No multi-era assets or mix-and-match UI.
 - No offline persistence catch-up yet.
