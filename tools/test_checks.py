@@ -9,7 +9,7 @@ from pathlib import Path
 
 from check_boundaries import check_scripts_dir
 from check_forbidden import scan
-from check_schemas import check_repo, validate_era_pack
+from check_schemas import check_repo, unmarked_numbers, validate_era_pack
 
 
 class CheckForbiddenTests(unittest.TestCase):
@@ -117,6 +117,15 @@ class CheckSchemasTests(unittest.TestCase):
                 path.write_text(json.dumps(pack), encoding="utf-8")
                 with self.subTest(name):
                     self.assertEqual(len(validate_era_pack(path, Path(tmp))), expected)
+
+    def test_every_number_is_marked_as_an_estimate(self) -> None:
+        marks = {"weapons.*.damage": "Tuning", "armor": "Tuning"}
+        pack = {"year": 1944, "weapons": {"a": {"damage": 80}, "b": {"damage": 90}}, "armor": {"rounds": 4}, "assumptions": marks}
+        self.assertEqual(unmarked_numbers(pack), [])
+        pack["weapons"]["b"]["reload_sec"] = 3
+        self.assertEqual(unmarked_numbers(pack), ["'weapons.b.reload_sec' has no entry in 'assumptions'"])
+        del pack["weapons"]["b"]["reload_sec"], pack["armor"]
+        self.assertEqual(unmarked_numbers(pack), ["'assumptions' names 'armor', which has no number"])
 
 
 if __name__ == "__main__":

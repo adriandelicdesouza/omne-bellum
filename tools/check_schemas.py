@@ -86,6 +86,30 @@ def _check_weapon_names(data: dict[str, Any]) -> list[str]:
     return errs
 
 
+def _number_paths(val: Any, path: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+    if isinstance(val, dict):
+        return {p for key, item in val.items() for p in _number_paths(item, (*path, key))}
+    if isinstance(val, list):
+        return {p for item in val for p in _number_paths(item, path)}
+    return {path} if _is_num(val) else set()
+
+
+def unmarked_numbers(data: dict[str, Any]) -> list[str]:
+    """D8: a shipped pack says of every number that it is an estimate, until a source for it is cited.
+
+    When a number gets a source, name the source in its entry instead."""
+    numbers = _number_paths(data) - {("year",)}
+    marks = data.get("assumptions", {})
+    marks = [tuple(key.split(".")) for key in marks] if isinstance(marks, dict) else []
+
+    def covers(mark: tuple[str, ...], path: tuple[str, ...]) -> bool:
+        return len(mark) <= len(path) and all(m in ("*", p) for m, p in zip(mark, path))
+
+    errs = [f"'{'.'.join(p)}' has no entry in 'assumptions'" for p in sorted(numbers) if not any(covers(m, p) for m in marks)]
+    errs += [f"'assumptions' names '{'.'.join(m)}', which has no number" for m in marks if not any(covers(m, p) for p in numbers)]
+    return errs
+
+
 def validate_era_pack(path: Path, repo_root: Path = REPO_ROOT) -> list[str]:
     try:
         shown = path.resolve().relative_to(repo_root.resolve()).as_posix()
@@ -139,7 +163,11 @@ def check_repo(repo_root: Path = REPO_ROOT) -> list[str]:
     if not json_files:
         errs.append("schemas:1: [empty] expected at least one era pack JSON file")
     for jf in json_files:
-        errs.extend(validate_era_pack(jf, repo_root))
+        found = validate_era_pack(jf, repo_root)
+        errs.extend(found)
+        if not found:
+            shown = jf.relative_to(repo_root).as_posix()
+            errs.extend(f"{shown}: [assumption] {e}" for e in unmarked_numbers(json.loads(jf.read_text(encoding="utf-8"))))
 
     errs.extend(validate_project_release_notes(repo_root))
     return errs

@@ -665,6 +665,14 @@
         "type": "string",
         "minLength": 1
       }
+    },
+    "assumptions": {
+      "type": "object",
+      "description": "Numbers without a cited source: a field's path (* stands for any name, and a path covers everything below it) and why the value was chosen. The game ignores this.",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
     }
   },
   "required": ["era_id", "display_name", "hq_scene", "comms", "logistics", "trench_modifiers", "doctrine_weights", "weapon_pool", "environment_tags"]

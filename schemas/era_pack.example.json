@@ -154,5 +154,26 @@
     "home_towns": ["Verkhova", "Lisne", "Zelenyi Hai", "Port Azurny", "Kamyana", "Stara Rika", "Novyi Brid", "Sosnivka"],
     "trades": ["programmer", "welder", "taxi driver", "electrician", "history teacher", "farmer", "delivery driver", "sound engineer", "builder", "student"]
   },
-  "environment_tags": ["steppe", "urban_ruins", "treeline"]
+  "environment_tags": ["steppe", "urban_ruins", "treeline"],
+  "assumptions": {
+    "comms.base_latency_sec": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "comms.jamming_susceptibility": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "logistics.interdiction_risk": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "trench_modifiers.thermal_signature_weight": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "doctrine_weights": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.muzzle_velocity_mps": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.magazine_rounds": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.carried_rounds": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.cycle_sec": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.reload_sec": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.ai_interval_sec": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.burst": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.dispersion_mrad": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.damage": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "launcher": "Estimate or tuning value. No source recorded.",
+    "artillery.scale": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "air": "Estimate or tuning value, fitted to a sector a few hundred metres deep. No source recorded.",
+    "armor": "Estimate or tuning value. No source recorded.",
+    "look": "Colours matched by eye."
+  }
 }
