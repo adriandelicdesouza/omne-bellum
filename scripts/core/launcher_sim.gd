@@ -26,6 +26,8 @@ static func spec(era: Dictionary) -> Dictionary:
 static func tick(sim: Node, dt: float) -> void:
 	var launcher := spec(EraLoader.active_era)
 	for squad in sim.squads.values():
+		if not Formations.is_line(squad):
+			continue
 		var tank: Dictionary = sim.armor.vehicle_of("enemy" if squad["faction"] == "friendly" else "friendly")
 		squad["launcher_wait"] = maxf(0.0, float(squad.get("launcher_wait", 0.0)) - dt)
 		if float(squad["launcher_wait"]) > 0.0 or bool(squad.get("hold_fire", false)):

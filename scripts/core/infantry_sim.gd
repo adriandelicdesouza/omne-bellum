@@ -157,6 +157,8 @@ func _move_ai(ent: Dictionary, dt: float) -> void:
 	if pinned:
 		speed = CRAWL_MPS
 	speed *= 1.0 - 0.8 * maxf(0.0, float(ent["fatigue"]) - 0.5)
+	if not String(ent.get("carrying", "")).is_empty():
+		speed *= SupplySim.CARRY_SPEED
 	speed *= MedicalModel.speed_factor(ent) * SeasonModel.going(GameState.sim_seconds)
 
 	var pos: Vector3 = ent["pos"]
@@ -464,8 +466,10 @@ func _evacuate(ent: Dictionary) -> void:
 	sim.entities.erase(ent["id"])
 	ent["stable"] = false
 	if ent["faction"] == "friendly":
-		aid_station.append({"man": ent, "back_at": GameState.sim_seconds + rng.randf_range(MedicalModel.HOSPITAL_DAYS.x, MedicalModel.HOSPITAL_DAYS.y) * 86400.0})
-		GameState.post_radio("Aid post", "%s is on his way to the rear. He should pull through." % ent["person"], "SITREP")
+		var here: bool = sim.base.admit()
+		var away := rng.randf_range(BaseSim.HOSPITAL_CLOCK_HOURS.x, BaseSim.HOSPITAL_CLOCK_HOURS.y) * 3600.0 if here else rng.randf_range(MedicalModel.HOSPITAL_DAYS.x, MedicalModel.HOSPITAL_DAYS.y) * 86400.0
+		aid_station.append({"man": ent, "back_at": GameState.sim_seconds + away, "here": here})
+		GameState.post_radio("Aid post", ("%s is in our own hospital." if here else "%s is on his way to the rear. He should pull through.") % ent["person"], "SITREP")
 	else:
 		sim.reserves["enemy"] = int(sim.reserves["enemy"]) + (1 if rng.randf() < 0.5 else 0)
 	sim.soldier_left.emit(ent["id"])
@@ -477,14 +481,17 @@ func _tick_aid_station() -> void:
 			waiting.append(bed)
 			continue
 		var man: Dictionary = bed["man"]
+		if sim.base.active:
+			sim.base.take_back(man)
 		var squad: Dictionary = sim.squads.get(man["squad"], {})
-		if squad.is_empty() or sim.get_squad_members(man["squad"]).size() >= SQUAD_SIZE or sim.entities.has(man["id"]):
+		if not sim.base.active and (squad.is_empty() or sim.get_squad_members(man["squad"]).size() >= SQUAD_SIZE or sim.entities.has(man["id"])):
 			sim.reserves["friendly"] = int(sim.reserves["friendly"]) + 1
 			continue
 		man.merge({"status": "ok", "health": 100.0, "wounds": [], "suppression": 0.0, "fatigue": 0.1, "weary": 0.0, "bandages": 2, "controller": "AI", "stance": 1, "activity": {}, "visible": []}, true)
 		if man["role"] == "Squad Leader" and sim.get_squad_members(man["squad"]).any(func(m: Dictionary) -> bool: return m["role"] == "Squad Leader"):
 			man["role"] = "Rifleman" # someone else has the squad now
-		man["pos"] = ground_pos(SectorLayout.FRIENDLY_REPLACEMENTS)
+		var ward: Dictionary = sim.base.hospital()
+		man["pos"] = ground_pos(SectorLayout.FRIENDLY_REPLACEMENTS if ward.is_empty() else BaseCrews.slot(ward, 0))
 		sim.entities[man["id"]] = man
 		sim.assign_slots(squad)
 		sim.soldier_joined.emit(man["id"])
@@ -562,7 +569,7 @@ func use_dressing(ent: Dictionary) -> bool:
 	var squad: Dictionary = sim.squads.get(ent.get("squad", ""), {})
 	if squad.is_empty():
 		return true
-	if int(squad["dressings"]) <= 2 and sim.draw_crate(squad["faction"], "medical"):
+	if int(squad["dressings"]) <= 2 and sim.draw_crate(squad["faction"], "medical", squad["target"]):
 		squad["dressings"] = int(squad["dressings"]) + sim.DRESSINGS_PER_CRATE
 	if int(squad["dressings"]) <= 0:
 		return false
@@ -605,11 +612,15 @@ func _tick_cache_supply(dt: float) -> void:
 		var on_the_way := _pending_cache.any(func(run: Dictionary) -> bool: return run["squad"] == squad["id"])
 		if int(squad["cache_rounds"]) >= CACHE_CRATE_ROUNDS or on_the_way:
 			continue
+		var walk: float = sim.base.runner_sec(squad) if sim.base.active and squad["faction"] == "friendly" else CACHE_RUNNER_SEC
 		if sim.take_supply_crate(squad):
-			_pending_cache.append({"squad": squad["id"], "remaining": CACHE_RUNNER_SEC})
+			_pending_cache.append({"squad": squad["id"], "remaining": walk})
+
+func forget_squad(squad_id: String) -> void:
+	_pending_cache = _pending_cache.filter(func(run: Dictionary) -> bool: return run["squad"] != squad_id)
 
 func _send_replacement(faction: String) -> void:
-	if int(sim.reserves[faction]) <= 0:
+	if int(sim.reserves[faction]) <= 0 or (faction == "friendly" and sim.base.active): # our own men come out of camp
 		return
 	var weakest: Dictionary = {}
 	var fewest := SQUAD_SIZE

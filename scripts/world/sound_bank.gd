@@ -93,9 +93,16 @@ func hold_still(held: bool) -> void:
 	for loop_name in ["engine", "buzz", "rotor"]:
 		_loops[loop_name].stream_paused = held
 
+static func _loudness(truck: Dictionary, cam: Camera3D) -> float:
+	var running: bool = truck["controller"] == "PLAYER" or String(truck["order"]) != "PARKED"
+	return (1.0 if running else 0.0) / (1.0 + cam.global_position.distance_to(truck["pos"]))
+
 func _engine_level() -> float:
-	var truck := SectorSim.get_entity("logi_truck_1")
 	var cam := get_viewport().get_camera_3d()
+	var truck: Dictionary = {}
+	for ent in SectorSim.entities.values(): # the nearest engine that is running, or any lorry
+		if ent["kind"] == "truck" and cam != null and (truck.is_empty() or _loudness(ent, cam) > _loudness(truck, cam)):
+			truck = ent
 	if truck.is_empty() or cam == null:
 		return 0.0
 	var tracks := 0.0

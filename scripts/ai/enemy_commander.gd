@@ -42,56 +42,58 @@ func tick(dt: float) -> void:
 	_remember()
 
 func _decide() -> void:
-	_mortars()
 	var now := SectorSim.sector_time
+	if now < SectorSim.quiet_until and not _threat_near(SectorLayout.VILLAGE, 160.0):
+		_next_move = maxf(_next_move, SectorSim.quiet_until)
+		return # the build-up, unless we come for him first
+	_mortars()
 	var mine := SectorSim.squad_ids("enemy")
 	if mine.is_empty():
 		return
-	var east_1: String = mine[0]
-	var east_2: String = mine[mini(1, mine.size() - 1)]
-	var strength := _strength(east_1) + (_strength(east_2) if east_2 != east_1 else 0)
+	# Every figure below was set for two squads and grows with the army he has
+	var n := maxi(1, mine.size())
+	var scout: String = mine[mini(1, n - 1)]
+	var strength := 0
+	for id in mine:
+		strength += _strength(id)
 	match phase:
 		Phase.DEFEND:
 			if _threat_near(SectorLayout.VILLAGE, 110.0):
 				return # stay and fight for the village
 			# an army running out of men waits until both squads are full
 			var short: bool = SectorSim.theatre != null and SectorSim.theatre.saves_men("enemy")
-			if now >= _next_move and strength >= (12 if short else 6):
+			if now >= _next_move and strength >= (6 * n if short else 3 * n):
 				# D8: an army that masses attacks early; one that doesn't keeps feeling its way forward
 				var patience := clampi(roundi(3.0 / maxf(0.2, EraLoader.massing_factor())), 2, 9)
-				if probes_done == 0 or (probes_done < patience and strength < (10 if patience <= 3 else 12)):
+				if probes_done == 0 or (probes_done < patience and strength < (5 * n if patience <= 3 else 6 * n)):
 					_enter(Phase.PROBE)
-					_order(east_2, "ADVANCE", SectorLayout.MID_SOUTH if probes_done % 2 == 0 else SectorLayout.MID_NORTH + Vector2(0.0, 4.0))
+					_order(scout, "ADVANCE", SectorLayout.MID_SOUTH if probes_done % 2 == 0 else SectorLayout.MID_NORTH + Vector2(0.0, 4.0))
 				else:
 					assault_strength = strength
 					_enter(Phase.ASSAULT)
-					_order(east_1, "ADVANCE", SectorLayout.MID_NORTH)
-					_order(east_2, "ADVANCE", SectorLayout.MID_SOUTH)
+					_advance(mine, SectorLayout.MID_NORTH, SectorLayout.MID_SOUTH)
 		Phase.PROBE:
-			var lost := _strength(east_2) <= 3
+			var lost := _strength(scout) <= 3
 			if lost or now - phase_since > 150.0:
 				probes_done += 1
-				_order(east_2, "FALLBACK", SectorLayout.EAST_2_START)
+				_order(scout, "FALLBACK", SectorSim.line_post("enemy", mini(1, n - 1)))
 				_rest(80.0 if not lost else 130.0)
 		Phase.ASSAULT:
-			if strength <= maxi(4, int(assault_strength * 0.5)):
+			if strength <= maxi(2 * n, int(assault_strength * 0.5)):
 				_pull_back(150.0)
 			elif now - phase_since > 95.0:
-				_order_once(east_1, "ADVANCE", SectorLayout.ALPHA_START + Vector2(0.0, -14.0))
-				_order_once(east_2, "ADVANCE", SectorLayout.BRAVO_START + Vector2(0.0, -2.0))
+				_advance(mine, SectorLayout.ALPHA_START + Vector2(0.0, -14.0), SectorLayout.BRAVO_START + Vector2(0.0, -2.0))
 				if now - phase_since > 330.0 and not _threat_near((SectorLayout.ALPHA_START + SectorLayout.BRAVO_START) * 0.5, 120.0):
 					_enter(Phase.EXPLOIT)
 				elif now - phase_since > 420.0:
 					_pull_back(120.0)
 		Phase.EXPLOIT:
-			if strength <= 4:
+			if strength <= 2 * n:
 				_pull_back(180.0)
 			elif now - phase_since < 90.0:
-				_order_once(east_1, "ADVANCE", SectorLayout.FORWARD_DEPOT)
-				_order_once(east_2, "ADVANCE", SectorLayout.FORWARD_DEPOT + Vector2(0.0, 30.0))
+				_advance(mine, SectorLayout.FORWARD_DEPOT, SectorLayout.FORWARD_DEPOT + Vector2(0.0, 30.0))
 			else:
-				_order_once(east_1, "ADVANCE", SectorLayout.HQ + Vector2(18.0, -6.0))
-				_order_once(east_2, "ADVANCE", SectorLayout.HQ + Vector2(18.0, 14.0))
+				_advance(mine, SectorLayout.HQ + Vector2(18.0, -6.0), SectorLayout.HQ + Vector2(18.0, 14.0))
 		Phase.REGROUP:
 			if now >= _next_move:
 				_enter(Phase.DEFEND)
@@ -106,9 +108,15 @@ func _rest(seconds: float) -> void:
 
 func _pull_back(rest_sec: float) -> void:
 	var mine := SectorSim.squad_ids("enemy")
-	_order(mine[0], "FALLBACK", SectorLayout.EAST_1_START)
-	_order(mine[mini(1, mine.size() - 1)], "FALLBACK", SectorLayout.EAST_2_START)
+	for i in range(mine.size()):
+		_order(mine[i], "FALLBACK", SectorSim.line_post("enemy", i))
 	_rest(rest_sec)
+
+## Two columns, however many squads there are: the first two lead and the others follow outside them.
+func _advance(mine: Array[String], north: Vector2, south: Vector2) -> void:
+	for i in range(mine.size()):
+		var out := 24.0 * (i / 2)
+		_order_once(mine[i], "ADVANCE", (north + Vector2(out * 0.6, -out)) if i % 2 == 0 else (south + Vector2(out * 0.6, out)))
 
 func _order(squad_id: String, order: String, target: Vector2) -> void:
 	SectorSim.issue_squad_order(squad_id, order, target)

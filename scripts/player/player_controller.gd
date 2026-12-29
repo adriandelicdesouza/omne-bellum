@@ -159,13 +159,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	match _kind():
 		"truck":
 			if event.is_action_pressed("reload_or_cargo"):
-				status_feedback.emit(SectorSim.transfer_truck_cargo("logi_truck_1"))
+				status_feedback.emit(SectorSim.transfer_truck_cargo(SectorSim.possessed_entity_id))
 		"artillery":
 			if event.is_action_pressed("reload_or_cargo"):
 				get_tree().call_group("sound_bank", "play_local", "breech", -8.0)
-				status_feedback.emit(SectorSim.load_gun_shell("gun_105mm_1"))
+				status_feedback.emit(SectorSim.load_gun_shell(SectorSim.possessed_entity_id))
 			elif event.is_action_pressed("fire_weapon"):
-				status_feedback.emit(SectorSim.fire_gun("gun_105mm_1"))
+				status_feedback.emit(SectorSim.fire_gun(SectorSim.possessed_entity_id))
 		_:
 			_infantry_input(event)
 
@@ -304,11 +304,11 @@ func get_interact_prompt() -> String:
 	var ent := _entity()
 	match _kind():
 		"truck":
-			if SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS) <= SectorSim.DEPOT_INTERACT_RADIUS_M:
+			if SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS, ent["id"]) <= SectorSim.DEPOT_INTERACT_RADIUS_M:
 				return "[R] Load ammunition   [Tab] Choose a load"
-			if SectorSim.depot_distance(SectorSim.FORWARD_DEPOT_POS) <= SectorSim.DEPOT_INTERACT_RADIUS_M:
+			if SectorSim.depot_distance(SectorSim.FORWARD_DEPOT_POS, ent["id"]) <= SectorSim.DEPOT_INTERACT_RADIUS_M:
 				return "[R] Unload at the Forward Depot"
-			if int(ent["cargo"].get("shells", 0)) > 0 and SectorSim.supply.distance(SupplySim.SHELL_DUMP, "logi_truck_1") <= SectorSim.DEPOT_INTERACT_RADIUS_M:
+			if int(ent["cargo"].get("shells", 0)) > 0 and SectorSim.supply.distance(SupplySim.SHELL_DUMP, ent["id"]) <= SectorSim.DEPOT_INTERACT_RADIUS_M:
 				return "[R] Unload shells at the gun pit"
 			return ""
 		"artillery":
@@ -403,21 +403,26 @@ func _footsteps(delta: float, ent: Dictionary) -> void:
 			_dig_sound = 1.45
 			get_tree().call_group("sound_bank", "play_local", "dig", -9.0)
 
+static func _push_out(p: Vector2, c: Vector2, size: Vector2, yaw: float) -> Vector2:
+	var half := size * 0.5 + Vector2.ONE * (BODY_RADIUS_M + 0.2)
+	var local := (p - c).rotated(yaw)
+	if absf(local.x) >= half.x or absf(local.y) >= half.y:
+		return p
+	if half.x - absf(local.x) < half.y - absf(local.y):
+		local.x = half.x * signf(local.x)
+	else:
+		local.y = half.y * signf(local.y)
+	return c + local.rotated(-yaw)
+
 ## Pushes the player out of standing houses. Badly shelled ones can be entered.
 func _keep_out_of_buildings(p: Vector2) -> Vector2:
 	for b in SectorLayout.BUILDINGS:
 		var c: Vector2 = b["c"]
-		if float(b["dmg"]) > 0.65 or p.distance_squared_to(c) > 400.0:
-			continue
-		var yaw := deg_to_rad(float(b["yaw"]))
-		var half: Vector2 = b["s"] * 0.5 + Vector2.ONE * (BODY_RADIUS_M + 0.2)
-		var local := (p - c).rotated(yaw)
-		if absf(local.x) < half.x and absf(local.y) < half.y:
-			if half.x - absf(local.x) < half.y - absf(local.y):
-				local.x = half.x * signf(local.x)
-			else:
-				local.y = half.y * signf(local.y)
-			p = c + local.rotated(-yaw)
+		if float(b["dmg"]) <= 0.65 and p.distance_squared_to(c) < 400.0:
+			p = _push_out(p, c, b["s"], deg_to_rad(float(b["yaw"])))
+	for b in SectorSim.base.buildings.values():
+		if Buildings.KINDS[b["kind"]].get("solid", false) and float(b["progress"]) > 0.3 and p.distance_squared_to(b["pos"]) < 400.0:
+			p = _push_out(p, b["pos"], Buildings.KINDS[b["kind"]]["size"] - Vector2(1.0, 1.0), float(b["yaw"]))
 	return p.clamp(Vector2(SectorLayout.MIN_X, SectorLayout.MIN_Z) + Vector2.ONE * 20.0, Vector2(SectorLayout.MIN_X, SectorLayout.MIN_Z) + Vector2.ONE * (SectorLayout.SIZE_M - 20.0))
 
 func _process(delta: float) -> void:
@@ -487,10 +492,10 @@ func _process_truck(delta: float, jolt: Vector3) -> void:
 	if can_act():
 		var throttle := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 		var steer := Input.get_action_strength("move_left") - Input.get_action_strength("move_right")
-		var bump := SectorSim.drive_truck(throttle, steer, delta * GameState.time_speed)
+		var bump := SectorSim.drive_truck(throttle, steer, delta * GameState.time_speed, SectorSim.possessed_entity_id)
 		if bump > 1.0:
 			add_shake(minf(0.8, bump * 0.1))
-	_ride(_truck_view, TRUCK_SEAT, jolt)
+	_ride(_view_of(_truck_view), TRUCK_SEAT, jolt)
 
 func _process_gun(delta: float, jolt: Vector3) -> void:
 	weapon.visible = false
@@ -502,10 +507,17 @@ func _process_gun(delta: float, jolt: Vector3) -> void:
 			pass
 		elif GameState.artillery_difficulty >= 2:
 			var fine := 0.12 if Input.is_action_pressed("sprint") else 1.0
-			SectorSim.adjust_gun_dials(az_in * GUN_DIAL_MIL_SEC * fine * delta, rng_in * GUN_ELEVATE_MIL_SEC * fine * delta)
+			SectorSim.adjust_gun_dials(az_in * GUN_DIAL_MIL_SEC * fine * delta, rng_in * GUN_ELEVATE_MIL_SEC * fine * delta, SectorSim.possessed_entity_id)
 		else:
-			SectorSim.adjust_gun_aim(az_in * GUN_TRAVERSE_DEG_SEC * delta, rng_in * GUN_RANGE_MPS * delta, "gun_105mm_1")
-	_ride(_gun_view, GUN_SEAT, jolt)
+			SectorSim.adjust_gun_aim(az_in * GUN_TRAVERSE_DEG_SEC * delta, rng_in * GUN_RANGE_MPS * delta, SectorSim.possessed_entity_id)
+	_ride(_view_of(_gun_view), GUN_SEAT, jolt)
+
+## The picture of whichever lorry or gun he has taken over.
+func _view_of(usual: Node3D) -> Node3D:
+	for view in get_tree().get_nodes_in_group("vehicle_views"):
+		if view.entity_id == SectorSim.possessed_entity_id:
+			return view
+	return usual
 
 func _ride(view: Node3D, seat: Vector3, jolt: Vector3) -> void:
 	if view == null:

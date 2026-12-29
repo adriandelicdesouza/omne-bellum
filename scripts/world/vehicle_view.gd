@@ -30,6 +30,7 @@ var _last_pos: Vector3 = Vector3.ZERO
 var _is_truck: bool = true
 
 func _ready() -> void:
+	add_to_group("vehicle_views")
 	_body = get_node_or_null(body_path) as Node3D
 	_build()
 	SectorSim.campaign_started.connect(_build) # another era has another lorry

@@ -41,7 +41,7 @@ func _on_input(event: InputEvent) -> void:
 
 func _draw_plan() -> void:
 	_map.draw_texture_rect(MapSheet.texture(), Rect2(Vector2.ZERO, _map.size), false)
-	var gun := SectorSim.get_entity("gun_105mm_1")
+	var gun := SectorSim.get_entity(GunCardView.gun_id())
 	var at := Vector2(gun["pos"].x, gun["pos"].z)
 	var scale := _map.size.x / MapSheet.AREA.size.x
 	_map.draw_arc(_px(at), SectorSim.GUN_MAX_RANGE_M * scale, -0.9, 0.9, 40, Color(PaperKit.BLUE, 0.5), 1.5, true)
@@ -51,5 +51,5 @@ func _draw_plan() -> void:
 		_map.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -6), p + Vector2(6, 0), p + Vector2(0, 6), p + Vector2(-6, 0)]), Color(PaperKit.RED, 0.8))
 	for squad in SectorSim.squads.values():
 		var rep: Dictionary = SectorSim.squad_reports.get(squad["id"], {})
-		if squad["faction"] == "friendly" and not rep.is_empty():
+		if squad["faction"] == "friendly" and Formations.is_line(squad) and not rep.is_empty():
 			_map.draw_rect(Rect2(_px(rep["pos"]) - Vector2(8, 5), Vector2(16, 10)), PaperKit.BLUE, false, 2.0)

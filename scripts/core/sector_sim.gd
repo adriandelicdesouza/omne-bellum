@@ -91,6 +91,9 @@ var supply: SupplySim
 var air: AirSim
 var armor: ArmorSim
 var bombs: RoadBombs
+## What stands behind the line, who lives there and how the army grows (docs/11).
+var base: BaseSim
+var next_man: int = 0 # recruits are numbered through the whole war
 ## The war around this sector. Null when only a single sector is played (tests, slice mode).
 var theatre: TheatreSim = null
 ## Headquarters on the move (docs/02): where to, and how long the packing still takes.
@@ -116,6 +119,7 @@ var forward_target_ammo: int:
 	get: return supply.policy["small_arms"].y
 	set(value): supply.policy["small_arms"] = Vector2i(mini(supply.policy["small_arms"].x, value), value)
 var _attrition_accum_sec: float = 0.0
+var quiet_until: float = 0.0 # sector time before which nobody starts anything: the build-up
 var _acting_cmd_accum_sec: float = 0.0
 var _launcher_accum: float = 0.0
 var _repair_accum: float = 0.0
@@ -167,7 +171,11 @@ var _said_phase: String = "" # how the fight for the objective stood when it was
 func _ready() -> void:
 	reset_vertical_slice_state()
 
-func reset_vertical_slice_state(with_units: bool = true) -> void:
+## The opening of the vertical slice: [id, name, side]. A campaign can open with fewer.
+const SLICE_SQUADS: Array = [["alpha", "Alpha", "friendly"], ["bravo", "Bravo", "friendly"], ["east_1", "East-1", "enemy"], ["east_2", "East-2", "enemy"]]
+const OUTPOST_SQUADS: Array = [["alpha", "Alpha", "friendly"], ["east_1", "East-1", "enemy"], ["east_2", "East-2", "enemy"]]
+
+func reset_vertical_slice_state(with_units: bool = true, opening: Array = SLICE_SQUADS) -> void:
 	if people == null:
 		people = HumanLayer.new(self)
 		soldier_down.connect(func(id: String, dead: bool) -> void:
@@ -180,10 +188,12 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 	air = AirSim.new(self)
 	armor = ArmorSim.new(self)
 	bombs = RoadBombs.new(self)
+	base = BaseSim.new(self)
 	possessed_entity_id = "hq_commander"
 	sector_time = 0.0
 	resting = false
 	fire_missions_ordered = 0
+	quiet_until = 0.0
 	_attrition_accum_sec = 0.0
 	_acting_cmd_accum_sec = 0.0
 	trenches.clear()
@@ -226,13 +236,24 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 	entities["hq_commander"] = commander
 	var yard := SectorLayout.TRUCK_YARD
 	entities["logi_truck_1"] = SupplySim.make_truck("logi_truck_1", EraLoader.truck_name(), yard, terrain.height_at(yard.x, yard.y))
-	entities["gun_105mm_1"] = {
-		"id": "gun_105mm_1",
+	entities["gun_105mm_1"] = make_gun("gun_105mm_1", SectorLayout.GUN_PIT)
+	var starts := {"friendly": [SectorLayout.ALPHA_START, SectorLayout.BRAVO_START], "enemy": [SectorLayout.EAST_1_START, SectorLayout.EAST_2_START]}
+	for row in opening:
+		var side: Array = starts[row[2]]
+		var alone := opening.filter(func(r: Array) -> bool: return r[2] == row[2]).size() == 1
+		_add_squad(row[0], row[1], row[2], ((side[0] as Vector2) + side[1]) * 0.5 if alone else side[squad_ids(row[2]).size()])
+	if opening == OUTPOST_SQUADS:
+		base.open_outpost() # before the views look, so that they draw the first crews and the depot
+	sector_reset.emit()
+
+func make_gun(gun_id: String, at: Vector2) -> Dictionary:
+	return {
+		"id": gun_id,
 		"display_name": "Howitzer",
 		"role": "Artillery Gunner",
 		"kind": "artillery",
 		"faction": "friendly",
-		"pos": Vector3(SectorLayout.GUN_PIT.x, terrain.height_at(SectorLayout.GUN_PIT.x, SectorLayout.GUN_PIT.y), SectorLayout.GUN_PIT.y),
+		"pos": Vector3(at.x, terrain.height_at(at.x, at.y), at.y),
 		"yaw_rad": -deg_to_rad(GUN_REGISTRATION_AZIMUTH_DEG),
 		"controller": "AI",
 		"handoff_grace_sec": 0.0,
@@ -243,11 +264,6 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 		"breech_loaded": false,
 		"shells_fired": 0
 	}
-	_add_squad("alpha", "Alpha", "friendly", SectorLayout.ALPHA_START)
-	_add_squad("bravo", "Bravo", "friendly", SectorLayout.BRAVO_START)
-	_add_squad("east_1", "East-1", "enemy", SectorLayout.EAST_1_START)
-	_add_squad("east_2", "East-2", "enemy", SectorLayout.EAST_2_START)
-	sector_reset.emit()
 
 func _add_squad(squad_id: String, squad_name: String, faction: String, at: Vector2) -> void:
 	squads[squad_id] = make_squad(squad_id, squad_name, faction, at)
@@ -256,6 +272,43 @@ func _add_squad(squad_id: String, squad_name: String, faction: String, at: Vecto
 	assign_slots(squads[squad_id])
 	for ent in get_squad_members(squad_id):
 		ent["pos"] = ent["order_target"]
+
+## A fresh enemy squad comes up from his rear. It walks to the line like his replacements do.
+func reinforce_enemy(title: Array) -> void:
+	var at := SectorLayout.ENEMY_REPLACEMENTS
+	var place := squad_ids("enemy").size()
+	_add_squad(title[0], title[1], "enemy", at)
+	for ent in get_squad_members(title[0]):
+		soldier_joined.emit(ent["id"])
+	squads[title[0]]["target"] = line_post("enemy", place)
+	assign_slots(squads[title[0]])
+
+## A squad of ours arriving from another front.
+func receive_squad(squad: Dictionary, men: Array) -> void:
+	squads[squad["id"]] = squad
+	squad["target"] = base.muster_point()
+	squad["order"] = "HOLD"
+	for man in men:
+		man["pos"] = infantry.ground_pos(SectorLayout.road_point(SectorLayout.road_project(Vector2(-200.0, 0.0))))
+		man["visible"] = []
+		entities[man["id"]] = man
+		soldier_joined.emit(man["id"])
+	assign_slots(squad)
+
+## Where the n-th squad of a side holds the line: the two old posts first, then outward on both flanks and
+## in a second line behind, as far as the ground has been prepared.
+static func line_post(side: String, n: int) -> Vector2:
+	var pair: Array = [SectorLayout.ALPHA_START, SectorLayout.BRAVO_START] if side == "friendly" else [SectorLayout.EAST_1_START, SectorLayout.EAST_2_START]
+	if n < 2:
+		return pair[n]
+	var middle: Vector2 = (pair[0] + pair[1]) * 0.5
+	var back := Vector2(-1.0 if side == "friendly" else 1.0, 0.0)
+	match (n - 2) % 5:
+		0: return middle + back * 45.0
+		1: return pair[0] + Vector2(0.0, -75.0) + back * 6.0
+		2: return pair[1] + Vector2(0.0, 75.0) + back * 6.0
+		3: return pair[0] + back * 60.0
+	return pair[1] + back * 60.0
 
 func make_squad(squad_id: String, squad_name: String, faction: String, at: Vector2) -> Dictionary:
 	return {
@@ -280,13 +333,23 @@ func make_squad_members(squad: Dictionary) -> Array[Dictionary]:
 		out.append(infantry.make_soldier(id, squad_id, faction, role, "%s-%d %s" % [squad["name"], i + 1, role], squad["target"]))
 	return out
 
-## Ids of a side's squads in this sector, in the order they were raised.
+## Ids of a side's rifle squads in this sector, in the order they were raised. Camp and the trades are
+## formations too, but nobody orders them into the line: see BaseSim.formations().
 func squad_ids(faction: String) -> Array[String]:
 	var out: Array[String] = []
 	for squad in squads.values():
-		if squad["faction"] == faction:
+		if squad["faction"] == faction and Formations.is_line(squad):
 			out.append(squad["id"])
 	return out
+
+## Strikes a formation off the books: nobody belongs to it any more.
+func forget_squad(squad_id: String) -> void:
+	squads.erase(squad_id)
+	squad_reports.erase(squad_id)
+	infantry.forget_squad(squad_id)
+	_pending_orders = _pending_orders.filter(func(o: Dictionary) -> bool: return o["squad"] != squad_id)
+	_pending_reports = _pending_reports.filter(func(r: Dictionary) -> bool: return r["kind"] != "status" or r["status"]["squad"] != squad_id)
+	support_requests = support_requests.filter(func(r: Dictionary) -> bool: return r["squad"] != squad_id)
 
 # ------------------------------------------------------------------ whole-sector snapshots
 
@@ -297,7 +360,7 @@ const SNAPSHOT_KEYS: Array[String] = [
 	"fall_of_shot", "enemy_mortar_bombs", "enemy_rear", "enemy_forward", "_enemy_convoy_accum", "perceived_contacts",
 	"enemy_perceived_contacts", "squad_reports", "_pending_intel", "_pending_reports", "_pending_orders",
 	"support_requests", "_next_request_id", "reserves", "losses", "village_hold_sec", "hq_threat_sec",
-	"sector_result", "sector_reason", "_attrition_accum_sec", "_acting_cmd_accum_sec", "enemy_plan"
+	"sector_result", "sector_reason", "_attrition_accum_sec", "_acting_cmd_accum_sec", "enemy_plan", "quiet_until"
 ]
 
 static func _copy(value: Variant) -> Variant:
@@ -313,6 +376,7 @@ func capture_state() -> Dictionary:
 	snap["air"] = air.capture()
 	snap["armor"] = armor.capture()
 	snap["bombs"] = bombs.capture()
+	snap["base"] = base.capture()
 	snap["rear"] = GameState.backline.duplicate()
 	snap["front"] = GameState.forward.duplicate()
 	snap["pit_shells"] = GameState.artillery_shell_crates
@@ -341,6 +405,7 @@ func restore_state(snap: Dictionary) -> void:
 		terrain.add_trench(bp)
 	for c in craters:
 		terrain.add_crater(Vector2(c["pos"].x, c["pos"].z), float(c["radius_m"]), float(c["radius_m"]) * CRATER_DEPTH_SHARE)
+	base.restore(snap.get("base", {}))
 	for ent in entities.values():
 		if ent["kind"] == "infantry":
 			infantry.fill_defaults(ent)
@@ -349,7 +414,10 @@ func restore_state(snap: Dictionary) -> void:
 # ------------------------------------------------------------------ campaign and headquarters
 
 ## Opens a new war. Toggles are read from GameState, which the campaign menu has already set (D5).
-func start_campaign(campaign_seed: int, biome: String = "europe_farmland") -> void:
+## `setup` is what TheatreSim.open() takes: {} is an established front with two squads a side, the way
+## saves from before v0.3 began; {"opening": "outpost"} is a camp with a handful of men, to be built up.
+func start_campaign(campaign_seed: int, biome: String = "europe_farmland", setup: Dictionary = {}) -> void:
+	next_man = 0
 	GameState.sim_seconds = 7.0 * 3600.0
 	GameState.radio_queue.clear()
 	relocation = {}
@@ -357,7 +425,7 @@ func start_campaign(campaign_seed: int, biome: String = "europe_farmland") -> vo
 	in_transit = false
 	sitreps.clear()
 	theatre = TheatreSim.new(self)
-	theatre.open(campaign_seed, biome)
+	theatre.open(campaign_seed, biome, setup)
 	watch_theatre()
 	people.open(campaign_seed)
 	GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
@@ -435,6 +503,7 @@ func settle_after_move() -> void:
 	for spot in [["logi_truck_1", SectorLayout.TRUCK_YARD], ["gun_105mm_1", SectorLayout.GUN_PIT]]:
 		if entities.has(spot[0]):
 			entities[spot[0]]["pos"] = Vector3(spot[1].x, terrain.height_at(spot[1].x, spot[1].y), spot[1].y)
+	base.park_vehicles()
 	if entities.has("gun_105mm_1"):
 		entities["gun_105mm_1"]["target"] = Vector2.INF
 		_lay_gun(entities["gun_105mm_1"], GUN_REGISTRATION_AZIMUTH_DEG, GUN_REGISTRATION_RANGE_M)
@@ -457,10 +526,10 @@ func settle_after_move() -> void:
 
 ## How long a message to or from headquarters takes right now.
 func comms_latency_sec() -> float:
-	var base := EraLoader.get_comms_latency_sec()
+	var usual := EraLoader.get_comms_latency_sec() * base.comms_factor()
 	if not relocation.is_empty():
-		return base * PACKING_LATENCY
-	return base * (SETTLING_LATENCY if settling_sec > 0.0 else 1.0)
+		return usual * PACKING_LATENCY
+	return usual * (SETTLING_LATENCY if settling_sec > 0.0 else 1.0)
 
 func _tick_headquarters(dt: float) -> void:
 	settling_sec = maxf(0.0, settling_sec - dt)
@@ -493,6 +562,7 @@ func step_simulation(scaled_delta: float) -> void:
 	_tick_handoff_grace_and_suppression(scaled_delta)
 	_tick_acting_ai_commander(scaled_delta)
 	supply.tick(scaled_delta)
+	base.tick(scaled_delta)
 	_tick_pending_orders(scaled_delta)
 	_tick_gun_crew(scaled_delta)
 	sim_stepped.emit(scaled_delta)
@@ -879,9 +949,14 @@ func transfer_truck_cargo(entity_id: String = "logi_truck_1", only: String = "sm
 func depot_distance(depot: Vector3, entity_id: String = "logi_truck_1") -> float:
 	return supply.distance(Vector2(depot.x, depot.z), entity_id)
 
-## One crate from a side's forward stock. Both sides live on finite stocks.
-func draw_crate(faction: String, kind: String) -> bool:
+## One crate from a side's forward stock. Both sides live on finite stocks. Where we have built depots of
+## our own, the nearest one to `near` that has the crate gives it.
+func draw_crate(faction: String, kind: String, near: Vector2 = Vector2.INF) -> bool:
 	var stock: Dictionary = GameState.forward if faction == "friendly" else enemy_forward
+	if faction == "friendly" and base.active and (near != Vector2.INF or int(stock[kind]) <= 0):
+		var dump := base.nearest_dump(kind, near if near != Vector2.INF else SectorLayout.HQ)
+		if not dump.is_empty():
+			stock = dump["stock"]
 	if int(stock[kind]) <= 0:
 		return false
 	stock[kind] = int(stock[kind]) - 1
@@ -891,7 +966,7 @@ func draw_crate(faction: String, kind: String) -> bool:
 
 ## One crate of ammunition from a side's forward stock into a squad cache.
 func take_supply_crate(squad: Dictionary) -> bool:
-	if draw_crate(squad["faction"], "small_arms"):
+	if draw_crate(squad["faction"], "small_arms", squad["target"]):
 		squad["ammo_warned"] = false
 		return true
 	if squad["faction"] == "friendly" and not bool(squad["ammo_warned"]):
@@ -1008,7 +1083,7 @@ func _tick_trench_excavation(scaled_delta: float) -> void:
 			infantry.exert(ent, scaled_delta * 0.0004)
 	for tid in men:
 		var bp: Dictionary = trenches[tid]
-		while int(bp["crates_owed"]) > 0 and draw_crate("friendly", "construction"):
+		while int(bp["crates_owed"]) > 0 and draw_crate("friendly", "construction", Vector2(bp["center"].x, bp["center"].z)):
 			bp["crates_owed"] = int(bp["crates_owed"]) - 1
 		var pace := DIG_MPS_PER_MAN * float(men[tid]) * (1.0 if int(bp["crates_owed"]) == 0 else BARE_DIG_SPEED) / float(Fieldworks.spec(bp)["effort"])
 		bp["progress"] = clampf(float(bp["progress"]) + pace * scaled_delta / float(bp["length_m"]), 0.0, 1.0)
@@ -1035,7 +1110,7 @@ func _repair_works() -> void:
 				var p := Vector2(ent["pos"].x, ent["pos"].z)
 				if p.distance_to(Geometry2D.get_closest_point_to_segment(p, bp["a"], bp["b"])) < 6.0:
 					hands += 1
-		if hands >= 2 and draw_crate("friendly", "construction"):
+		if hands >= 2 and draw_crate("friendly", "construction", Vector2(bp["center"].x, bp["center"].z)):
 			bp["integrity"] = minf(1.0, Fieldworks.integrity(bp) + Fieldworks.REPAIR_PER_CRATE)
 			trench_updated.emit(bp["id"], bp)
 
@@ -1182,6 +1257,12 @@ func order_fire_mission_at(target: Vector2, gun_id: String = "gun_105mm_1") -> S
 	var answer := fire_gun(gun_id)
 	fire_missions_ordered += 1
 	_fire_missions.append({"faction": "friendly", "target": target, "rounds": MISSION_ROUNDS - 1, "timer": mission_interval_sec(), "gun": gun_id})
+	for other in entities.values(): # every other gun that is manned and in reach joins in
+		if other["kind"] != "artillery" or other["id"] == gun_id or other["controller"] != "AI" or not base.gun_is_crewed(other["id"]):
+			continue
+		var reach := target.distance_to(Vector2(other["pos"].x, other["pos"].z))
+		if reach >= GUN_MIN_RANGE_M and reach <= GUN_MAX_RANGE_M:
+			_fire_missions.append({"faction": "friendly", "target": target, "rounds": MISSION_ROUNDS, "timer": 1.5, "gun": other["id"]})
 	return answer
 
 func mission_interval_sec() -> float:
@@ -1209,8 +1290,8 @@ func _tick_fire_missions(scaled_delta: float) -> void:
 		m["rounds"] = int(m["rounds"]) - 1
 		var spread := Vector2.from_angle(infantry.rng.randf() * TAU) * sqrt(infantry.rng.randf())
 		if m["faction"] == "friendly":
-			var gun: Dictionary = entities[m["gun"]]
-			if gun["controller"] != "AI" or GameState.artillery_shell_crates <= 0:
+			var gun: Dictionary = entities.get(m["gun"], {})
+			if gun.is_empty() or gun["controller"] != "AI" or GameState.artillery_shell_crates <= 0:
 				continue
 			_lay_gun_on(gun, m["target"] + spread * MISSION_SPREAD_M)
 			load_gun_shell(m["gun"])
@@ -1345,6 +1426,7 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 			var exposed := CombatModel.stance_exposure(int(ent["stance"])) * (1.0 - terrain.cover_at(p, toward))
 			infantry.damage(ent, CombatModel.blast_damage(dist, exposed, scale) * (1.0 - terrain.overhead_at(p)))
 	_wear_works(at, scale)
+	base.on_blast(at, scale)
 	armor.on_blast(at, shell)
 
 	if shell["faction"] != "friendly" or shell["kind"] == "grenade":
@@ -1473,9 +1555,10 @@ func on_soldier_lost(ent: Dictionary) -> void:
 	losses[ent["faction"]] = int(losses[ent["faction"]]) + 1
 	if theatre != null:
 		theatre.count("%s_losses" % ent["faction"])
-	if ent["faction"] == "friendly" and ent["id"] != "hq_commander" and not resting:
+	if ent["faction"] == "friendly" and ent["id"] != "hq_commander" and not resting and squads.has(ent["squad"]):
 		var squad: Dictionary = squads[ent["squad"]]
-		GameState.post_radio(squad["name"], "%s is hit. We have %d fit." % [ent["person"], get_squad_members(ent["squad"]).size()], "CASUALTY", SectorLayout.grid_ref(Vector2(ent["pos"].x, ent["pos"].z)))
+		var words := "%s is hit. We have %d fit." % [ent["person"], get_squad_members(ent["squad"]).size()] if Formations.is_line(squad) else "%s is hit." % ent["person"]
+		GameState.post_radio(squad["name"], words, "CASUALTY", SectorLayout.grid_ref(Vector2(ent["pos"].x, ent["pos"].z)))
 	if ent["id"] != possessed_entity_id:
 		return
 	if ent["id"] != "hq_commander":
@@ -1602,8 +1685,8 @@ const TRUCK_FIELD_MPS: float = 5.5 # assumption: about 20 km/h over wet pasture
 const TRUCK_WHEELBASE_M: float = 3.6 # assumption: matches the model, not a named vehicle
 
 ## Player at the wheel. Hedges, walls and woods stop a truck. Returns how hard it just hit something.
-func drive_truck(throttle: float, steer: float, dt: float) -> float:
-	var truck: Dictionary = entities["logi_truck_1"]
+func drive_truck(throttle: float, steer: float, dt: float, truck_id: String = "logi_truck_1") -> float:
+	var truck: Dictionary = entities[truck_id]
 	if supply.under_repair(truck, dt):
 		return 0.0
 	var p := Vector2(truck["pos"].x, truck["pos"].z)
@@ -1646,7 +1729,10 @@ func _tick_enemy_supply(scaled_delta: float) -> void:
 
 func _tick_frontline_attrition(scaled_delta: float) -> void:
 	# Ongoing skirmish ammo consumption scales cleanly during Map Table / Bunk fast-forward (D4, D11).
-	_attrition_accum_sec += scaled_delta
+	# Two squads' worth of patrols and sentries use a crate each 45 seconds; more squads use more.
+	if sector_time < quiet_until:
+		return
+	_attrition_accum_sec += scaled_delta * (maxf(0.5, squad_ids("friendly").size() * 0.5) if base.active else 1.0)
 	if _attrition_accum_sec < 45.0:
 		return
 	_attrition_accum_sec -= 45.0

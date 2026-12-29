@@ -19,6 +19,8 @@ func _ready() -> void:
 	add_child(_map)
 	resized.connect(func() -> void: _map.size = size)
 
+var squad: String = "" # the one chosen on the sector map
+
 ## Fills the map table's order sheet with the choices for the chosen sector.
 func fill(box: VBoxContainer, actions: Array[Callable]) -> void:
 	_box = box
@@ -47,6 +49,8 @@ func fill(box: VBoxContainer, actions: Array[Callable]) -> void:
 	_pick("Attack when ready", func() -> void: th.set_order(_chosen, "ATTACK"), elsewhere and attacking, elsewhere)
 	var first := th.has_priority("friendly", _chosen)
 	_pick("This front is fed first" if first else "Feed this front first", func() -> void: th.set_priority("friendly", _chosen), first, rec["owner"] == "contested")
+	if SectorSim.base.active and SectorSim.squads.has(squad):
+		_pick("Send %s there" % SectorSim.squads[squad]["name"], func() -> void: _note = th.send_squad(squad, _chosen), false, elsewhere and SectorSim.squad_ids("friendly").size() > 1)
 	if SectorSim.relocation.is_empty():
 		_pick("Move headquarters there", func() -> void: _note = SectorSim.order_relocation(_chosen), false, elsewhere)
 	else:

@@ -35,10 +35,12 @@ static func fresh_tier2(now: float) -> Dictionary:
 static func fit_men(snap: Dictionary, side: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for ent in snap["entities"].values():
-		if ent["kind"] == "infantry" and ent["faction"] == side and ent["status"] == "ok" and not String(ent["squad"]).is_empty():
+		if ent["kind"] == "infantry" and ent["faction"] == side and ent["status"] == "ok" and not String(ent["squad"]).is_empty() and Formations.is_line(snap["squads"].get(ent["squad"], {})):
 			out.append(ent)
 	return out
 
+## fit_men() leaves out camp and the trades: they are behind the line, not in it.
+##
 ## One tick. `ctx` gives {rng, era, visibility, clock, sim_seconds, cautious, recruit: Callable(snapshot, squad) -> void}.
 ## Returns {"shells": [{side, scale}], "taken": side or "", "lost": {side: n}}.
 static func tick(snap: Dictionary, dt: float, ctx: Dictionary) -> Dictionary:
@@ -54,7 +56,7 @@ static func tick(snap: Dictionary, dt: float, ctx: Dictionary) -> Dictionary:
 	var contact: float = [CONTACT_QUIET, CONTACT_ATTACK, CONTACT_MELEE][attackers.size()] * lerpf(0.55, 1.0, float(ctx["visibility"]))
 	if ctx.get("cautious", false):
 		contact *= 0.5
-	if men["friendly"].is_empty() or men["enemy"].is_empty():
+	if float(snap["sector_time"]) < float(snap.get("quiet_until", 0.0)) or men["friendly"].is_empty() or men["enemy"].is_empty():
 		contact = 0.0
 	t2["heat"] = lerpf(float(t2["heat"]), contact / CONTACT_MELEE, 0.3)
 
@@ -118,7 +120,7 @@ static func _launchers(snap: Dictionary, side: String, foes: Array, dt: float, c
 	var rng: RandomNumberGenerator = ctx["rng"]
 	var launcher := LauncherSim.spec(ctx["era"])
 	for squad in snap["squads"].values():
-		if squad["faction"] != side or rng.randf() > dt / 40.0:
+		if squad["faction"] != side or not Formations.is_line(squad) or rng.randf() > dt / 40.0:
 			continue
 		if int(squad["heavy_rounds"]) <= 0:
 			if _draw(snap, side, "heavy"):
@@ -263,7 +265,7 @@ static func _replace(snap: Dictionary, dt: float, ctx: Dictionary) -> void:
 		return
 	t2["replace_accum"] = 0.0
 	for side in SIDES:
-		if int(snap["reserves"][side]) <= 0:
+		if int(snap["reserves"][side]) <= 0 or (side == "friendly" and bool(snap.get("base", {}).get("active", false))):
 			continue
 		for squad in snap["squads"].values():
 			if squad["faction"] != side:
@@ -315,25 +317,27 @@ static func order_attack(snap: Dictionary, side: String) -> void:
 ## snapshot is made live; the live sector then finds each man his own cover.
 static func place_squads(snap: Dictionary) -> void:
 	var front := float(snap.get("tier2", {}).get("front", 0.0))
-	var starts := {
-		"friendly": [SectorLayout.ALPHA_START, SectorLayout.BRAVO_START], "enemy": [SectorLayout.EAST_1_START, SectorLayout.EAST_2_START]
-	}
 	var goals := {"friendly": SectorLayout.VILLAGE + Vector2(-30.0, 0.0), "enemy": SectorLayout.HQ + Vector2(60.0, 0.0)}
 	var seen := {"friendly": 0, "enemy": 0}
 	for squad in snap["squads"].values():
 		var side: String = squad["faction"]
-		var i: int = mini(seen[side], 1)
-		seen[side] = int(seen[side]) + 1
-		var at: Vector2 = starts[side][i]
-		var push := clampf(front if side == "friendly" else -front, 0.0, 0.85)
-		squad["target"] = at.lerp((goals[side] as Vector2) + Vector2(0.0, (i * 2 - 1) * 24.0), push)
-		squad["order"] = "HOLD"
 		squad["facing"] = Vector2.RIGHT if side == "friendly" else Vector2.LEFT
+		squad["order"] = "HOLD"
+		if not Formations.is_line(squad):
+			squad["target"] = SectorLayout.TRUCK_YARD + Vector2(-4.0, 10.0)
+			continue
+		var i: int = seen[side]
+		seen[side] = i + 1
+		var at := SectorSim.line_post(side, i)
+		var push := clampf(front if side == "friendly" else -front, 0.0, 0.85)
+		squad["target"] = at.lerp((goals[side] as Vector2) + Vector2(0.0, (i % 2 * 2 - 1) * (24.0 + 20.0 * (i / 2))), push)
 
 ## How far the live fight had moved when the player left, on the same scale.
 static func front_from_live(snap: Dictionary) -> float:
 	var gain := {"friendly": 0.0, "enemy": 0.0}
 	for squad in snap["squads"].values():
+		if not Formations.is_line(squad):
+			continue
 		var side: String = squad["faction"]
 		var start := SectorLayout.ALPHA_START.x if side == "friendly" else SectorLayout.EAST_1_START.x
 		var goal := SectorLayout.VILLAGE.x if side == "friendly" else 60.0

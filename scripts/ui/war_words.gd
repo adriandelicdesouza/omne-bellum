@@ -22,6 +22,25 @@ static func squad(id: String) -> String:
 	var mood := "pinned" if float(rep["suppression"]) > SectorSim.SUPPRESSED_THRESHOLD else ("under fire" if float(rep["suppression"]) > 0.08 else "quiet")
 	return "%s: %d men, %s" % [title, int(rep["strength"]), mood]
 
+## The camp in one breath: who sleeps there, who is coming, and why nobody is.
+static func camp() -> String:
+	var base: BaseSim = SectorSim.base
+	var ready := Formations.waiting(SectorSim.entities).size()
+	var training := Formations.men_of(SectorSim.entities, Formations.CAMP).size() - ready
+	var problem := base.recruit_problem()
+	return "Beds: %d of %d taken. In camp: %d ready, %d in training. %s" % [BaseSim.men_on_strength(SectorSim.entities), base.beds(), ready, training, problem if not problem.is_empty() else "Recruits are coming in."]
+
+## What a lorry or a gun is doing.
+static func vehicle(ent: Dictionary) -> String:
+	if ent["controller"] == "PLAYER":
+		return "you have it"
+	if ent["kind"] == "artillery":
+		return "ready" if SectorSim.base.gun_is_crewed(ent["id"]) else "no crew left"
+	return {
+		"PARKED": "waiting in the yard", "FETCH_BACKLINE": "on the way to the rear depot", "HAUL_FORWARD": "bringing crates to the Forward Depot",
+		"HAUL_SHELLS": "bringing shells to the gun pit", "HAUL_SITE": "bringing crates to our own buildings", "REPAIRING": "broken down", "HOLD_GRACE": "waiting"
+	}.get(ent["order"], "on the road")
+
 ## One line for a front, whichever tier it is being fought in.
 static func front(id: String) -> String:
 	var th := SectorSim.theatre

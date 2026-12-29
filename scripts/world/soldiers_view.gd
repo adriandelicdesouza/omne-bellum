@@ -57,10 +57,14 @@ func _trim_bodies() -> void:
 		_views.erase(id)
 
 func _process(delta: float) -> void:
+	for id in _boxes.keys():
+		if not SectorSim.squads.has(id):
+			_boxes[id].queue_free()
+			_boxes.erase(id)
 	for v in _views.values():
 		v.update_pose(delta, _show_player)
 	for squad in SectorSim.squads.values():
-		if squad["faction"] != "friendly":
+		if squad["faction"] != "friendly" or not Formations.is_line(squad):
 			continue
 		if not _boxes.has(squad["id"]):
 			var kit := MeshKit.new()

@@ -22,6 +22,9 @@ var _crouch: float = 0.0
 var _prone: float = 0.0
 var _raise: float = 0.0
 var _work: float = 0.0 # digging or bandaging, weapon slung
+var _laden: float = 0.0 # a crate in his arms, weapon slung
+var _crate: MeshInstance3D
+var _weapon_id: String = ""
 var _dead_roll: float = 0.0
 var _kick: float = 0.0
 var _speed: float = 0.0
@@ -52,10 +55,8 @@ func setup(id: String) -> void:
 	_skeleton.add_child(body)
 	body.skin = _skeleton.create_skin_from_rest_transforms()
 	body.skeleton = NodePath("..")
-	var model := String(CombatModel.weapon(ent["weapon"], EraLoader.active_era)["model"])
-	_support = WeaponMeshes.SUPPORT[model]
 	_gun = MeshInstance3D.new()
-	_gun.mesh = _weapon_mesh(ent["weapon"], friendly)
+	_arm(ent)
 	_gun.visibility_range_end = 500.0
 	add_child(_gun)
 	scale = Vector3.ONE * lerpf(0.96, 1.03, (_seed / 7 % 100) / 100.0)
@@ -64,6 +65,12 @@ func setup(id: String) -> void:
 	_dead_roll = 1.0 if ent["status"] != "ok" else 0.0
 	_turned.resize(_rest.size())
 	_at.resize(_rest.size())
+
+## A man given another job in his squad takes over the weapon that goes with it.
+func _arm(ent: Dictionary) -> void:
+	_weapon_id = ent["weapon"]
+	_support = WeaponMeshes.SUPPORT[String(CombatModel.weapon(_weapon_id, EraLoader.active_era)["model"])]
+	_gun.mesh = _weapon_mesh(_weapon_id, ent["faction"] == "friendly")
 
 func kick() -> void:
 	_kick = 1.0
@@ -316,6 +323,9 @@ func update_pose(delta: float, show_player: bool) -> void:
 	_dead_roll = move_toward(lerpf(_dead_roll, 0.0 if ok else 1.0, 1.0 - exp(-5.0 * delta)), 0.0 if ok else 1.0, delta * 0.05)
 	_raise = lerpf(_raise, 1.0 if aiming else (0.55 if stance == 2 else 0.0), 1.0 - exp(-9.0 * delta))
 	_work = lerpf(_work, 1.0 if ok and (treating or digging) else 0.0, ease_k)
+	_laden = lerpf(_laden, 1.0 if ok and not String(ent.get("carrying", "")).is_empty() else 0.0, ease_k)
+	if ent["weapon"] != _weapon_id:
+		_arm(ent)
 	_bend(ent, treating)
 
 ## Ground covered by two steps: short at a walk, long at a run.
@@ -377,6 +387,8 @@ func _bend(ent: Dictionary, treating: bool) -> void:
 	var gun := carry.interpolate_with(level, smoothstep(0.0, 1.0, _raise))
 	if _work > 0.001:
 		gun = gun.interpolate_with(chest * Transform3D(Basis(Vector3.BACK, 0.6) * Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.02, 0.02, 0.19)), smoothstep(0.0, 1.0, _work))
+	elif _laden > 0.001:
+		gun = gun.interpolate_with(chest * Transform3D(Basis(Vector3.BACK, 0.6) * Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.02, 0.02, 0.19)), smoothstep(0.0, 1.0, _laden))
 	if _dead_roll > 0.001:
 		gun = gun.interpolate_with(Transform3D(Basis(Vector3.UP, 0.6) * Basis(Vector3.BACK, PI * 0.5), Vector3(0.62, 0.05, -0.35)), _dead_roll)
 	_gun.transform = gun
@@ -392,6 +404,12 @@ func _bend(ent: Dictionary, treating: bool) -> void:
 		var down := _facing(Vector3(0, -0.5, -1), Vector3(0, -1, 0.5), 1.0)
 		right_turn = right_turn.slerp(down, _work)
 		left_turn = left_turn.slerp(_facing(Vector3(0, -0.5, -1), Vector3(0, -1, 0.5), -1.0), _work)
+	_carry_crate(chest)
+	if _laden > 0.001: # one hand under each end
+		right = right.lerp(chest * Vector3(0.36, -0.30, -0.36), _laden)
+		left = left.lerp(chest * Vector3(-0.36, -0.30, -0.36), _laden)
+		right_turn = right_turn.slerp(_turned[CHEST] * _facing(Vector3(-0.3, 0, -1), Vector3(-0.4, 1, 0), 1.0), _laden)
+		left_turn = left_turn.slerp(_turned[CHEST] * _facing(Vector3(0.3, 0, -1), Vector3(0.4, 1, 0), -1.0), _laden)
 	if _dead_roll > 0.001: # arms flung out; a wounded man holds his side
 		var holds: bool = ent["status"] == "down"
 		var up := 1.0 if on_back else -1.0
@@ -403,6 +421,17 @@ func _bend(ent: Dictionary, treating: bool) -> void:
 	_reach(R_ARM, right - right_turn * PALM * (1.0 - _dead_roll), out * Vector3(0.75, -0.75, 0.35), right_turn)
 	_reach(L_ARM, left - left_turn * Vector3(-PALM.x, PALM.y, 0.0) * (1.0 - _dead_roll), out * Vector3(-0.55, -0.90, 0.10), left_turn)
 	_show()
+
+func _carry_crate(chest: Transform3D) -> void:
+	if _crate == null:
+		if _laden < 0.05:
+			return
+		_crate = MeshInstance3D.new()
+		_crate.mesh = StructuresView.crate_mesh()
+		_crate.visibility_range_end = 300.0
+		add_child(_crate)
+	_crate.visible = _laden > 0.5
+	_crate.transform = chest * Transform3D(Basis.from_scale(Vector3.ONE * 0.85), Vector3(0.0, -0.34, -0.42))
 
 ## The two arms a player sees holding his own weapon, in the weapon's space.
 static func view_arms(model: String, look: Dictionary) -> ArrayMesh:

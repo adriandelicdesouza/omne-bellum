@@ -319,7 +319,7 @@ func _open_menu(title: String, items: Array) -> void:
 
 ## The clipboard in the cab: what to take on at the rear depot.
 func _open_cargo_menu(truck: Dictionary) -> void:
-	if SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS) > SectorSim.DEPOT_INTERACT_RADIUS_M:
+	if SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS, truck["id"]) > SectorSim.DEPOT_INTERACT_RADIUS_M:
 		_say("You can choose a load at the rear depot.")
 		return
 	var items: Array = [["What the front lacks most", _load_truck.bind(""), true]]
@@ -342,7 +342,7 @@ func _take_crate(kind: String) -> void:
 	_close_menu()
 
 func _load_truck(kind: String) -> void:
-	_say(SectorSim.transfer_truck_cargo("logi_truck_1", kind))
+	_say(SectorSim.transfer_truck_cargo(SectorSim.possessed_entity_id, kind))
 	_close_menu()
 
 func _close_menu() -> void:
@@ -411,7 +411,7 @@ func _pocket_check(ent: Dictionary) -> String:
 		"truck":
 			lines.append("Load: %s" % (Stores.describe(ent["cargo"]) if int(ent["cargo_crates"]) > 0 else "empty"))
 			lines.append("Fuel: %s" % ("dry" if float(ent["fuel"]) <= 0.0 else ("low" if float(ent["fuel"]) < 0.25 else "plenty")))
-			lines.append("Rear depot %.0f m, Forward Depot %.0f m" % [SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS), SectorSim.depot_distance(SectorSim.FORWARD_DEPOT_POS)])
+			lines.append("Rear depot %.0f m, Forward Depot %.0f m" % [SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS, ent["id"]), SectorSim.depot_distance(SectorSim.FORWARD_DEPOT_POS, ent["id"])])
 		"infantry":
 			lines.append(WeaponView.ammo_feel(ent))
 			lines.append(MedicalModel.describe(ent, GameState.medical_realism_level))
@@ -556,9 +556,17 @@ func _show_orders() -> void:
 		names.append(SectorSim.squads[id]["name"])
 		strengths.append(WarWords.squad(id))
 	if SectorSim.squad_reports.is_empty():
-		_card_box.add_child(PaperKit.label("%s hold the line on the ridge, %.0f m east. Two enemy squads face them. Expect them to probe us within minutes." % [" and ".join(names), snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
+		if SectorSim.base.active:
+			_card_box.add_child(PaperKit.label("%s is all we have in the line, on the ridge %.0f m east, with a few engineers and carriers in camp. The front is quiet for now. Build up a camp, take in recruits and form the squads you need before you go forward. The enemy is doing the same." % [names[0] if not names.is_empty() else "Nobody", snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
+		else:
+			_card_box.add_child(PaperKit.label("%s hold the line on the ridge, %.0f m east. Two enemy squads face them. Expect them to probe us within minutes." % [" and ".join(names), snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
 	else:
 		_card_box.add_child(PaperKit.label(". ".join(strengths) + ".", 15))
+	if SectorSim.base.active:
+		_card_box.add_child(PaperKit.label(WarWords.camp(), 14))
+		var sites := SectorSim.base.sites()
+		if not sites.is_empty():
+			_card_box.add_child(PaperKit.label("Being built: %s." % ", ".join(sites.slice(0, 4).map(func(b: Dictionary) -> String: return "%s (%s)" % [String(b["label"]).to_lower(), MapTableView.state_of(b)])), 14))
 	if SectorSim.theatre != null:
 		_card_box.add_child(PaperKit.label("The war is won when %s, their capital, falls, or when their army has no men and no heart left. It is lost the same way. %s" % [SectorSim.theatre.sectors[TheatreSim.sector_id(TheatreSim.COLS - 1, TheatreSim.CAPITAL_ROW)]["name"], WarWords.ground()], 15))
 		for id in SectorSim.theatre.contested_ids():

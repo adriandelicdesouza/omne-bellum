@@ -57,7 +57,7 @@ func tick(dt: float) -> void:
 ## Squad leaders call for help when they are pinned or nearly gone.
 func _consider_requests() -> void:
 	for squad in SectorSim.squads.values():
-		if squad["faction"] != "friendly" or SectorSim.sector_time < float(_request_ready_at.get(squad["id"], 20.0)):
+		if squad["faction"] != "friendly" or not Formations.is_line(squad) or SectorSim.sector_time < float(_request_ready_at.get(squad["id"], 20.0)):
 			continue
 		var members := SectorSim.get_squad_members(squad["id"])
 		if members.is_empty():

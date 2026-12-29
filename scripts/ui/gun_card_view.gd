@@ -5,7 +5,7 @@ extends PanelContainer
 ## mils with a firing table, and full simulation adds wind, height and a help card. The plotting board
 ## underneath shows where the last shells fell, once an observer has reported them (D12).
 
-const GUN_ID: String = "gun_105mm_1"
+const FIRST_GUN: String = "gun_105mm_1"
 const BOARD_M: float = 120.0 # metres from the middle of the plotting board to its edge
 const TABLE_RANGES: Array = [300, 400, 500, 600, 700, 800]
 
@@ -39,7 +39,7 @@ func _ready() -> void:
 func attach_sheets(parent: Node) -> void:
 	_plan = FirePlanView.new()
 	_plan.target_chosen.connect(func(at: Vector2) -> void:
-		SectorSim.set_gun_target(at)
+		SectorSim.set_gun_target(at, gun_id())
 		close_sheets())
 	parent.add_child(_plan)
 	_help = PanelContainer.new()
@@ -90,9 +90,9 @@ func toggle_help() -> void:
 ## Number keys: targets on the assisted step, charges on the others. Returns what the crew says.
 func press_number(slot: int) -> String:
 	if GameState.artillery_difficulty == 0:
-		var sols := SectorSim.get_reported_fire_solutions(GUN_ID)
-		return SectorSim.set_gun_target(sols[slot - 1]["pos"], GUN_ID) if slot <= mini(6, sols.size()) else ""
-	return SectorSim.set_gun_charge(slot, GUN_ID) if slot <= Ballistics.CHARGE_MPS.size() else ""
+		var sols := SectorSim.get_reported_fire_solutions(gun_id())
+		return SectorSim.set_gun_target(sols[slot - 1]["pos"], gun_id()) if slot <= mini(6, sols.size()) else ""
+	return SectorSim.set_gun_charge(slot, gun_id()) if slot <= Ballistics.CHARGE_MPS.size() else ""
 
 func tick(delta: float, shown: bool) -> void:
 	visible = shown
@@ -102,7 +102,7 @@ func tick(delta: float, shown: bool) -> void:
 	_refresh_in -= delta
 	if _refresh_in <= 0.0:
 		_refresh_in = 0.1
-		_text.text = KeyBindings.shown(_card(SectorSim.get_entity(GUN_ID)))
+		_text.text = KeyBindings.shown(_card(SectorSim.get_entity(gun_id())))
 		_board.queue_redraw()
 
 func _card(gun: Dictionary) -> String:
@@ -112,7 +112,7 @@ func _card(gun: Dictionary) -> String:
 	if level >= 2:
 		lines.append("Sight %04.0f mils   Elevation %.0f mils" % [float(gun["azimuth_deg"]) * Ballistics.MILS_PER_DEG, float(gun["elevation_mil"])])
 	else:
-		lines.append("Bearing %03.0f°   Range %.0f m%s" % [float(gun["azimuth_deg"]), float(gun["range_m"]), "   laying…" if SectorSim.gun_is_laying(GUN_ID) else ""])
+		lines.append("Bearing %03.0f°   Range %.0f m%s" % [float(gun["azimuth_deg"]), float(gun["range_m"]), "   laying…" if SectorSim.gun_is_laying(gun_id()) else ""])
 	if level >= 1:
 		lines.append("Charge %d of 7  [1-7]" % charge)
 	if level >= 3:
@@ -120,7 +120,7 @@ func _card(gun: Dictionary) -> String:
 		lines.append("Wind from %04.0f mils, %.0f m/s" % [fposmod(rad_to_deg(atan2(-w.x, w.y)), 360.0) * Ballistics.MILS_PER_DEG, w.length()])
 	lines.append("")
 	# Targets come only from delivered reports (D12)
-	var sols := SectorSim.get_reported_fire_solutions(GUN_ID)
+	var sols := SectorSim.get_reported_fire_solutions(gun_id())
 	if sols.is_empty():
 		lines.append("No targets reported.")
 	for i in range(mini(6 if level == 0 else 4, sols.size())):
@@ -167,3 +167,7 @@ func _draw_board() -> void:
 		_board.draw_line(p - Vector2(4, 4), p + Vector2(4, 4), ink, 2.0, true)
 		_board.draw_line(p - Vector2(4, -4), p + Vector2(4, -4), ink, 2.0, true)
 		_board.draw_string(font, p + Vector2(6, 4), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ink)
+
+## The gun he is standing at.
+static func gun_id() -> String:
+	return SectorSim.possessed_entity_id if SectorSim.get_entity(SectorSim.possessed_entity_id).get("kind", "") == "artillery" else FIRST_GUN

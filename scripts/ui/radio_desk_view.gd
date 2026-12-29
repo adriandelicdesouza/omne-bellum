@@ -7,6 +7,7 @@ var _actions: Array[Callable] = []
 var _calls: VBoxContainer
 var _log: VBoxContainer
 var _note: String = ""
+var _posts_from: int = 0
 var _refresh_in: float = 0.0
 
 func _ready() -> void:
@@ -62,23 +63,26 @@ func _rebuild() -> void:
 	_calls.add_child(PaperKit.heading(EraLoader.desk_name()))
 	_calls.add_child(PaperKit.label(GameState.get_formatted_clock(), 13, PaperKit.FADED))
 	_calls.add_child(PaperKit.rule())
-	# At most one open call per squad, so two calls plus five posts stays inside nine entries
+	# Two calls at a time and at most four posts, so everything stays inside nine entries
 	if SectorSim.support_requests.is_empty():
 		_calls.add_child(PaperKit.label("No calls waiting.", 14, PaperKit.FADED))
-	for req in SectorSim.support_requests:
+	for req in SectorSim.support_requests.slice(0, 2):
 		var id := int(req["id"])
 		_calls.add_child(PaperKit.label("%s: \"%s\"" % [SectorSim.squads[req["squad"]]["name"], req["text"]], 14, PaperKit.RED))
 		_pick("Yes, send it" if req["kind"] == "fire" else "Yes, pull back", _answer.bind(id, true))
 		_pick("No, hold on", _answer.bind(id, false))
 	_calls.add_child(PaperKit.rule())
 	_calls.add_child(PaperKit.label("Take over in the field", 14, PaperKit.FADED))
-	for squad_id in SectorSim.squad_ids("friendly"):
-		var leader := SectorSim.get_squad_leader(squad_id)
-		var title: String = SectorSim.squads[squad_id]["name"]
-		_pick("%s squad leader" % title if not leader.is_empty() else "%s: nobody left" % title,
-			func() -> void: SectorSim.swap_to_entity(leader["id"]), not leader.is_empty())
-	_pick(EraLoader.truck_name(), func() -> void: SectorSim.swap_to_entity("logi_truck_1"))
-	_pick(EraLoader.gun_name(), func() -> void: SectorSim.swap_to_entity("gun_105mm_1"))
+	var posts := _posts()
+	if _posts_from >= posts.size():
+		_posts_from = 0
+	var room := 4 if posts.size() <= 4 else 3
+	for post in posts.slice(_posts_from, _posts_from + room):
+		_pick(post[0], func() -> void: SectorSim.swap_to_entity(post[1]), not String(post[1]).is_empty())
+	if posts.size() > room:
+		_pick("More posts (%d in all)" % posts.size(), func() -> void:
+			_posts_from += room
+			_rebuild())
 	var known := not SectorSim.perceived_contacts.is_empty()
 	var shells := GameState.artillery_shell_crates
 	_pick("Fire on the newest sighting (%d shells)" % shells if known else "Fire mission: nothing sighted", func() -> void:
@@ -98,6 +102,22 @@ func _rebuild() -> void:
 		var msg: Dictionary = GameState.radio_queue[i]
 		var urgent: bool = msg["priority"] in ["URGENT", "CASUALTY", "CONTACT"]
 		_log.add_child(PaperKit.label("%s, %s: %s" % [msg["sender"], msg["grid"], msg["text"]], 13, PaperKit.RED if urgent else PaperKit.INK))
+
+## Everybody the Commander can change places with: [label, entity id or ""].
+func _posts() -> Array:
+	var out: Array = []
+	for squad_id in SectorSim.squad_ids("friendly"):
+		var leader := SectorSim.get_squad_leader(squad_id)
+		var title: String = SectorSim.squads[squad_id]["name"]
+		out.append(["%s squad leader" % title if not leader.is_empty() else "%s: nobody left" % title, leader.get("id", "")])
+	for ent in SectorSim.base.lorries() + SectorSim.base.guns():
+		out.append([ent["display_name"], ent["id"]])
+	for squad_id in SectorSim.base.formations():
+		if not Formations.is_line(SectorSim.squads[squad_id]):
+			var men := SectorSim.get_squad_members(squad_id)
+			if not men.is_empty():
+				out.append(["A man of %s" % SectorSim.squads[squad_id]["name"], men[0]["id"]])
+	return out
 
 func _answer(id: int, approve: bool) -> void:
 	_note = SectorSim.answer_support_request(id, approve)

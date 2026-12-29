@@ -18,6 +18,7 @@ const TRENCH_DEPTH_M: float = 1.2 # assumption: depth at the fire step, so a sta
 const TRENCH_FLOOR_HALF_M: float = 0.7
 const TRENCH_WALL_M: float = 0.4
 const PARAPET_M: float = 0.4
+const TRACK_SPEED: float = 1.25 # assumption: a firm road against wet pasture
 const LOS_STEP_M: float = 2.5
 const OBSTACLE_HEIGHT_M: Array[float] = [0.0, 3.2, 7.0, 1.4, 6.0]
 
@@ -31,6 +32,8 @@ var _heights := PackedFloat32Array()
 var _obstacles := PackedByteArray()
 var _surface := PackedByteArray()
 var _works: Dictionary = {} # Vector2i tile -> Array of earthworks
+var _covered: Dictionary = {} # obstacle cell -> what was there before we built on it
+var _tracks: Array = [] # roads laid by engineers, as [from, to]
 
 static func shared() -> SectorTerrain:
 	if _shared == null or _shared_id != SectorLayout.ID:
@@ -185,7 +188,7 @@ func netted(p: Vector2) -> bool:
 
 ## How fast a man gets on at p, as a share of his speed in the open: hedges, wire and walls hold him up.
 func speed_at(p: Vector2) -> float:
-	var k := InfantrySim.HEDGE_SPEED if obstacle_at(p.x, p.y) == Obstacle.HEDGE else 1.0
+	var k := InfantrySim.HEDGE_SPEED if obstacle_at(p.x, p.y) == Obstacle.HEDGE else (TRACK_SPEED if not _tracks.is_empty() and on_track(p) else 1.0)
 	for w in _works_at(p):
 		if (w["type"] == "wire" or w["type"] == "sandbags") and float(w["progress"]) > 0.3:
 			var wire: bool = w["type"] == "wire"
@@ -224,6 +227,37 @@ func find_cover(desired: Vector2, threat_dir: Vector2, radius: float = 9.0) -> V
 
 func clear_works() -> void:
 	_works.clear()
+	clear_structures()
+
+## Buildings put up during the war block sight and movement like any house. The ground under them comes
+## back when they go.
+func stamp_structure(center: Vector2, size: Vector2, yaw: float) -> void:
+	var half := size * 0.5
+	var n := ceili(half.length() / OBS_M)
+	for ix in range(-n, n + 1):
+		for iz in range(-n, n + 1):
+			var off := Vector2(ix, iz) * OBS_M
+			var local := off.rotated(yaw)
+			var i := _obs_index(center.x + off.x, center.y + off.y)
+			if i >= 0 and absf(local.x) <= half.x and absf(local.y) <= half.y:
+				if not _covered.has(i):
+					_covered[i] = _obstacles[i]
+				_obstacles[i] = Obstacle.BUILDING
+
+func clear_structures() -> void:
+	for i in _covered:
+		_obstacles[i] = _covered[i]
+	_covered.clear()
+	_tracks.clear()
+
+func add_track(a: Vector2, b: Vector2) -> void:
+	_tracks.append([a, b])
+
+func on_track(p: Vector2) -> bool:
+	for t in _tracks:
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, t[0], t[1])) < 5.0:
+			return true
+	return false
 
 ## Registers a trench or other fieldwork. The dictionary is kept by reference, so digging and damage show
 ## up here.

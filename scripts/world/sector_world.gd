@@ -11,6 +11,7 @@ var structures: StructuresView
 var soldiers: SoldiersView
 var fx: BattleFx
 var works: WorksView
+var camp: BaseView
 var machines: MachinesView
 var convoy: Dictionary = {} # entity id -> VehicleView of a lorry passing through
 
@@ -22,6 +23,9 @@ func _ready() -> void:
 	works = WorksView.new()
 	works.name = "Works"
 	add_child(works)
+	camp = BaseView.new()
+	camp.name = "Camp"
+	add_child(camp)
 	soldiers = SoldiersView.new()
 	soldiers.name = "Soldiers"
 	add_child(soldiers)
@@ -40,6 +44,17 @@ func _ready() -> void:
 	SectorSim.sector_changed.connect(func(_id: String) -> void: rebuild())
 	SectorSim.vehicle_joined.connect(_on_vehicle_joined)
 	SectorSim.vehicle_left.connect(_on_vehicle_left)
+	SectorSim.sector_reset.connect(_sync_vehicles)
+	_sync_vehicles()
+
+## Lorries and guns beyond the two that stand in the yard from the start.
+func _sync_vehicles() -> void:
+	for id in convoy.keys():
+		if not SectorSim.entities.has(id):
+			_on_vehicle_left(id)
+	for ent in SectorSim.entities.values():
+		if ent["kind"] in ["truck", "artillery"] and not (ent["id"] in ["logi_truck_1", "gun_105mm_1"]):
+			_on_vehicle_joined(ent["id"])
 
 func _build_ground() -> void:
 	_built = SectorLayout.ID
@@ -63,6 +78,7 @@ func rebuild() -> void:
 	fx.clear()
 	for id in convoy.keys():
 		_on_vehicle_left(id)
+	_sync_vehicles()
 	if _built == SectorLayout.ID:
 		return
 	MapSheet.prepare() # painted on a worker thread while the ground is built here
@@ -73,9 +89,22 @@ func rebuild() -> void:
 	_on_weather_changed(_weather.x, _weather.y)
 
 func _on_vehicle_joined(id: String) -> void:
+	if convoy.has(id):
+		return
 	var view := VehicleView.new()
 	view.entity_id = id
 	view.name = id
+	var ent := SectorSim.get_entity(id)
+	if ent.has("home"): # ours to keep, so it can be boarded like the first ones
+		var truck: bool = ent["kind"] == "truck"
+		var body: Node3D = load("res://scenes/vehicle_body.tscn").instantiate()
+		body.entity_id = id
+		body.prompt_verb = "Board" if truck else "Man"
+		body.display_label = ent["display_name"]
+		if not truck:
+			body.get_node("Collision").shape.size = Vector3(2.0, 1.6, 3.4) # as the first gun's in main.tscn
+		view.add_child(body)
+		view.body_path = NodePath("Body")
 	add_child(view)
 	_let_snow_settle(view)
 	convoy[id] = view

@@ -427,10 +427,14 @@ func _depot(at: Vector2, capacity: int, rng: RandomNumberGenerator, big: bool) -
 	_crate_stacks["backline" if big else "forward"] = mm
 
 ## The same box in the dumps and in a man's arms.
+static var _one_crate: Mesh
+
 static func crate_mesh() -> Mesh:
-	var crate := MeshKit.new()
-	crate.crate(Vector3.ZERO, Vector3(0.82, 0.36, 0.46), 0.0, Color(0.25, 0.25, 0.15, 0.85))
-	return crate.commit()
+	if _one_crate == null:
+		var crate := MeshKit.new()
+		crate.crate(Vector3.ZERO, Vector3(0.82, 0.36, 0.46), 0.0, Color(0.25, 0.25, 0.15, 0.85))
+		_one_crate = crate.commit()
+	return _one_crate
 
 func _update_stacks() -> void:
 	_crate_stacks["backline"].visible_instance_count = clampi(GameState.backline_ammo_crates, 0, 60)

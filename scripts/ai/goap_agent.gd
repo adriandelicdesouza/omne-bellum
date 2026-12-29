@@ -231,8 +231,9 @@ func get_debug_summary() -> String:
 	var ctrl := String(ent["controller"])
 	if ctrl == "AI" and float(ent["handoff_grace_sec"]) > 0.0:
 		ctrl = "AI, grace %.1fs" % float(ent["handoff_grace_sec"])
-	return "[%s | %s] Order: %s | Goal: %s\n  Plan: %s (cost %.0f) | Blocked: %s\n  hp %d  supp %.2f  cover %.2f  rounds %d" % [
-		ent["display_name"], ctrl, ent["order"], active_goal,
+	var job: Dictionary = ent.get("job", {})
+	return "[%s | %s] Order: %s%s | Goal: %s\n  Plan: %s (cost %.0f) | Blocked: %s\n  hp %d  supp %.2f  cover %.2f  rounds %d" % [
+		ent["display_name"], ctrl, ent["order"], "" if job.is_empty() else " | Job: %s %s" % [job["do"], job.get("at", "")], active_goal,
 		" -> ".join(active_plan) if not active_plan.is_empty() else "none", plan_cost if plan_cost < 1000.0 else 0.0,
 		"none" if blocked_preconditions.is_empty() else ", ".join(blocked_preconditions),
 		int(ent["health"]), float(ent["suppression"]), float(ent["cover"]), int(ent["rounds"])
