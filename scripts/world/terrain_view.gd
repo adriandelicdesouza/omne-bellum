@@ -5,6 +5,8 @@ extends Node3D
 ## or craters have changed the ground.
 
 const CHUNK_M: float = 100.0
+const FAR_CHUNKS: int = 4 # chunks across one far block
+const FAR_FROM_M: float = 700.0 # to the middle of a block; beyond it the ground is drawn at 8 m instead of 4
 const TILE_M: float = SectorTerrain.WORK_TILE_M
 const TILE_STEP_M: float = 0.5
 const TILE_N: int = 65
@@ -80,6 +82,7 @@ func _build_chunks() -> void:
 	plane.subdivide_depth = plane.subdivide_width
 	plane.material = material
 	var count := int(SectorLayout.SIZE_M / CHUNK_M)
+	var blocks := _build_far_blocks(count)
 	var grid := SectorSim.terrain.height_grid()
 	var cells := int(CHUNK_M / SectorTerrain.GRID_M)
 	for ix in range(count):
@@ -95,6 +98,35 @@ func _build_chunks() -> void:
 				high = maxf(high, h)
 			mi.custom_aabb = AABB(Vector3(-CHUNK_M * 0.5, low - 8.0, -CHUNK_M * 0.5), Vector3(CHUNK_M, high - low + 16.0, CHUNK_M))
 			add_child(mi)
+			var block: MeshInstance3D = blocks[Vector2i(ix / FAR_CHUNKS, iz / FAR_CHUNKS)]
+			var box := block.custom_aabb
+			var under := minf(box.position.y, low - 8.0)
+			box.size.y = maxf(box.end.y, high + 8.0) - under
+			box.position.y = under
+			block.custom_aabb = box
+			mi.visibility_parent = mi.get_path_to(block) # drawn only while its block is not
+
+## One coarse sheet for every 16 chunks, shown in their place far from the camera.
+func _build_far_blocks(count: int) -> Dictionary:
+	var side := CHUNK_M * FAR_CHUNKS
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(side, side)
+	plane.subdivide_width = int(side / (SectorTerrain.GRID_M * 2.0)) - 1
+	plane.subdivide_depth = plane.subdivide_width
+	plane.material = material
+	var blocks := {}
+	for ix in range(count / FAR_CHUNKS):
+		for iz in range(count / FAR_CHUNKS):
+			var mi := MeshInstance3D.new()
+			mi.mesh = plane
+			var mid := Vector2(SectorLayout.MIN_X + (ix + 0.5) * side, SectorLayout.MIN_Z + (iz + 0.5) * side)
+			var h := SectorSim.terrain.base_height_at(mid.x, mid.y)
+			mi.position = Vector3(mid.x, 0.0, mid.y)
+			mi.custom_aabb = AABB(Vector3(-side * 0.5, h, -side * 0.5), Vector3(side, 0.1, side))
+			mi.visibility_range_begin = FAR_FROM_M
+			add_child(mi)
+			blocks[Vector2i(ix, iz)] = mi
+	return blocks
 
 # ------------------------------------------------------------------ dug and shelled ground
 

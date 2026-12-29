@@ -77,7 +77,8 @@ func _test_new_war(t: SceneTree) -> void:
 	t.check(_press(menu, "Unload") and _press(menu, "Men") and _press(menu._side, "2 lorries") and Deployment.men(menu._setup["lift"]) == 32, "and the lorries can be loaded anew")
 	menu._setup["lift"] = Deployment.USUAL.duplicate()
 	menu._new_page()
-	_press(menu, "Begin the war")
+	t.check(_press(menu, "Begin the war") and _sim.theatre == null and menu._actions.is_empty(), "a page says that the war is being laid out, and can't be pressed twice")
+	menu._begin() # what that page calls once it has been drawn
 	t.check(_sim.base.active and _sim.theatre.opening == "outpost", "a new war starts from a camp, not with an army")
 	t.check(_sim.base.formations().is_empty() and Formations.waiting(_sim.entities).size() == Deployment.men(Deployment.USUAL), "and with no unit formed for you")
 	_shut(menu)

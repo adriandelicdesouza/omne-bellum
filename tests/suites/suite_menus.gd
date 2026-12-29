@@ -16,6 +16,7 @@ func run(t: SceneTree) -> void:
 	_test_logistics(t)
 	_test_era_page(t)
 	_test_long_lists(t)
+	_test_picture_detail(t)
 	_test_begin(t)
 	_era.use(ERAS[0])
 	_sim.reset_vertical_slice_state()
@@ -153,6 +154,25 @@ func _test_long_lists(t: SceneTree) -> void:
 	t.check(_texts(menu._side).contains("Era number 11") and not _texts(menu._side).contains("Era number 6"), "D16: the next sheet has the rest")
 	menu._actions[4].call()
 	t.check(got == [11], "D16: the number keys follow the sheet that is showing")
+	_done(t, menu)
+
+func _test_picture_detail(t: SceneTree) -> void:
+	var kept: float = UserSettings.values["detail"]
+	t.check(PictureDetail.for_adapter(RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU) == PictureDetail.Level.MEDIUM and PictureDetail.for_adapter(RenderingDevice.DEVICE_TYPE_DISCRETE_GPU) == PictureDetail.Level.HIGH, "built-in graphics start on a lighter picture than a graphics card")
+	t.check(PictureDetail.for_adapter(RenderingDevice.DEVICE_TYPE_OTHER, "Qualcomm(R) Adreno(TM) X1-85 GPU") == PictureDetail.Level.MEDIUM and PictureDetail.for_adapter(RenderingDevice.DEVICE_TYPE_DISCRETE_GPU, "NVIDIA GeForce RTX 3060") == PictureDetail.Level.HIGH, "also when only its name gives it away")
+	UserSettings.values["detail"] = float(PictureDetail.Level.LOW)
+	PictureDetail.apply(t.root)
+	t.check(t.root.msaa_3d == Viewport.MSAA_DISABLED and t.root.scaling_3d_scale < 1.0, "a picked level reaches the picture")
+	UserSettings.values["detail"] = float(PictureDetail.Level.HIGH)
+	PictureDetail.apply(t.root)
+	t.check(t.root.msaa_3d == Viewport.MSAA_4X and is_equal_approx(t.root.scaling_3d_scale, 1.0), "and can be raised again")
+	UserSettings.values["detail"] = kept
+	var menu := _menu(t)
+	menu._settings_page()
+	t.check(menu._actions.size() <= 9 and _texts(menu._box).contains("Picture detail"), "D16: the settings fit nine keys")
+	var went: Array = []
+	menu._say_wait("The lorries are on the road", func() -> void: went.append(1))
+	t.check(went.is_empty() and menu._actions.is_empty() and _texts(menu._box).contains("The lorries are on the road"), "the wait is announced before the work starts, and can't be started twice")
 	_done(t, menu)
 
 func _test_begin(t: SceneTree) -> void:

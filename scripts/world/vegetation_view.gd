@@ -4,15 +4,22 @@ extends Node3D
 ## blocks sight on screen is what blocks sight for the AI.
 
 const CELL_M: float = 200.0
-const SIMPLE_FROM_M: float = 420.0 # beyond this a generated country draws plants with fewer leaves
-const GRASS_COUNT: int = 48000
-const GRASS_PATCH_M: float = 76.0
+const GRASS_PATCH_M: float = 76.0 # across the round lawn that follows the camera
+const GRASS_TILE_M: float = 9.5
+const GRASS_TILES: int = 9 # one more than the lawn is wide, so its edge is always covered
+const TUFTS: int = 750 # on each tile
 
 var foliage_material: ShaderMaterial
+var _grass: Array[MultiMeshInstance3D] = []
+var _grass_at: Vector2 = Vector2.INF
+var _full_cells: Array[MultiMeshInstance3D] = []
+var _simple_cells: Array[MultiMeshInstance3D] = []
+var _near_m: float = 420.0 # beyond this a generated country draws plants with fewer leaves
 var grass_material: ShaderMaterial
 var _works_accum: float = 1.0
 
 func build(terrain_view: TerrainView) -> void:
+	_near_m = PictureDetail.look()["plants_m"]
 	foliage_material = ShaderMaterial.new()
 	foliage_material.shader = load("res://shaders/foliage.gdshader")
 	foliage_material.set_shader_parameter("leaf_tex", _leaf_texture())
@@ -105,8 +112,9 @@ func _crown_mesh(cards: int, radii: Vector3, center: Vector3, card_m: float, see
 	mesh.surface_set_material(mesh.get_surface_count() - 1, foliage_material)
 	return mesh
 
-## Splits instances into 200 m cells so whole fields can be culled.
-func _scatter(mesh: Mesh, items: Array, node_name: String, far: float, shadows: bool = true, simple: Mesh = null) -> void:
+## Splits instances into 200 m cells so whole fields can be culled. With `simple` false the cells are
+## drawn from the camera on; with it true only where the full plants have stopped (_near_m).
+func _scatter(mesh: Mesh, items: Array, node_name: String, far: float, shadows: bool = true, simple: bool = false, has_simple: bool = false) -> void:
 	var cells: Dictionary = {}
 	for it in items:
 		var o: Vector3 = (it[0] as Transform3D).origin
@@ -115,7 +123,9 @@ func _scatter(mesh: Mesh, items: Array, node_name: String, far: float, shadows: 
 			cells[key] = []
 		cells[key].append(it)
 	for key in cells:
-		var center := Vector3((key.x + 0.5) * CELL_M, 0.0, (key.y + 0.5) * CELL_M)
+		var mid := (Vector2(key) + Vector2(0.5, 0.5)) * CELL_M
+		var center := Vector3(mid.x, SectorSim.terrain.base_height_at(mid.x, mid.y), mid.y)
+		var tall := 0.0
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
@@ -124,29 +134,22 @@ func _scatter(mesh: Mesh, items: Array, node_name: String, far: float, shadows: 
 		for i in range(mm.instance_count):
 			var t: Transform3D = cells[key][i][0]
 			t.origin -= center
+			tall = maxf(tall, absf(t.origin.y))
 			mm.set_instance_transform(i, t)
 			mm.set_instance_custom_data(i, cells[key][i][1])
 		var node := MultiMeshInstance3D.new()
-		node.name = "%s_%d_%d" % [node_name, key.x, key.y]
+		node.name = "%s_%d_%d%s" % [node_name, key.x, key.y, "_far" if simple else ""]
 		node.multimesh = mm
 		node.position = center
-		node.visibility_range_end = far
-		if simple != null: # the same plants with fewer leaves once they are far away
-			var mm2 := MultiMesh.new()
-			mm2.transform_format = MultiMesh.TRANSFORM_3D
-			mm2.use_custom_data = true
-			mm2.mesh = simple
-			mm2.instance_count = mm.instance_count
-			mm2.buffer = mm.buffer
-			var away := MultiMeshInstance3D.new()
-			away.name = node.name + "_far"
-			away.multimesh = mm2
-			away.position = center
-			away.visibility_range_begin = SIMPLE_FROM_M
-			away.visibility_range_end = far
-			away.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(away)
-			node.visibility_range_end = SIMPLE_FROM_M
+		# The same middle for full and simple plants, so both change over at the same distance
+		var half := Vector3(CELL_M * 0.5 + 6.0, tall + 14.0, CELL_M * 0.5 + 6.0)
+		node.custom_aabb = AABB(-half, half * 2.0)
+		node.visibility_range_end = _near_m if has_simple else far
+		if simple:
+			node.visibility_range_begin = _near_m
+			_simple_cells.append(node)
+		elif has_simple:
+			_full_cells.append(node)
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 
@@ -182,7 +185,10 @@ func _build_hedges() -> void:
 			banks.append([Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(p.x, y, p.y)), Color.WHITE])
 			if rng.randf() < 0.045:
 				saplings.append(Vector3(p.x, rng.randf_range(0.5, 0.85), p.y))
-	_scatter(near_mesh, bushes, "Hedge", 1100.0, true, _crown_mesh(11, Vector3(1.35, 1.40, 1.15), Vector3(0.0, 1.45, 0.0), 2.3, 31) if SectorLayout.WORLD != null else null)
+	var whole := SectorLayout.WORLD != null
+	_scatter(near_mesh, bushes, "Hedge", 1100.0, true, false, whole)
+	if whole:
+		_scatter(_crown_mesh(11, Vector3(1.35, 1.40, 1.15), Vector3(0.0, 1.45, 0.0), 2.3, 31), bushes, "Hedge", 1100.0, false, true)
 	_scatter(bank_mesh, banks, "Bank", 420.0, false)
 	_add_trees(saplings, 77)
 
@@ -217,7 +223,9 @@ func _build_trees() -> void:
 func _add_trees(list: Array, seed_value: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
+	var whole := SectorLayout.WORLD != null
 	var variants: Array = []
+	var simple: Mesh
 	for v in range(3):
 		var trunk := MeshKit.new()
 		var bark := Color(0.125, 0.105, 0.080, 0.96)
@@ -228,14 +236,18 @@ func _add_trees(list: Array, seed_value: int) -> void:
 			var y := rng.randf_range(2.9, 5.8)
 			var out := Vector3(rng.randfn(), 0.0, rng.randfn()).normalized() * rng.randf_range(1.3, 2.4)
 			trunk.tube(Vector3(0, y, 0) + lean, Vector3(out.x, y + rng.randf_range(0.8, 1.9), out.z) + lean, 0.09, 0.03, bark, 5, false)
-		variants.append([_crown_mesh(84 if v != 1 else 46, Vector3(2.7, 2.6, 2.7), Vector3(0, 6.0, 0) + lean * 1.4, 2.0, 100 + v, trunk), [], _crown_mesh(20 if v != 1 else 12, Vector3(2.7, 2.6, 2.7), Vector3(0, 6.0, 0) + lean * 1.4, 4.0, 100 + v, trunk) if SectorLayout.WORLD != null else null])
+		variants.append([_crown_mesh(84 if v != 1 else 46, Vector3(2.7, 2.6, 2.7), Vector3(0, 6.0, 0) + lean * 1.4, 2.0, 100 + v, trunk), []])
+		if v == 0 and whole: # far off the three kinds look alike, and one kind is a third of the work
+			simple = _crown_mesh(17, Vector3(2.7, 2.6, 2.7), Vector3(0, 6.0, 0) + lean * 1.4, 4.0, 100, trunk)
 	for t in list:
 		var p := Vector2(t.x, t.z)
 		var k: float = t.y
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(k, k * rng.randf_range(0.9, 1.15), k))
 		variants[rng.randi() % 3][1].append([Transform3D(basis, Vector3(p.x, SectorSim.terrain.base_height_at(p.x, p.y), p.y)), _tint(rng, 0.65)])
 	for v in range(3):
-		_scatter(variants[v][0], variants[v][1], "Tree%d_%d" % [seed_value, v], 1600.0 if SectorLayout.WORLD == null else 2600.0, true, variants[v][2])
+		_scatter(variants[v][0], variants[v][1], "Tree%d_%d" % [seed_value, v], 1600.0, true, false, whole)
+	if whole:
+		_scatter(simple, variants[0][1] + variants[1][1] + variants[2][1], "Tree%d" % seed_value, 2600.0, false, true)
 
 # ------------------------------------------------------------------ grass around the camera
 
@@ -268,19 +280,57 @@ func _build_grass(terrain_view: TerrainView) -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(0, grass_material)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = GRASS_COUNT
-	for i in range(GRASS_COUNT):
-		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.75, 1.5))
-		mm.set_instance_transform(i, Transform3D(basis, Vector3(rng.randf() * GRASS_PATCH_M, 0.0, rng.randf() * GRASS_PATCH_M)))
-	var node := MultiMeshInstance3D.new()
-	node.name = "Grass"
-	node.multimesh = mm
-	node.custom_aabb = AABB(Vector3(-3000, -200, -3000), Vector3(6000, 900, 6000))
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(node)
+	for ix in range(GRASS_TILES):
+		for iz in range(GRASS_TILES):
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = mesh
+			mm.instance_count = TUFTS
+			for i in range(TUFTS):
+				var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.75, 1.5))
+				mm.set_instance_transform(i, Transform3D(basis, Vector3(rng.randf() - 0.5, 0.0, rng.randf() - 0.5) * GRASS_TILE_M))
+			var node := MultiMeshInstance3D.new()
+			node.name = "Grass_%d_%d" % [ix, iz]
+			node.multimesh = mm
+			node.position = Vector3(ix, 0.0, iz) * GRASS_TILE_M
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(node)
+			_grass.append(node)
+	add_to_group("picture_detail")
+	set_detail(PictureDetail.look())
+
+func set_detail(look: Dictionary) -> void:
+	for node in _grass: # the tufts lie in random order, so the first part of them is an even, thinner lawn
+		node.multimesh.visible_instance_count = int(TUFTS * float(look["grass"]))
+	_near_m = look["plants_m"]
+	for node in _full_cells:
+		node.visibility_range_end = _near_m
+	for node in _simple_cells:
+		node.visibility_range_begin = _near_m
+
+## Keeps the lawn around the camera. A tile left behind is laid down again in front, and tiles that
+## are out of sight or past the edge of the lawn cost nothing.
+func _lay_grass(at: Vector2) -> void:
+	if at.distance_to(_grass_at) < 0.25:
+		return
+	_grass_at = at
+	const ROUND_M: float = GRASS_TILE_M * GRASS_TILES
+	var half := Vector2.ONE * GRASS_TILE_M * 0.5
+	for node in _grass:
+		var p := Vector2(node.position.x, node.position.z)
+		var here := at + (p - at + Vector2.ONE * ROUND_M * 0.5).posmod(ROUND_M) - Vector2.ONE * ROUND_M * 0.5
+		if not here.is_equal_approx(p) or not node.has_meta("laid"):
+			node.set_meta("laid", true)
+			node.position = Vector3(here.x, 0.0, here.y)
+			var low := INF
+			var high := -INF
+			for x in range(-1, 2):
+				for z in range(-1, 2):
+					var h := SectorSim.terrain.base_height_at(here.x + half.x * x, here.y + half.y * z)
+					low = minf(low, h)
+					high = maxf(high, h)
+			node.custom_aabb = AABB(Vector3(-half.x - 0.6, low - 1.5, -half.y - 0.6), Vector3(GRASS_TILE_M + 1.2, high - low + 3.5, GRASS_TILE_M + 1.2))
+		node.visible = ((here - at).abs() - half).max(Vector2.ZERO).length() < GRASS_PATCH_M * 0.5
 
 func _process(delta: float) -> void:
 	if grass_material == null:
@@ -290,6 +340,7 @@ func _process(delta: float) -> void:
 		return
 	var at := Vector2(cam.global_position.x, cam.global_position.z)
 	grass_material.set_shader_parameter("focus", at)
+	_lay_grass(at)
 	_works_accum += delta
 	if _works_accum > 0.5:
 		_works_accum = 0.0
