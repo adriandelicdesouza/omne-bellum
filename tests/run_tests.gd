@@ -33,6 +33,8 @@ func _process(_delta: float) -> bool:
 	_test_sleep_advances_clock_and_sector_together()
 	_test_ai_units_face_their_direction_of_travel()
 	_test_sound_bank_lowpass()
+	_test_gunshots_sound_like_gunshots()
+	_test_supersonic_crack_beats_the_report()
 	_test_terrain_trenches_and_craters()
 	_test_line_of_sight_and_cover()
 	_test_combat_model_numbers()
@@ -535,18 +537,18 @@ func _test_sound_bank_lowpass() -> void:
 
 	# A first-order low-pass passes a tone at its own cutoff at 1/sqrt(2) = 0.707 of full level (-3 dB)
 	var tone := PackedFloat32Array()
-	for i in range(4410):
-		tone.append(sin(TAU * 650.0 * float(i) / 22050.0))
+	for i in range(8820):
+		tone.append(sin(TAU * 650.0 * float(i) / float(bank.MIX_RATE)))
 	var out: PackedFloat32Array = bank.lowpass(tone, 650.0)
 	var peak := 0.0
-	for i in range(2205, 4410):
+	for i in range(4410, 8820):
 		peak = maxf(peak, absf(out[i]))
 	_check(absf(peak - 0.707) < 0.02, "D14: 650 Hz tone through a 650 Hz low-pass drops 3 dB")
 
 	# Sample-to-sample roughness tracks high-frequency hiss, which the dugout must remove
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1944
-	var boom: PackedFloat32Array = bank._boom(rng, 0.2, 52.0, 24.0, 2.3, 1.2)
+	var boom: PackedFloat32Array = bank._boom(rng, 0.2, 700.0, 70.0, 1.9, 1.3)
 	var rough := {}
 	for cutoff in [16000.0, 650.0]:
 		var heard: PackedFloat32Array = bank.lowpass(boom, cutoff)
@@ -557,6 +559,85 @@ func _test_sound_bank_lowpass() -> void:
 	_check(float(rough[650.0]) < float(rough[16000.0]) * 0.25, "D14: occluded boom loses most of its high-frequency crack")
 	# Stored cutoffs are 9000, 2600, 900 and 380 Hz; on a log scale 650 Hz lies nearest 900
 	_check(bank.nearest_cutoff(650.0) == 2 and bank.nearest_cutoff(16000.0) == 0, "D14: playback picks the stored version nearest the event's cutoff")
+
+## Share of the 1-4 kHz energy held by its strongest 50 Hz step, times the number of steps: about 5
+## for noise, and far more when one note stands out.
+func _tone_ratio(samples: PackedFloat32Array, rate: float) -> float:
+	var total := 0.0
+	var top := 0.0
+	var steps := 0
+	for hz in range(1000, 4001, 50):
+		var re := 0.0
+		var im := 0.0
+		for i in range(samples.size()):
+			var turn := TAU * hz * i / rate
+			re += samples[i] * cos(turn)
+			im += samples[i] * sin(turn)
+		total += re * re + im * im
+		top = maxf(top, re * re + im * im)
+		steps += 1
+	return top * steps / total
+
+func _test_gunshots_sound_like_gunshots() -> void:
+	var bank: GDScript = load("res://scripts/world/sound_bank.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1944
+	var rate: float = bank.MIX_RATE
+
+	# The measure itself: a 1500 Hz beep dying at 75 per second, as the first bolt sound had, must fail
+	var beep := PackedFloat32Array()
+	for i in range(int(0.09 * rate)):
+		beep.append(sin(TAU * 1500.0 * i / rate) * exp(-75.0 * i / rate))
+	_check(_tone_ratio(beep, rate) > 15.0, "Setup: the tone check catches a beep")
+	var shot: Array = bank._shot(rng, 1.0)
+	_check(_tone_ratio(shot[0].slice(0, int(0.09 * rate)), rate) < 15.0, "D14: a rifle shot has no ringing note in it")
+	_check(_tone_ratio(bank._action(rng, 0.09, [[0.0, 1900.0, 0.9, 1.0]], []), rate) < 15.0, "D14: a rifle bolt clacks without a ringing note")
+
+	# A bang is a spike: the first 20 ms must be well above the level 100 ms later (10 dB = 10x power)
+	var early := 0.0
+	var late := 0.0
+	for i in range(int(0.02 * rate)):
+		early += pow(shot[0][i], 2.0)
+		late += pow(shot[0][i + int(0.1 * rate)], 2.0)
+	_check(early > late * 10.0, "D14: a shot falls away sharply after the bang")
+
+	# lowpass_hz is 16000 / (1 + 0.008 d): 16000 at the muzzle, 5480 at 240 m, 2424 at 700 m
+	var stored: Array[float] = bank.SHOT_CUTOFFS_HZ
+	_check(bank.nearest_cutoff(16000.0, stored) == 0 and bank.nearest_cutoff(5480.0, stored) == 2 and bank.nearest_cutoff(2424.0, stored) == 3, "D14: shots at 0, 240 and 700 m each play a different recording")
+	_check(bank.nearest_cutoff(650.0, stored) == 4, "D14: shots heard from the dugout play the muffled recording")
+	# 1 / sqrt(1 + 180 / 60) = 0.5
+	_check(is_equal_approx(bank.shot_distance_gain(180.0), 0.5) and is_equal_approx(bank.shot_distance_gain(0.0), 1.0), "D14: a rifle 180 m off loses a further half")
+
+func _test_supersonic_crack_beats_the_report() -> void:
+	var sim: Node = root.get_node("SectorSim")
+	var ac: Node = root.get_node("AudioAcoustics")
+	var ear := Vector3(200.0, 0.0, 30.0)
+	# 686 m/s is Mach 2, so sqrt(M^2 - 1) = 1.73205. The round passes 30 m off, 200 m along its path:
+	# made at 200 - 30 / 1.73205 = 182.679 m, heard at (200 + 30 * 1.73205) / 686 = 0.36729 s
+	var heard: Dictionary = ac.bullet_crack(Vector3.ZERO, Vector3(400.0, 0.0, 0.0), 686.0, ear)
+	_check(absf(float(heard["source"].x) - 182.679) < 0.01, "D14: the crack comes from the round's path, not the rifle")
+	_check(absf(float(heard["delay_sec"]) - 0.36729) < 0.0001, "D14: the crack arrives after 0.367 s")
+	# The report covers sqrt(200^2 + 30^2) = 202.237 m at 343 m/s = 0.5896 s
+	_check(float(heard["delay_sec"]) < ear.length() / 343.0, "D14: the crack arrives before the report")
+	_check(ac.bullet_crack(Vector3.ZERO, Vector3(400.0, 0.0, 0.0), 300.0, ear).is_empty(), "D14: a subsonic round does not crack")
+	_check(ac.bullet_crack(Vector3.ZERO, Vector3(-400.0, 0.0, 0.0), 686.0, ear).is_empty(), "D14: a round fired the other way is not heard passing")
+
+	# Your own rifle: one report and no crack. An enemy's round going past you: both, crack first.
+	var occluded: bool = ac._interior_occlusion
+	var listener: Vector3 = ac._listener_position
+	ac._pending_events.clear()
+	ac.set_listener_position(Vector3(50.0, 1.6, -230.0))
+	sim.announce_shot(sim.get_entity("alpha_5_rfl"), Vector3(50.0, 1.6, -230.0), Vector3(350.0, 1.6, -230.0), 1, false)
+	_check(ac._pending_events.size() == 1 and ac._pending_events[0]["kind"] == "rifle", "D14: your own shot is one sound")
+	ac._pending_events.clear()
+	sim.announce_shot(sim.get_entity("east_1_4_scout"), Vector3(250.0, 1.6, -228.0), Vector3(40.0, 1.6, -230.0), 1, false)
+	var due := {}
+	for ev in ac._pending_events:
+		due[ev["kind"]] = float(ev["delay_remaining"])
+	_check(due.size() == 2 and due.get("crack", 9.0) < due.get("rifle", 0.0), "D14: a near miss cracks before the rifle is heard")
+	ac._pending_events.clear()
+	ac.set_listener_position(listener)
+	ac.set_interior_occlusion(occluded)
 
 func _test_terrain_trenches_and_craters() -> void:
 	var sim: Node = root.get_node("SectorSim")

@@ -915,6 +915,10 @@ func announce_shot(shooter: Dictionary, from: Vector3, to: Vector3, rounds: int,
 		return
 	shot_fired.emit({"shooter": shooter["id"], "faction": shooter["faction"], "weapon": shooter["weapon"], "from": from, "to": to, "rounds": rounds, "hit": hit})
 	AudioAcoustics.queue_world_sound("mg_burst" if rounds > 1 else "rifle", from, 0.8)
+	# assumption: a round that misses flies on about 60 m before it hits something
+	var past := (to - from).normalized() * (0.0 if hit else 60.0)
+	var speed := float(CombatModel.weapon(shooter["weapon"], EraLoader.active_era)["muzzle_velocity_mps"])
+	AudioAcoustics.queue_bullet_crack(from, to + past, speed, rounds)
 
 func pop_smoke(ent: Dictionary, at: Vector2) -> bool:
 	var squad: Dictionary = squads.get(ent.get("squad", ""), {})
