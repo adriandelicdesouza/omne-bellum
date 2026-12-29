@@ -266,7 +266,7 @@ func _test_guide(t: SceneTree) -> void:
 	t.check(note.step_name() == "guns", "back at headquarters come the guns")
 	_sim.order_fire_mission_at(SectorLayout.VILLAGE)
 	note.tick(false)
-	t.check(note.step_name() == "attack" and note._label.text.contains("two or three times"), "then the attack, shells first")
+	t.check(note.step_name() == "attack" and note._label.text.contains("about five times"), "then the attack, shells first")
 	for id in _sim.squad_ids("friendly"):
 		_sim.squad_reports[id] = {"strength": 3, "suppression": 0.0}
 	t.check(Orientation.attack_words().contains("Pull both squads back"), "after a failed attack it says how to recover")

@@ -68,7 +68,7 @@ static func attack_words() -> String:
 		return "They are going in. Keep the guns on the newest red marks. Three men alone in the town for ten minutes win the sector."
 	if men < ENOUGH_MEN:
 		return "Hold the ridge until you have ten men again, and keep shelling what they report. You have %d." % men
-	return "Shell the newest red marks two or three times, then order both squads to attack the town together. Time runs faster at the map table and in the bunk."
+	return "Shell the newest red marks about five times, then order both squads to attack the town together. It often takes a second attack. Time runs faster at the map table and in the bunk."
 
 ## Called every frame by the HUD, which says whether anything more important covers the view.
 func tick(covered: bool) -> void:
