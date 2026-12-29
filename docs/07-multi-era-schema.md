@@ -2,6 +2,9 @@
 
 All four target eras run on the **exact same simulation core**. Eras are data-driven JSON/Resource packs overriding ballistics, comms latency, intel tools, logistics risk, trench modifiers, and AI doctrine weights.
 
+## Factions
+**Fictionalized, era-inspired factions** with distinct silhouettes, flags, palettes, and doctrines—cleanly supporting multi-era mix-and-match with zero historical baggage. Real-world faction packs remain straightforward to add as JSON mods.
+
 ## Era Comparison Matrix
 
 | Era Pack | HQ Environment | Intel & Comms | Core Logistics | Tactical Signature |

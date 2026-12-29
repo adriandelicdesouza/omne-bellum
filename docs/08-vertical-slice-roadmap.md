@@ -7,7 +7,7 @@
 - **Biome:** **Wet autumn Normandy hedgerow/farmland** (mud roads, sunken lanes, church village, treeline ridge) with **dynamic weather and full 24h day/night cycle**.
 - **Map:** 1 contested sector (~2km × 2km).
 - **Sites:** 1 Player Dugout HQ (Map Table + Field Phone/Radio Desk + Bunk), 1 Backline Depot, 1 Forward Depot, 1 Enemy Outpost.
-- **Units:** 2 friendly squads (6 AI each), 1 logistics truck, 1 field artillery piece, 2 enemy squads.
+- **Units:** 2 friendly squads (6 AI each), 1 logistics truck, 1 field artillery piece, 2 enemy squads. *(No APCs, tanks, helis, or drones in Slice—scheduled for Phase 2+.)*
 
 ### Acceptance Criteria
 1. Walk to Map Table, draw 1 trench line, assign Squad Alpha to hold ridge → AI moves, excavates slowly, holds cover without micromanagement.

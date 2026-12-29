@@ -26,6 +26,10 @@ You live inside an active, persistent war with **no disembodied god-eye camera**
 | **Medical Realism** | **Basic:** Single bandage stabilizes and restores combat effectiveness. | **Adaptable Spectrum:** Scales up to bleeding, tourniquets, limb penalties, field-medic stabilization, and evac for severe trauma. |
 | **Seasonal Drift** | Locked to chosen biome season. | Gradual seasonal transitions across multi-week campaigns (e.g., autumn rain/mud → winter frost/snow). |
 
+## Controls & Fairness Rules
+- **Infantry Controls (Tactical-Light):** Lean, crouch/prone, physical mag check, pocket watch/map check, freelook—grounded tactical feel without 40-key *Arma* overload.
+- **Enemy AI Fog-of-War:** **Strict symmetric intel.** The enemy AI Commander only reacts to what its scouts, field phones, observers, or drones actually spot and report—no omniscient cheating.
+
 ## War Victory & Defeat Conditions
 **Dynamic Theater Control + Exhaustion:** A campaign ends when either side loses its **theater capital/HQ stronghold**, **OR** collapses from **manpower and morale exhaustion** (unable to sustain frontline regiments).
 

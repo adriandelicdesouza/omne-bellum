@@ -21,6 +21,8 @@
 - **Lead Era (Vertical Slice):** WW2 — wet autumn Normandy hedgerow/farmland (wooden dugout HQ, grease-pencil map, field phone, iron sights, trenches, field artillery)
 - **Permadeath Rule:** Commander-Bound (swapped soldiers die permanently; only HQ Commander death ends the war)
 - **Victory / Defeat:** Dynamic Theater Control + Exhaustion (enemy capital falls OR army manpower/morale breaks)
+- **Factions & Fairness:** Fictionalized inspired factions (moddable to real ones via JSON) + **strict symmetric Fog-of-War** (no omniscient enemy AI)
+- **Controls:** Tactical-light (lean, crouch/prone, mag check, watch/map, freelook)
 - **Visual Style:** *Ravenfield*-style clean low-poly models + realistic muted palettes, lighting, and heavy VFX
 - **Audio Style:** Distant physically accurate soundscape (~343 m/s delay, occlusion, dugout muffling) + filtered radio text/barks
 - **Offline Persistence:** Safe-cap catch-up (max 24–72h tick, cautious AI hold, player persona cannot die offscreen)
