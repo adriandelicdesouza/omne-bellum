@@ -22,7 +22,7 @@ const CONSOLIDATE_SEC: float = 2400.0
 const COUNTER_ATTACK_SEC: float = 5760.0 # a side driven out of a whole row comes back a day later
 const CONVOY_CRATES: int = 20
 const OUTPOST_MANPOWER: float = 230.0 # assumption: an army that is still to be built needs more men behind it
-const OUTPOST_RESERVES: Dictionary = {"friendly": 0, "enemy": 2}
+const OUTPOST_RESERVES: Dictionary = {"friendly": 0, "enemy": 0}
 const CAPITAL_ROW: int = 1
 const RESERVE_LEVEL: int = 8
 const BROKEN_MORALE: float = 0.2 # assumption: below this an army gives up even with men still in the line
@@ -89,6 +89,7 @@ var squad_numbers: Dictionary = {}
 var lost_rows: Dictionary = {} # row -> when its last sector fell
 var priority: Dictionary = {"friendly": "", "enemy": ""} # the front each side feeds first
 var tally: Dictionary = {} # what the war has cost and moved so far, for the last report
+var lots := RandomNumberGenerator.new() # draws what the enemy has, apart from the dice of the war itself
 var opening: String = "" # "outpost" when both sides began with a handful of men and had to build up
 var enemy_camps: Dictionary = {} # sector id -> what the enemy has put up behind his line there
 var marches: Array[Dictionary] = [] # squads on the road from one front to another
@@ -111,15 +112,19 @@ static func sector_id(col: int, row: int) -> String:
 
 # ------------------------------------------------------------------ opening a campaign
 
-## `setup`: {"opening": "outpost" or "", "quiet_hours": clock hours before either side starts anything,
-## "country": Vector2i(columns, rows) for a generated country of that size}.
+## `setup`: {"opening": "outpost" or "", "tension": clock hours before the enemy usually stirs, drawn anew for
+## every front, or "quiet_hours": exactly that long, "lift": what the player loaded, see Deployment, "country": Vector2i(columns, rows) for a generated
+## country of that size}.
 func open(new_seed: int, new_biome: String, setup: Dictionary = {}) -> void:
 	opening = String(setup.get("opening", ""))
 	var small := opening == "outpost"
-	var quiet := float(setup.get("quiet_hours", 0.0)) * 3600.0 / GameState.CLOCK_SEC_PER_SECTOR_SEC
+	var until := func() -> float:
+		var hours := EnemyForce.first_move_hours(lots, float(setup["tension"])) if setup.has("tension") else float(setup.get("quiet_hours", 0.0))
+		return hours * 3600.0 / GameState.CLOCK_SEC_PER_SECTOR_SEC
 	campaign_seed = new_seed
 	biome = new_biome if SectorGenerator.known(new_biome) else "europe_farmland"
 	rng.seed = new_seed
+	lots.seed = new_seed * 977 + 5
 	_lay_out_sectors(setup.get("country", Vector2i.ZERO))
 	for side in TacticalSim.SIDES:
 		industry[side] = {"ore": 18.0, "oil": 9.0, "focus": "", "yard": Stores.from({"small_arms": 30, "heavy": 6, "shells": 14, "medical": 8, "construction": 14, "fuel": 12, "rations": 12})}
@@ -130,26 +135,39 @@ func open(new_seed: int, new_biome: String, setup: Dictionary = {}) -> void:
 	active_id = start_id()
 	SectorLayout.use(layout_of(active_id))
 	GameState.reset_stocks()
-	sim.reset_vertical_slice_state(true, sim.OUTPOST_SQUADS if small else sim.SLICE_SQUADS)
+	sim.reset_vertical_slice_state(true, sim.NO_SQUADS if small else sim.SLICE_SQUADS, _set_down.bind(setup.get("lift", Deployment.USUAL), until.call()))
 	if small:
 		sim.supply.enabled = true
-		sim.reserves = OUTPOST_RESERVES.duplicate()
-		sim.quiet_until = quiet
-		sim.enemy_plan = {"next_move": quiet + rng.randf_range(0.0, 60.0), "next_mortar": quiet + 45.0, "since": 0.0}
 	sim.infantry.rng.seed = campaign_seed * 131 + 1944 # or every war's first battle would go the same way
 	for row in range(rows):
 		if row == capital_row:
 			continue
 		var rec: Dictionary = sectors[sector_id(cols / 2, row)]
 		var snap := _blank_contest()
-		for i in range(1 if small else 2):
-			_raise_squad(snap, squad_title("friendly", row, i), "friendly")
-			_raise_squad(snap, squad_title("enemy", row, i), "enemy")
-		if small:
-			_raise_trades(snap, row)
+		if not small:
+			for i in range(2):
+				_raise_squad(snap, squad_title("friendly", row, i), "friendly")
+				_raise_squad(snap, squad_title("enemy", row, i), "enemy")
+		else: # each front has a commander of its own, who loaded his lorries as he saw fit
+			var ours := Deployment.draw(lots, "")
+			_open_camp(snap, row, int(ours["hands"]), int(ours["held"]))
+			for men in ours["groups"]:
+				_raise_squad(snap, _our_title(snap), "friendly", men)
+			snap["rear"] = Stores.from(ours["stock"])
+			snap["front"] = Stores.empty()
+			var temper := EnemyForce.temper(lots)
+			var force := Deployment.draw(lots, temper)
+			for men in force["groups"]:
+				_raise_squad(snap, _enemy_title(row), "enemy", men)
+			snap["reserves"]["enemy"] = force["held"]
+			snap["enemy_rear"] = Stores.from(force["stock"])
+			snap["enemy_forward"] = Stores.empty()
+			_open_enemy_camp(rec["id"], force, temper)
+			var quiet: float = until.call()
 			snap["quiet_until"] = quiet
-			snap["tier2"]["estimate"] = {"friendly": InfantrySim.SQUAD_SIZE, "enemy": InfantrySim.SQUAD_SIZE}
-			snap["tier2"]["rest_until"] = {"friendly": quiet, "enemy": quiet + 60.0}
+			snap["tier2"]["met"] = false
+			snap["tier2"]["estimate"] = {"friendly": lots.randi_range(4, 30), "enemy": lots.randi_range(4, 30)} # guesses, and nobody says so aloud
+			snap["tier2"]["rest_until"] = {"friendly": 0.0, "enemy": quiet}
 		rec["state"] = snap
 	_note("The front opens at %s." % ", ".join(contested_ids().map(func(id: String) -> String: return sectors[id]["name"])))
 	changed.emit()
@@ -228,6 +246,41 @@ static func squad_title(side: String, row: int, i: int) -> Array:
 static func _quarter(row: int) -> String:
 	return ["North", "East", "South", "West", "Centre", "Reserve", "Coast"][row % 7]
 
+## The first trip to the sector headquarters opens in: the player's own load, and the enemy who is there.
+func _set_down(lift: Dictionary, quiet: float) -> void:
+	if opening != "outpost":
+		return
+	sim.base.lift = lift
+	var temper := EnemyForce.temper(lots)
+	var force := Deployment.draw(lots, temper)
+	var sites: Array = layout_of(active_id).get("sites", [])
+	for men in force["groups"]:
+		sim.post_enemy(_enemy_title(int(sectors[active_id]["row"])), EnemyForce.home(lots, EnemyForce.homes_of(sim.squads), sites), men)
+	sim.reserves = {"friendly": 0, "enemy": force["held"]}
+	sim.enemy_rear = Stores.from(force["stock"])
+	sim.enemy_forward = Stores.empty()
+	sim.quiet_until = quiet
+	sim.enemy_plan = {"temper": temper, "next_move": quiet, "next_mortar": quiet, "since": 0.0}
+	_open_enemy_camp(active_id, force, temper)
+
+## His beds follow from the men he brought, and his builders and carriers sleep in them too.
+func _open_enemy_camp(id: String, force: Dictionary, temper: String) -> void:
+	var all: int = int(force["hands"]) + int(force["held"])
+	for men in force["groups"]:
+		all += men
+	enemy_camps[id] = {"beds": maxi(Buildings.HQ_BEDS, all), "hands": force["hands"], "work": 0.0, "raised_at": time, "temper": temper}
+
+func _our_title(snap: Dictionary) -> Array:
+	var used := squad_names()
+	for squads in [snap["squads"], sim.squads]:
+		used.append_array(squads.values().map(func(s: Dictionary) -> String: return s["name"]))
+	var title := Formations.free_name(used, true) # Alpha and Bravo are left for the units the player forms
+	return [Formations.id_of(title), title]
+
+func _enemy_title(row: int) -> Array:
+	var called := _enemy_name(row)
+	return [called.to_lower().replace("-", "_"), called]
+
 func layout_of(id: String) -> Dictionary:
 	var rec: Dictionary = sectors[id]
 	if generated:
@@ -243,24 +296,26 @@ func _blank_contest() -> Dictionary:
 		"reserves": (OUTPOST_RESERVES if opening == "outpost" else sim.START_RESERVES).duplicate(), "losses": {"friendly": 0, "enemy": 0}, "tier2": TacticalSim.fresh_tier2(time)
 	}
 
-func _raise_squad(snap: Dictionary, title: Array, faction: String) -> void:
+func _raise_squad(snap: Dictionary, title: Array, faction: String, men: int = InfantrySim.SQUAD_SIZE) -> void:
 	var squad: Dictionary = sim.make_squad(title[0], title[1], faction, Vector2.ZERO)
 	snap["squads"][title[0]] = squad
-	for ent in sim.make_squad_members(squad):
+	for ent in sim.make_squad_members(squad, men):
 		snap["entities"][ent["id"]] = ent
 
-## The other fronts begin like ours: engineers, and a camp for whoever comes.
-func _raise_trades(snap: Dictionary, row: int) -> void:
-	for spec in [[Formations.CAMP, "Camp", "camp", 0], ["engineers_%d" % (row + 2), "%s Engineers" % Formations.ordinal(row + 2), "engineers", 3]]:
+## A camp on another front: men who build, men who wait for a posting, and what its commander wants put up.
+func _open_camp(snap: Dictionary, row: int, hands: int, waiting: int) -> void:
+	for spec in [[Formations.CAMP, "Camp", "camp", waiting], ["engineers_%d" % (row + 2), "%s Engineers" % Formations.ordinal(row + 2), "engineers", hands]]:
 		if snap["squads"].has(spec[0]):
 			continue
 		var squad: Dictionary = sim.make_squad(spec[0], spec[1], "friendly", Vector2.ZERO)
 		squad["branch"] = spec[2]
 		squad["next_number"] = 0
+		squad["want"] = maxi(1, int(spec[3]))
 		snap["squads"][spec[0]] = squad
 		for _i in range(int(spec[3])):
 			var man: Dictionary = sim.base.new_man(Vector2.ZERO)
-			Formations.post(man, snap["entities"], squad)
+			if spec[0] != Formations.CAMP:
+				Formations.post(man, snap["entities"], squad)
 			snap["entities"][man["id"]] = man
 	for kind in ["tent", "tent", "tent", "command"]: # a front nobody visits builds what it needs by itself
 		plan_afar(snap["base"], kind)
@@ -415,9 +470,11 @@ func _choose_enemy_priority() -> void:
 	for id in contested_ids():
 		if id == active_id: # what he makes of the live sector is in his delayed reports
 			var strength := 0
+			var full := 1.0
 			for squad_id in sim.squad_ids("enemy"):
-				strength += int(sim.squad_reports.get(squad_id, {}).get("strength", InfantrySim.SQUAD_SIZE))
-			var full := maxf(1.0, sim.squad_ids("enemy").size() * InfantrySim.SQUAD_SIZE)
+				var meant := Formations.full_strength(sim.squads[squad_id])
+				strength += int(sim.squad_reports.get(squad_id, {}).get("strength", meant))
+				full += meant
 			if strength / full < worst:
 				worst = strength / full
 				chosen = id
@@ -497,7 +554,7 @@ func _counter_attacks() -> void:
 		var snap := _blank_contest()
 		snap["craters"] = ground.get("craters", [])
 		snap["trenches"] = ground.get("trenches", {})
-		for i in range(2):
+		for i in range(2 if opening != "outpost" else 0):
 			for pair in [[squad_title("friendly", row, i), "friendly"], [squad_title("enemy", row, i), "enemy"]]:
 				var side: String = pair[1]
 				var squad: Dictionary = sim.make_squad(pair[0][0], pair[0][1], side, Vector2.ZERO)
@@ -510,7 +567,9 @@ func _counter_attacks() -> void:
 		if opening == "outpost":
 			if ground.has("base"):
 				snap["base"] = ground["base"]
-			_raise_trades(snap, row)
+			_open_camp(snap, row, 0, 0)
+			for side in TacticalSim.SIDES:
+				_call_up(snap, side, front_col[row])
 		snap["tier2"]["rest_until"] = {"friendly": time + 300.0, "enemy": time + 300.0}
 		rec["state"] = snap
 		rec["owner"] = "contested"
@@ -553,11 +612,10 @@ func _follow_up(old: Dictionary, ground: Dictionary, winner: String, row: int) -
 		snap["entities"][id] = ent
 	for squad in snap["squads"].values():
 		var side: String = squad["faction"]
-		var want := InfantrySim.SQUAD_SIZE if side != winner else InfantrySim.SQUAD_SIZE - 2
-		if not Formations.is_line(squad):
+		var full := Formations.full_strength(squad)
+		var want := full if side != winner else full * 2 / 3
+		if not Formations.is_line(squad) or (opening == "outpost" and side == "friendly"): # ours come through the camp
 			want = 0
-		elif opening == "outpost" and side == "friendly": # new men come through the camp; only a beaten squad is patched up at once
-			want = 4 if side != winner else 0
 		var n := 0
 		for ent in snap["entities"].values():
 			if ent.get("squad", "") == squad["id"]:
@@ -569,7 +627,7 @@ func _follow_up(old: Dictionary, ground: Dictionary, winner: String, row: int) -
 		squad["suppress_until"] = 0.0
 		squad["cache_rounds"] = maxi(int(squad["cache_rounds"]), InfantrySim.CACHE_CRATE_ROUNDS)
 	if opening == "outpost":
-		_call_garrison(snap, TacticalSim.other(winner), front_col[row])
+		_call_up(snap, TacticalSim.other(winner), front_col[row])
 	var mine := ["rear", "front"] if winner == "friendly" else ["enemy_rear", "enemy_forward"]
 	var his := ["enemy_rear", "enemy_forward"] if winner == "friendly" else ["rear", "front"]
 	snap[mine[0]] = Stores.from(old[mine[0]])
@@ -595,38 +653,50 @@ func _leave_behind(old: Dictionary) -> Dictionary:
 ## there when the front comes back over it.
 func _carry_base_on(snap: Dictionary, old: Dictionary, ground: Dictionary) -> void:
 	var state: Dictionary = (ground["base"] as Dictionary).duplicate(true) if ground.has("base") else BaseSim.fresh(true)
-	for key in ["policy", "auto_post", "drafted"]:
+	for key in ["ask", "auto_post", "drafted"]:
 		state[key] = old.get("base", state).get(key, state[key])
 	snap["base"] = state
-	snap["quiet_until"] = time + SETTLE_IN_SEC
-	snap["enemy_plan"] = {"next_move": time + SETTLE_IN_SEC, "next_mortar": time + SETTLE_IN_SEC * 0.5, "since": time}
+	snap["quiet_until"] = time + SETTLE_IN_SEC * lots.randf_range(0.4, 1.8)
+	for squad in snap["squads"].values():
+		squad.erase("home") # a new place in new country
+	snap["enemy_plan"] = {"temper": EnemyForce.temper(lots), "next_move": time + SETTLE_IN_SEC, "next_mortar": time + SETTLE_IN_SEC * 0.5, "since": time}
 
 const SETTLE_IN_SEC: float = 480.0 # assumption: two hours before either side is ready to go on
-## Squads that wait in a sector for whoever is pushed back into it, by how many sectors lie between it
-## and the capital's end of the country.
-const GARRISONS: Dictionary = {1: 3, 0: 5}
+## The deeper an army is pushed, the more of the men left at home take up arms there. Ours wait in camp for
+## the player to sort them; the enemy's commander splits his as he likes.
+# assumption: a seventh or so of the depots for a town, twice that for a capital
+func _call_up(snap: Dictionary, side: String, col: int) -> void:
+	var deep := 2 if col == (cols - 1 if side == "enemy" else 0) else 1
+	var men := int(float(manpower[side]) * lots.randf_range(0.12, 0.2) * deep)
+	manpower[side] = float(manpower[side]) - men
+	if side == "friendly":
+		for _i in range(men):
+			var man: Dictionary = sim.base.new_man(Vector2.ZERO)
+			man["display_name"] = "Rifleman %s" % man["person"]
+			snap["entities"][man["id"]] = man
+		return
+	for n in Deployment.split(lots, men):
+		_raise_squad(snap, _enemy_title(1), side, n)
 
-## The deeper an army is pushed, the more men it finds there: the sector's own garrison takes up arms.
-func _call_garrison(snap: Dictionary, side: String, col: int) -> void:
-	var want := int(GARRISONS.get(cols - 1 - col if side == "enemy" else col, 2))
-	var have := 0
+## Squads of his that come with a sector find places of their own, further forward where he has been winning.
+func _scatter_enemy(snap: Dictionary, id: String) -> void:
+	var plan: Dictionary = snap.get_or_add("enemy_plan", {})
+	if not plan.has("temper"):
+		plan["temper"] = enemy_camps.get(id, {}).get("temper", "wary")
+	var pushed := maxf(0.0, -float(snap.get("tier2", {}).get("front", 0.0)))
 	for squad in snap["squads"].values():
-		have += int(squad["faction"] == side and Formations.is_line(squad))
-	while have < want and float(manpower[side]) >= InfantrySim.SQUAD_SIZE:
-		have += 1
-		manpower[side] = float(manpower[side]) - InfantrySim.SQUAD_SIZE
-		var title := ""
-		if side == "friendly":
-			var used := squad_names()
-			for squads in [snap["squads"], sim.squads]:
-				used.append_array(squads.values().map(func(s: Dictionary) -> String: return s["name"]))
-			title = Formations.free_name(used)
-		else:
-			title = _enemy_name(1)
-		_raise_squad(snap, [Formations.id_of(title).replace("-", "_"), title], side)
+		if squad["faction"] != "enemy" or squad.has("home"):
+			continue
+		var taken: Array[Vector2] = []
+		for other in snap["squads"].values():
+			if other.has("home"):
+				taken.append(other["home"])
+		squad["home"] = EnemyForce.home(lots, taken, layout_of(id).get("sites", []))
+		if pushed < 0.2:
+			squad["target"] = squad["home"]
 
 func _enemy_name(row: int) -> String:
-	tally["enemy_squads"] = int(tally.get("enemy_squads", 6)) + 1
+	tally["enemy_squads"] = int(tally.get("enemy_squads", 0 if opening == "outpost" else 6)) + 1
 	return "%s-%d" % [_quarter(row), int(tally["enemy_squads"])]
 
 func _stand_down(old: Dictionary) -> void:
@@ -689,6 +759,8 @@ func arrive(wanted: String, group: Dictionary) -> String:
 	var snap: Dictionary = rec["state"]
 	SectorLayout.use(layout_of(id))
 	TacticalSim.place_squads(snap)
+	if opening == "outpost":
+		_scatter_enemy(snap, id)
 	for unit in group.values():
 		snap["entities"][unit["id"]] = unit
 	var orders_kept: Dictionary = sim.supply.policy
@@ -803,39 +875,79 @@ func _keep_bases() -> void:
 			BaseSim.tick_afar(snap, FLOW_SEC, self)
 			_run_front_afar(snap)
 
-## A front the Commander is not at founds another squad by itself when it has the men, the kit and
-## somebody to lead it.
-func _run_front_afar(snap: Dictionary) -> void:
-	var state: Dictionary = snap["base"]
+## The most men a front the player is not at may gather: an even share of everybody we have or could still
+## call up, so that no commander empties the depots before the others, or the player, get theirs.
+func afar_share(side: String = "friendly") -> int:
+	var all := float(manpower[side])
+	var fronts := contested_ids()
+	for id in fronts:
+		all += _enemy_men(id) if side == "enemy" else BaseSim.men_on_strength(sim.entities if id == active_id else sectors[id]["state"]["entities"])
+	return int(all * (HELD_AT_HOME if side == "enemy" else 1.0) / maxi(1, fronts.size()))
+
+const HELD_AT_HOME: float = 0.8 # assumption: the enemy keeps a fifth of his men back, where the player decides for himself
+
+## He also goes on building, one thing after another: beds while his are full, then a post for the units he
+## has too many of. The enemy does the same behind his line.
+func _plan_front_afar(snap: Dictionary, state: Dictionary) -> void:
+	for b in state["buildings"].values():
+		if not bool(b["built"]):
+			return
 	var lines := 0
 	for squad in snap["squads"].values():
 		lines += int(squad["faction"] == "friendly" and Formations.is_line(squad))
+	var men := BaseSim.men_on_strength(snap["entities"])
+	if men + 2 >= BaseSim.beds_of(state) and men < afar_share():
+		plan_afar(state, "barracks" if int(snap["rear"]["construction"]) + int(snap["front"]["construction"]) >= Buildings.crates_for("barracks") else "tent")
+	elif lines > Buildings.HQ_SQUADS + BaseSim.total(state, "squads"):
+		plan_afar(state, "command")
+
+## The commander of a front the player is not at sorts his own men: somebody to build, then units of
+## whatever size he has gathered. When he has more of them than his posts can direct he makes them larger.
+func _run_front_afar(snap: Dictionary) -> void:
+	var state: Dictionary = snap["base"]
+	_plan_front_afar(snap, state)
 	var ready := Formations.waiting(snap["entities"])
-	if lines >= Buildings.HQ_SQUADS + BaseSim.total(state, "squads") or ready.size() < InfantrySim.SQUAD_SIZE:
+	if ready.is_empty():
 		return
-	for kind in Formations.LINE_KIT:
-		if int(snap["front"][kind]) < 1:
+	var fit := TacticalSim.fit_men(snap, "friendly").size()
+	var lines: Array = []
+	for squad in snap["squads"].values():
+		if squad["faction"] == "friendly" and Formations.is_line(squad):
+			lines.append(squad)
+		elif Formations.branch(squad) == "engineers" and Formations.men_of(snap["entities"], squad["id"]).is_empty():
+			squad["want"] = ceili(ready.size() * lots.randf_range(0.15, 0.4))
+			for man in ready.slice(0, int(squad["want"])):
+				Formations.post(man, snap["entities"], squad)
 			return
-	for kind in Formations.LINE_KIT:
-		snap["front"][kind] = int(snap["front"][kind]) - 1
-	var used := squad_names()
-	used.append_array(sim.squads.values().map(func(s: Dictionary) -> String: return s["name"]))
-	var title := Formations.free_name(used)
-	var squad: Dictionary = sim.make_squad(Formations.id_of(title), title, "friendly", Vector2.ZERO)
-	squad["next_number"] = 0
-	snap["squads"][squad["id"]] = squad
-	for man in ready.slice(0, InfantrySim.SQUAD_SIZE):
+	if ready.size() < int(state.get_or_add("next", Deployment.next_group(lots, fit + ready.size()))):
+		return
+	state.erase("next")
+	if lines.size() >= Buildings.HQ_SQUADS + BaseSim.total(state, "squads"):
+		var grow: Dictionary = lines[lots.randi() % lines.size()]
+		grow["want"] = Formations.men_of(snap["entities"], grow["id"]).size() + ready.size()
+		for man in ready:
+			Formations.post(man, snap["entities"], grow)
+		return
+	var kit: Dictionary = {}
+	for role in ["Machine Gunner", "Medic"]: # as far as his stores and his men go
+		if ready.size() > kit.size() + 1 and BaseSim._draw_afar(snap, Formations.KIT[role]):
+			kit[role] = 1
+	var title := _our_title(snap)
+	var squad: Dictionary = sim.make_squad(title[0], title[1], "friendly", Vector2.ZERO)
+	Formations.equip_new(squad, ready.size(), kit, int(sim.DRESSINGS_PER_CRATE))
+	snap["squads"][title[0]] = squad
+	for man in ready:
 		Formations.post(man, snap["entities"], squad)
 	count("formations")
 
-# assumption: the enemy pays the same for a bed as we do for tents, and leads as many squads from as many posts
-const ENEMY_BEDS: int = 12
+# assumption: the enemy pays the same for a bed as we do for tents
+const ENEMY_BEDS: int = Buildings.HQ_BEDS
 const ENEMY_BED_CRATES: int = 2
-const ENEMY_BUILD_SEC: float = 270.0
-const ENEMY_RAISE_SEC: float = 600.0 # assumption: two and a half hours to train and gather one more squad
-const ENEMY_MOST_SQUADS: int = 7 # keeps a sector quick to simulate
+const ENEMY_BUILD_SEC: float = 270.0 # for four men
+const ENEMY_RAISE_SEC: float = 420.0 # assumption: an hour and three quarters to train and gather one more group
 
-## His army grows by the same rule as ours: beds first, paid for in materials, then men, then squads. He
+## His army grows by the same rule as ours: beds first, paid for in materials, then men, then groups of whatever
+## size he settles on. He
 ## has no visible camp, because it lies behind his line where nobody has seen it (D12).
 func _grow_enemy() -> void:
 	for id in contested_ids():
@@ -845,39 +957,58 @@ func _grow_enemy() -> void:
 		var reserves := _reserves_of(id)
 		var stock := rear_stock(id, "enemy")
 		var lines: Array = squads.values().filter(func(s: Dictionary) -> bool: return s["faction"] == "enemy")
-		var men: int = int(reserves["enemy"]) + (sim.count_fit("enemy") if live else TacticalSim.fit_men(sectors[id]["state"], "enemy").size())
+		var men := _enemy_men(id)
 		if men + 2 >= int(camp["beds"]) and float(camp["work"]) <= 0.0 and int(stock["construction"]) >= ENEMY_BED_CRATES:
 			stock["construction"] = int(stock["construction"]) - ENEMY_BED_CRATES
 			camp["work"] = ENEMY_BUILD_SEC
 		elif float(camp["work"]) > 0.0:
-			camp["work"] = float(camp["work"]) - FLOW_SEC
+			camp["work"] = float(camp["work"]) - FLOW_SEC * maxf(1.0, float(camp.get("hands", 4))) / 4.0
 			if float(camp["work"]) <= 0.0:
 				camp["beds"] = int(camp["beds"]) + 6
-		if time - float(camp["raised_at"]) < ENEMY_RAISE_SEC or int(reserves["enemy"]) < InfantrySim.SQUAD_SIZE + 1 or lines.size() >= mini(ENEMY_MOST_SQUADS, int(camp["beds"]) / 7 + 1) or int(stock["small_arms"]) < 3:
+		var men_next := int(camp.get_or_add("next", Deployment.next_group(lots, men)))
+		# More groups are more to direct, so each further one takes him longer
+		var wait: float = ENEMY_RAISE_SEC * lerpf(1.0, float(EnemyForce.TEMPERS[camp.get("temper", "wary")]["pace"]), 0.5) * (0.6 + 0.15 * lines.size())
+		var rifles := ceili(men_next / float(BaseSim.MEN_PER_RIFLE_CRATE))
+		if time - float(camp["raised_at"]) < wait or int(reserves["enemy"]) < men_next or int(stock["small_arms"]) < rifles:
 			continue
 		camp["raised_at"] = time
-		reserves["enemy"] = int(reserves["enemy"]) - InfantrySim.SQUAD_SIZE
-		stock["small_arms"] = int(stock["small_arms"]) - 1
-		var called := _enemy_name(int(sectors[id]["row"]))
-		var title := [called.to_lower().replace("-", "_"), called]
+		camp.erase("next")
+		men_next = maxi(men_next, int(int(reserves["enemy"]) * lots.randf_range(0.3, 1.0))) # men who only wait are of no use to him
+		rifles = mini(int(stock["small_arms"]), ceili(men_next / float(BaseSim.MEN_PER_RIFLE_CRATE)))
+		stock["small_arms"] = int(stock["small_arms"]) - rifles
+		if not lines.is_empty() and lots.randf() < 0.1 * lines.size(): # or he makes a group he has larger; the men walk up to it
+			var grow: Dictionary = lines[lots.randi() % lines.size()]
+			grow["want"] = Formations.full_strength(grow) + men_next
+			continue
+		reserves["enemy"] = int(reserves["enemy"]) - men_next
+		var title := _enemy_title(int(sectors[id]["row"]))
 		if live:
-			sim.reinforce_enemy(title)
+			sim.reinforce_enemy(title, EnemyForce.home(lots, EnemyForce.homes_of(sim.squads), layout_of(id).get("sites", [])), men_next)
 		else:
-			_raise_squad(sectors[id]["state"], title, "enemy")
+			_raise_squad(sectors[id]["state"], title, "enemy", men_next)
 
 func _send_men(side: String) -> void:
 	for id in _feeding_order(side):
 		if side == "friendly" and opening == "outpost": # they come through the camp, as recruits (BaseSim)
 			return
-		if side == "enemy" and opening == "outpost" and _enemy_men(id) >= int(enemy_camps.get(id, {"beds": ENEMY_BEDS})["beds"]):
-			continue
 		var reserves := _reserves_of(id)
+		if side == "enemy" and opening == "outpost": # a lorry an hour like ours, and only men he can house, feed and arm
+			var men := _enemy_men(id)
+			var forward: Dictionary = sim.enemy_forward if id == active_id else sectors[id]["state"]["enemy_forward"]
+			var rear := rear_stock(id, side)
+			var n := mini(int(enemy_camps.get(id, {"beds": ENEMY_BEDS})["beds"]) - men, BaseSim.keepable(int(rear["rations"]) + int(forward["rations"]), int(rear["small_arms"]) + int(forward["small_arms"]), 0, men))
+			n = mini(n, afar_share("enemy") - men)
+			n = mini(mini(n, roundi(Deployment.SEATS * FLOW_SEC / BaseSim.DRAFT_SEC)), int(manpower[side]))
+			if n > 0:
+				manpower[side] = float(manpower[side]) - n
+				reserves[side] = int(reserves[side]) + n
+			continue
 		if int(reserves[side]) < RESERVE_LEVEL + (PRIORITY_RESERVES if has_priority(side, id) else 0) and float(manpower[side]) >= 1.0:
 			manpower[side] = float(manpower[side]) - 1.0
 			reserves[side] = int(reserves[side]) + 1
 
 func _enemy_men(id: String) -> int:
-	return int(_reserves_of(id)["enemy"]) + (sim.count_fit("enemy") if id == active_id else TacticalSim.fit_men(sectors[id]["state"], "enemy").size())
+	return int(_reserves_of(id)["enemy"]) + int(enemy_camps.get(id, {}).get("hands", 0)) + (sim.count_fit("enemy") if id == active_id else TacticalSim.fit_men(sectors[id]["state"], "enemy").size())
 
 ## The rear depot of a contested sector, wherever that sector is being simulated.
 func rear_stock(id: String, side: String) -> Dictionary:
@@ -1061,10 +1192,13 @@ func _check_exhaustion() -> void:
 		if float(manpower[side]) >= 1.0 or float(morale[side]) > 0.45:
 			continue
 		var left := 0
+		var facing := 0
 		for id in contested_ids():
+			facing += sim.count_fit(TacticalSim.other(side)) if id == active_id else TacticalSim.fit_men(sectors[id]["state"], TacticalSim.other(side)).size()
 			left += int(_reserves_of(id)[side])
 			left += sim.count_fit(side) if id == active_id else TacticalSim.fit_men(sectors[id]["state"], side).size()
-		if left <= 8 or float(morale[side]) <= BROKEN_MORALE:
+		# In a war that was built up from a camp, empty depots alone don't beat an army that is still in the field
+		if left <= 8 or (float(morale[side]) <= BROKEN_MORALE and (opening != "outpost" or left * 2 < facing)):
 			_finish("defeat" if side == "friendly" else "victory", "%s army has no men left to send and no will to go on." % ("Our" if side == "friendly" else "The enemy"))
 			return
 
@@ -1108,7 +1242,7 @@ const SAVED: Array[String] = [
 ]
 
 func capture_theatre() -> Dictionary:
-	var out := {"rng_state": rng.state}
+	var out := {"rng_state": rng.state, "lots_state": lots.state}
 	for key in SAVED:
 		var v: Variant = get(key)
 		out[key] = v.duplicate(true) if v is Dictionary or v is Array else v
@@ -1124,3 +1258,4 @@ func restore_theatre(d: Dictionary) -> void:
 		else:
 			set(key, d[key].duplicate(true) if d[key] is Dictionary else d[key])
 	rng.state = d.get("rng_state", rng.state)
+	lots.state = d.get("lots_state", hash(campaign_seed))

@@ -37,7 +37,7 @@ func fill(box: VBoxContainer, actions: Array[Callable]) -> void:
 			_box.add_child(PaperKit.label("Headquarters is here.", 13, PaperKit.BLUE))
 		else:
 			var snap: Dictionary = rec["state"]
-			_box.add_child(PaperKit.label("Last count: %d of ours, about %d of theirs. Forward ammunition %d crates." % [TacticalSim.fit_men(snap, "friendly").size(), int(snap["tier2"]["estimate"]["friendly"]), int(snap["front"]["small_arms"])], 13))
+			_box.add_child(PaperKit.label("Last count: %d of ours, %s. Forward ammunition %d crates." % [TacticalSim.fit_men(snap, "friendly").size(), WarWords.theirs(snap), int(snap["front"]["small_arms"])], 13))
 			_box.add_child(PaperKit.label(_front_words(float(snap["tier2"]["front"])), 13))
 	_box.add_child(PaperKit.rule())
 	for id in _near_fronts(th):

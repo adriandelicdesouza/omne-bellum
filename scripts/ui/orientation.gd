@@ -5,13 +5,14 @@ extends PanelContainer
 
 const STEPS: Array = [
 	["map", "Walk to the map table and press [F]. [WASD] moves, the mouse looks round."],
-	["camp", "Beds come first. At the map table pick \"Build\", \"Quarters and care\", \"Tents\", and click near headquarters. The engineers do the rest."],
-	["order", "Pick a squad, pick \"Hold here\", then click on the map. Orders take a moment to get through."],
-	["grow", "Recruits come by lorry while there are beds. At the personnel desk, open \"The army\" and form a squad when six men are ready. A training ground makes them ready sooner."],
+	["form", "Your men belong to no unit yet. At the personnel desk, open \"The army\", then \"Form a new unit\". You decide who fights, who builds, and how many of each."],
+	["camp", "Beds come first. At the map table pick \"Build\", \"Quarters and care\", \"Tents\", and click near headquarters. Engineers do the rest. Without any, whoever is in camp helps, slowly."],
+	["order", "Nobody knows where the enemy is. Pick a squad, pick \"Hold here\", and click a hill or a hedge to the east to have a look. Orders take a moment to get through."],
+	["grow", "Recruits come by lorry while you can house, feed and arm them. At the personnel desk, put them into units or form new ones. A training ground makes them ready sooner."],
 	["supply", "Step away with [Esc]. On the logistics board, start the supply runs, or the line runs dry within the day."],
 	["swap", "At the radio desk you can take over a squad leader, the lorry or the howitzer. Try one."],
 	["back", ""], # worded for the post he took
-	["guns", "Let them come to you first. Red marks on the map are sightings, with the time of each. Pick \"Artillery\" and click on the newest."],
+	["guns", "Red marks on the map are sightings, with the time of each. Pick \"Artillery\" and click on the newest."],
 	["attack", ""] # worded for how the attack stands
 ]
 const FIELD_WORDS: Dictionary = {
@@ -48,8 +49,9 @@ func _is_done(step: String) -> bool:
 		"map": return GameState.current_mode == GameState.Mode.MAP_TABLE
 		"order": return SectorSim.theatre != null and int(SectorSim.theatre.tally.get("orders", 0)) > 0
 		"supply": return SectorSim.supply.enabled
+		"form": return not SectorSim.base.active or not SectorSim.base.formations().is_empty()
 		"camp": return not SectorSim.base.active or SectorSim.base.buildings.size() > 1 or SectorSim.theatre.active_id != SectorSim.theatre.start_id()
-		"grow": return not SectorSim.base.active or int(SectorSim.theatre.tally.get("formations", 0)) > 0
+		"grow": return not SectorSim.base.active or int(SectorSim.base.st["drafted"]) > 0
 		"swap": return post != "hq_commander"
 		"back": return post == "hq_commander"
 		"guns": return SectorSim.fire_missions_ordered > 0
@@ -63,10 +65,14 @@ static func attack_words() -> String:
 	var men := 0
 	var going := false
 	for id in SectorSim.squad_ids("friendly"):
-		men += int(SectorSim.squad_reports.get(id, {}).get("strength", InfantrySim.SQUAD_SIZE))
+		men += int(SectorSim.squad_reports.get(id, {}).get("strength", Formations.full_strength(SectorSim.squads[id])))
 		var q: Dictionary = SectorSim.squads[id]
 		going = going or (q["order"] == "ADVANCE" and (q["target"] as Vector2).distance_to(SectorLayout.VILLAGE) < 90.0)
-	if men <= TOO_FEW:
+	if men == 0:
+		return "You have no squad to send. Form one at the personnel desk."
+	if SectorSim.base.active and not going:
+		return "You have %d in the line, and %s. Send somebody to look before you send everybody, and shell what they find. Taking the town means holding it with three men while no enemy is in it." % [men, "nobody knows how many of theirs there are" if SectorSim.perceived_contacts.is_empty() else "%d of the enemy have been reported" % SectorSim.perceived_contacts.size()]
+	if men <= TOO_FEW and not SectorSim.base.active:
 		return "You have %d men left. %s" % [men, "Pull them back to the ridge and fill them up from camp." if SectorSim.base.active else "Pull both squads back to the ridge. Replacements walk up every few minutes; attack again with ten."]
 	if going:
 		return "They are going in. Keep the guns on the newest red marks. Three men alone in the town for ten minutes win the sector."

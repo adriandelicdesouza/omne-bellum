@@ -176,7 +176,7 @@ func _test_lorry_and_river(t: SceneTree) -> void:
 	t.check(false, "Some mountain region has a bridge")
 
 func _start(country_seed: int, size: Vector2i, biome: String = "europe_farmland") -> TheatreSim:
-	_sim.start_campaign(country_seed, biome, {"opening": "outpost", "quiet_hours": 3.0, "country": size})
+	_sim.start_campaign(country_seed, biome, {"opening": "outpost", "tension": 3.0, "country": size})
 	return _sim.theatre
 
 func _test_sizes(t: SceneTree) -> void:

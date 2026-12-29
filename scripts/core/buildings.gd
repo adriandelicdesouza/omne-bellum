@@ -5,7 +5,7 @@ extends RefCounted
 ## the catalogue and the sums that depend on nothing else.
 
 ## size: metres along and across. crates and labour: what it costs, labour in man-seconds. staff: trade and
-## number of men it needs to work. The rest is what it gives: beds, room for crates, squads that can be led.
+## number of men it needs to work. The rest is what it gives: beds, room for crates, units whose orders it handles.
 # assumption: prices, labour and effects are tuning values; four engineers put up a hut in about an hour on the clock
 const KINDS: Dictionary = {
 	"tent": {"label": "Tents", "group": "people", "size": Vector2(9, 6), "crates": 2, "labour": 110.0, "beds": 6,
@@ -27,7 +27,7 @@ const KINDS: Dictionary = {
 	"road": {"label": "Road", "group": "supply", "line": true, "min": 12.0, "max": 160.0, "crate_m": 40.0, "labour_m": 3.0, "size": Vector2(4, 4),
 		"about": "Lorries and men move faster along it. Drag a line."},
 	"command": {"label": "Command post", "group": "command", "size": Vector2(9, 7), "crates": 4, "labour": 420.0, "squads": 3, "solid": true,
-		"about": "Leads 3 more squads, and one platoon."},
+		"about": "Keeps orders to 3 more units or platoons quick, and leads a platoon."},
 	"signals": {"label": "Signals post", "group": "command", "size": Vector2(6, 5), "crates": 3, "labour": 300.0,
 		"about": "Orders and reports get through a quarter faster."},
 	"watchtower": {"label": "Watchtower", "group": "command", "size": Vector2(4, 4), "crates": 3, "labour": 280.0, "guards": 1,
@@ -43,7 +43,7 @@ const GROUPS: Array = [
 const START_SHELL_ROOM: int = 30
 const REAR_ROOM: int = 200 # assumption: crates the rear depot holds before anyone builds a warehouse
 const HQ_BEDS: int = 16
-const HQ_SQUADS: int = 2
+const HQ_SQUADS: int = 2 # assumption: units or platoons headquarters can direct without orders piling up; there is no limit on having more
 
 static func of_group(group: String) -> Array[String]:
 	var out: Array[String] = []

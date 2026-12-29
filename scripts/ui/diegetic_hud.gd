@@ -557,7 +557,7 @@ func _show_orders() -> void:
 		strengths.append(WarWords.squad(id))
 	if SectorSim.squad_reports.is_empty():
 		if SectorSim.base.active:
-			_card_box.add_child(PaperKit.label("%s is all we have in the line, on the ridge %.0f m east, with a few engineers and carriers in camp. The front is quiet for now. Build up a camp, take in recruits and form the squads you need before you go forward. The enemy is doing the same." % [names[0] if not names.is_empty() else "Nobody", snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
+			_card_box.add_child(PaperKit.label(("You have %d men and no units. Decide at the personnel desk who fights, who builds and who carries. " % SectorSim.count_fit("friendly") if names.is_empty() else "%s formed. " % (" and ".join(names) + (" is" if names.size() == 1 else " are"))) + "Nobody can tell us how many of the enemy there are, where they lie or what they mean to do. Send men to look, and expect to be found.", 15))
 		else:
 			_card_box.add_child(PaperKit.label("%s hold the line on the ridge, %.0f m east. Two enemy squads face them. Expect them to probe us within minutes." % [" and ".join(names), snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
 	else:
@@ -572,7 +572,7 @@ func _show_orders() -> void:
 		for id in SectorSim.theatre.contested_ids():
 			if id != SectorSim.theatre.active_id:
 				_card_box.add_child(PaperKit.label(WarWords.front(id) + ".", 14))
-	_card_box.add_child(PaperKit.label("The Forward Depot has %d crates of ammunition. When it runs dry, the line stops shooting.%s" % [GameState.forward_ammo_crates, "" if SectorSim.supply.enabled else " No supply runs are ordered."], 14, PaperKit.RED if GameState.forward_ammo_crates < 15 else PaperKit.INK))
+	_card_box.add_child(PaperKit.label("%s %d crates of ammunition. When %s dry, the line stops shooting.%s" % ["Our dumps have" if SectorSim.base.active else "The Forward Depot has", SectorSim.base.near_ammo(), "they run" if SectorSim.base.active else "it runs", "" if SectorSim.supply.enabled else " No supply runs are ordered."], 14, PaperKit.RED if SectorSim.base.near_ammo() < (5 if SectorSim.base.active else 15) else PaperKit.INK))
 	_card_box.add_child(PaperKit.label("[F] Put it down      [O] Read it again      [F1] Controls", 13, PaperKit.FADED))
 
 ## D6: opens after time away, before anything else can be touched.

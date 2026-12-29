@@ -314,9 +314,9 @@ func _setup_rows() -> Array:
 	return [
 		["era", "Era", "Weapons, radios, supply lines and the way both armies fight.", EraLoader.choices()],
 		["biome", "Country", "The ground the war is fought over. Any era can be fought anywhere.", BIOME_WORDS],
-		["quiet_hours", "Time to build up", "Both sides begin with a handful of men and a small camp. This is how long before anybody attacks.", [
-			[1.0, "Hardly any", "An hour on the clock."], [3.0, "A morning", "Three hours: enough for beds and a second squad."],
-			[8.0, "A day's work", "Eight hours. He uses them as well."]]],
+		["tension", "The front", "How soon the enemy usually stirs. Nobody can tell you when, how many he is, or where.", [
+			[1.2, "Tense", "He may come before you have a second tent up."], [3.0, "Uneasy", "Often a few hours. Sometimes much less."],
+			[6.5, "Sleepy", "Often most of a day. He uses it too."]]],
 		["country", "Size of the country", "Every war gets land of its own: rivers, hills, woods, towns and roads that run on from one region to the next. A region is four kilometres across.", COUNTRY_SIZES],
 		["artillery_difficulty", "Artillery", "How much of the gunner's work is yours.", [
 			[0, "Assisted", "Pick a target; the crew lays the gun."], [1, "Standard", "Cranks and a bearing and range card."],
@@ -384,17 +384,56 @@ func _new_page() -> void:
 		var era := EraLoader.current_id()
 		if EraLoader.pack(era).is_empty(): # loaded from a save whose pack is no longer there
 			era = String(EraLoader.choices()[0][0])
-		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false, "quiet_hours": 3.0, "country": Vector2i(9, 5)}
+		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false, "tension": 3.0, "country": Vector2i(9, 5), "lift": Deployment.USUAL.duplicate(), "column": Deployment.COLUMNS[1]}
 		for key in CampaignStore.TOGGLES:
 			_setup[key] = GameState.get(key)
 	_start_page("New campaign", _home)
 	if running():
 		_box.add_child(PaperKit.label("The present campaign is saved first.", 13, PaperKit.FADED))
-	_setup_lines(["era", "biome", "country", "quiet_hours"], _new_page)
+	_setup_lines(["era", "biome", "country", "tension"], _new_page)
+	_pick(_box, "First trip: %d men and %d crates" % [Deployment.men(_setup["lift"]), Stores.total(Deployment.stores(_setup["lift"]))], _lift_page)
 	_pick(_box, "How real it should be", _rules_page)
 	_box.add_child(PaperKit.label(", ".join(_setup_rows().slice(4).map(func(r: Array) -> String: return "%s: %s" % [r[1], String(_word(r[3], _setup[r[0]])).to_lower()])) + ".", 12, PaperKit.FADED))
 	_box.add_child(PaperKit.rule())
 	_pick(_box, "Begin the war", _begin)
+	_footer("Back [Esc]")
+
+const LIFT_WORDS: Dictionary = {
+	"men": ["Men", "%d men"], "materials": ["Building materials", "%d crates"], "arms": ["Ammunition, weapons and shells", "%d crates"], "food": ["Food and medical stores", "%d crates"]
+}
+
+## What goes on the lorries of the first trip. This is the whole army at the start (docs/11).
+func _lift_page() -> void:
+	_start_page("The first trip", _new_page)
+	var lift: Dictionary = _setup["lift"]
+	var column: int = _setup["column"]
+	var free := column - Deployment.lorries(lift)
+	_box.add_child(PaperKit.label("This is all you have when the war begins. The rest has to be asked for, housed, fed and carried up. The enemy loads his own lorries, and nobody knows with what.", 14))
+	_box.add_child(PaperKit.label("%d lorries, %s." % [column, "all loaded" if free == 0 else "%d still empty" % free], 14, PaperKit.BLUE if free > 0 else PaperKit.FADED))
+	_box.add_child(PaperKit.rule())
+	for kind in Deployment.LOADS:
+		var n := int(lift.get(kind, 0))
+		var each := Deployment.SEATS if kind == "men" else 10
+		_pick(_box, "%s: %s" % [LIFT_WORDS[kind][0], LIFT_WORDS[kind][1] % (n * each)], func() -> void:
+			_lift_page()
+			_back = _lift_page
+			var rows: Array = []
+			for k in range(n + free + 1):
+				rows.append([k, "None" if k == 0 else "%d %s, %s" % [k, "lorry" if k == 1 else "lorries", LIFT_WORDS[kind][1] % (k * each)]])
+			_choices(LIFT_WORDS[kind][0], "", rows, n, func(v: Variant) -> void:
+				lift[kind] = v
+				_lift_page()))
+	_box.add_child(PaperKit.rule())
+	_pick(_box, "Unload everything", func() -> void:
+		lift.clear()
+		_lift_page(), free < column)
+	_pick(_box, "Lorries for the trip: %d" % column, func() -> void:
+		_setup["column"] = Deployment.COLUMNS[(Deployment.COLUMNS.find(column) + 1) % Deployment.COLUMNS.size()]
+		if Deployment.lorries(lift) > int(_setup["column"]):
+			lift.clear()
+		_lift_page())
+	if Deployment.men(lift) > Buildings.HQ_BEDS:
+		_box.add_child(PaperKit.label("There are only %d beds until you put up tents." % Buildings.HQ_BEDS, 13, PaperKit.RED))
 	_footer("Back [Esc]")
 
 func _rules_page() -> void:
@@ -426,7 +465,7 @@ func _begin() -> void:
 	EraLoader.use(_setup["era"], _setup["swaps"])
 	for key in CampaignStore.TOGGLES:
 		GameState.set(key, _setup[key])
-	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"], {"opening": "outpost", "quiet_hours": _setup["quiet_hours"], "country": _setup["country"]})
+	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"], {"opening": "outpost", "tension": _setup["tension"], "country": _setup["country"], "lift": _setup["lift"].duplicate()})
 
 func _quit() -> void:
 	if can_save().is_empty():
