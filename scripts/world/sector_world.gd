@@ -11,6 +11,7 @@ var structures: StructuresView
 var soldiers: SoldiersView
 var fx: BattleFx
 var works: WorksView
+var machines: MachinesView
 var convoy: Dictionary = {} # entity id -> VehicleView of a lorry passing through
 
 var _built: String = ""
@@ -28,6 +29,10 @@ func _ready() -> void:
 	fx.name = "BattleFx"
 	fx.add_to_group("battle_fx")
 	add_child(fx)
+	machines = MachinesView.new()
+	machines.name = "Machines"
+	machines.fx = fx
+	add_child(machines)
 	var sky := get_node_or_null(sky_path) as SkyWeather
 	if sky != null:
 		sky.weather_changed.connect(_on_weather_changed)

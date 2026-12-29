@@ -234,6 +234,11 @@ func _clods(at: Vector3, k: float) -> void:
 	p.emitting = true
 	_expire(p, 2.6)
 
+## Black smoke from a burning vehicle, for as long as a smoke screen lasts.
+func burn(at: Vector3) -> void:
+	_burst(at, _smoke_material, 60, 8.0, Color(0.035, 0.032, 0.030, 0.9), Color(0.11, 0.105, 0.10, 0.5), Vector2(1.4, 3.6), 16.0, Vector2(1.6, 4.2), 3.2, -0.5, 0.3, 0.7, Vector3.UP, false)
+	_burst(at + Vector3(0, -0.5, 0), _flash_material, 14, 0.7, Color(1, 0.8, 0.4, 0.9), Color(1, 0.35, 0.08, 0.5), Vector2(0.8, 2.6), 26.0, Vector2(0.5, 1.3), 1.4, -0.6, 0.4, 0.6, Vector3.UP, false)
+
 func _on_smoke(smoke: Dictionary) -> void:
 	var c: Vector2 = smoke["c"]
 	var at := Vector3(c.x, SectorSim.terrain.height_at(c.x, c.y) + 0.8, c.y)

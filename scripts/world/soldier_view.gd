@@ -29,7 +29,7 @@ func setup(id: String) -> void:
 	name = "Soldier_" + id
 	var ent := SectorSim.get_entity(id)
 	var friendly: bool = ent["faction"] == "friendly"
-	var set_key := "f" if friendly else "e"
+	var set_key := "%s %d" % [ent["faction"], EraLoader.look(ent["faction"]).hash()]
 	if not _meshes.has(set_key):
 		_meshes[set_key] = _make_meshes(friendly)
 	var m: Dictionary = _meshes[set_key]
@@ -41,7 +41,7 @@ func setup(id: String) -> void:
 		_legs.append(thigh)
 		_shins.append(_joint(thigh, Vector3(0, -0.43, 0), m["shin"]))
 		_arms.append(_joint(_torso, Vector3(side * 0.21, 0.44, 0), m["arm"]))
-	_gun = _joint(_torso, Vector3(0.10, 0.34, -0.22), m["lmg"] if ent["weapon"] == "lmg_bipod" else m["rifle"])
+	_gun = _joint(_torso, Vector3(0.10, 0.34, -0.22), _weapon_mesh(ent["weapon"], friendly))
 	_last_pos = ent["pos"]
 	_shown_pos = ent["pos"]
 	_dead_roll = 1.0 if ent["status"] != "ok" else 0.0
@@ -57,12 +57,33 @@ func _joint(parent: Node3D, at: Vector3, mesh: Mesh) -> Node3D:
 func kick() -> void:
 	_kick = 1.0
 
+static func _weapon_mesh(id: String, friendly: bool) -> ArrayMesh:
+	var model := String(CombatModel.weapon(id, EraLoader.active_era)["model"])
+	var key := "%s %s" % [model, friendly]
+	if not _meshes.has(key):
+		_meshes[key] = WeaponMeshes.of(model, friendly)
+	return _meshes[key]
+
+## Cloth, webbing and helmet come from the era pack; without a `look` block both sides wear 1944.
+static func _paint(look: Dictionary, key: String, fallback: Color) -> Color:
+	if not look.has(key):
+		return fallback
+	var c: Array = look[key]
+	return Color(c[0], c[1], c[2], fallback.a)
+
 static func _make_meshes(friendly: bool) -> Dictionary:
+	var look := EraLoader.look("friendly" if friendly else "enemy")
+	var shape := String(look.get("helmet_shape", "brim" if friendly else "flared"))
 	var cloth := Color(0.165, 0.155, 0.092, 0.96) if friendly else Color(0.135, 0.150, 0.135, 0.96)
 	var legs := Color(0.185, 0.165, 0.112, 0.96) if friendly else Color(0.125, 0.135, 0.128, 0.96)
 	var webbing := Color(0.215, 0.195, 0.125, 0.95) if friendly else Color(0.040, 0.034, 0.030, 0.6)
 	var boot := Color(0.085, 0.050, 0.030, 0.6) if friendly else Color(0.028, 0.026, 0.025, 0.5)
 	var helmet := Color(0.105, 0.115, 0.062, 0.7) if friendly else Color(0.090, 0.100, 0.095, 0.62)
+	cloth = _paint(look, "cloth", cloth)
+	legs = _paint(look, "legs", legs)
+	webbing = _paint(look, "webbing", webbing)
+	boot = _paint(look, "boot", boot)
+	helmet = _paint(look, "helmet", helmet)
 	var skin := Color(0.46, 0.30, 0.215, 0.7)
 	var out := {}
 	var k := MeshKit.new()
@@ -80,7 +101,18 @@ static func _make_meshes(friendly: bool) -> Dictionary:
 		for x in [-0.085, 0.085]:
 			k.box(Vector3(x, 0.26, -0.132), Vector3(0.035, 0.42, 0.012), webbing)
 			k.box(Vector3(x * 1.1, 0.05, -0.135), Vector3(0.095, 0.085, 0.055), webbing)
-		if friendly:
+		if shape == "modern": # plate carrier with magazine pouches, small pack
+			k.box(Vector3(0, 0.29, -0.142), Vector3(0.27, 0.33, 0.045), webbing, 0.0, 0.08)
+			k.box(Vector3(0, 0.29, 0.142), Vector3(0.27, 0.35, 0.045), webbing, 0.0, 0.08)
+			for x in [-0.085, 0.0, 0.085]:
+				k.box(Vector3(x, 0.20, -0.180), Vector3(0.072, 0.13, 0.036), MeshKit.shade(webbing, 0.85))
+			for x in [-0.09, 0.09]:
+				k.box(Vector3(x, 0.47, 0.0), Vector3(0.055, 0.03, 0.27), webbing)
+			k.box(Vector3(0, 0.33, 0.205), Vector3(0.22, 0.24, 0.09), MeshKit.shade(webbing, 0.8), 0.0, 0.1)
+		elif shape == "cap": # chest rig and a blanket roll
+			k.box(Vector3(0, 0.22, -0.150), Vector3(0.29, 0.15, 0.055), webbing)
+			k.tube(Vector3(-0.15, 0.10, 0.165), Vector3(0.15, 0.10, 0.165), 0.060, 0.060, MeshKit.shade(cloth, 0.7), 8)
+		elif friendly:
 			k.box(Vector3(0, 0.30, 0.185), Vector3(0.27, 0.36, 0.13), MeshKit.shade(webbing, 0.8), 0.0, 0.1)
 			k.tube(Vector3(-0.15, 0.50, 0.185), Vector3(0.15, 0.50, 0.185), 0.055, 0.055, MeshKit.shade(cloth, 0.8), 8)
 		else:
@@ -96,10 +128,20 @@ static func _make_meshes(friendly: bool) -> Dictionary:
 		k.ball(Vector3(0, 0.10, -0.01), Vector3(0.080, 0.112, 0.095), skin, 7, 10)
 		k.box(Vector3(0, 0.085, -0.108), Vector3(0.022, 0.035, 0.022), MeshKit.shade(skin, 0.9))
 		k.box(Vector3(0, 0.118, -0.095), Vector3(0.10, 0.016, 0.012), MeshKit.shade(skin, 0.35))
-		k.ball(Vector3(0, 0.135, 0.0), Vector3(0.122, 0.112, 0.142), helmet, 6, 14, 0.0, 92.0)
-		if friendly:
-			k.tube(Vector3(0, 0.130, -0.004), Vector3(0, 0.122, -0.004), 0.128, 0.142, helmet, 14, false)
+		if shape == "cap":
+			k.ball(Vector3(0, 0.150, 0.004), Vector3(0.098, 0.070, 0.116), helmet, 6, 14, 0.0, 95.0)
+			k.tube(Vector3(0, 0.148, 0.004), Vector3(0, 0.166, 0.004), 0.113, 0.106, MeshKit.shade(helmet, 0.8), 14, false)
+			k.box(Vector3(0, 0.146, -0.130), Vector3(0.105, 0.010, 0.060), MeshKit.shade(helmet, 0.85))
 		else:
+			k.ball(Vector3(0, 0.135, 0.0), Vector3(0.122, 0.112, 0.142), helmet, 6, 14, 0.0, 92.0)
+		if shape == "modern":
+			k.tube(Vector3(0, 0.137, 0.012), Vector3(0, 0.070, 0.026), 0.121, 0.116, helmet, 14, false)
+			k.box(Vector3(0, 0.190, -0.136), Vector3(0.036, 0.036, 0.018), MeshKit.DARK)
+			for side in [-1.0, 1.0]:
+				k.box(Vector3(side * 0.122, 0.128, 0.0), Vector3(0.010, 0.018, 0.105), MeshKit.DARK)
+		elif shape == "brim":
+			k.tube(Vector3(0, 0.130, -0.004), Vector3(0, 0.122, -0.004), 0.128, 0.142, helmet, 14, false)
+		elif shape == "flared":
 			k.tube(Vector3(0, 0.138, 0.008), Vector3(0, 0.085, 0.022), 0.130, 0.158, helmet, 14, false)
 		if medic:
 			k.tube(Vector3(-0.112, 0.175, 0), Vector3(-0.120, 0.172, 0), 0.036, 0.036, Color(0.55, 0.53, 0.48, 0.8), 10)
@@ -121,53 +163,7 @@ static func _make_meshes(friendly: bool) -> Dictionary:
 	k.tube(Vector3(0, -0.27, 0), Vector3(0, -0.40, -0.20), 0.046, 0.037, cloth, 8)
 	k.ball(Vector3(0, -0.42, -0.24), Vector3(0.036, 0.034, 0.050), skin, 4, 7)
 	out["arm"] = k.commit()
-	out["rifle"] = rifle_mesh(friendly)
-	out["lmg"] = lmg_mesh(friendly)
 	return out
-
-const RIFLE_SIGHT_M: float = 0.060
-const LMG_SIGHT_M: float = 0.0725
-
-static func rifle_mesh(friendly: bool) -> ArrayMesh:
-	var k := MeshKit.new()
-	var wood := Color(0.105, 0.060, 0.032, 0.62)
-	k.box(Vector3(0, -0.072, 0.31), Vector3(0.036, 0.115, 0.22), wood, 0.0, 0.1)
-	k.box(Vector3(0, -0.036, 0.15), Vector3(0.032, 0.058, 0.16), wood)
-	k.box(Vector3(0, -0.015, -0.18), Vector3(0.044, 0.055, 0.56), wood)
-	var blued := MeshKit.shade(MeshKit.STEEL, 0.55)
-	k.tube(Vector3(0, 0.018, 0.10), Vector3(0, 0.018, -0.12), 0.017, 0.017, blued, 16)
-	k.tube(Vector3(0, 0.018, 0.135), Vector3(0, 0.018, 0.10), 0.009, 0.014, blued, 14)
-	k.tube(Vector3(0, 0.018, -0.12), Vector3(0, 0.018, -0.66), 0.012, 0.009, blued, 10)
-	# Post front sight between two ears, and a ring rear sight; the line between them is SIGHT_LINE_M
-	k.box(Vector3(0, RIFLE_SIGHT_M - 0.014, -0.63), Vector3(0.0035, 0.028, 0.008), MeshKit.DARK)
-	for side in [-1.0, 1.0]:
-		k.box(Vector3(side * 0.010, RIFLE_SIGHT_M - 0.012, -0.63), Vector3(0.002, 0.030, 0.012), MeshKit.DARK)
-	k.box(Vector3(0, 0.040, 0.07), Vector3(0.012, 0.018, 0.010), MeshKit.DARK)
-	for i in range(14):
-		var a := Vector2.from_angle(TAU * i / 14.0) * 0.0095
-		var b := Vector2.from_angle(TAU * (i + 1) / 14.0) * 0.0095
-		k.tube(Vector3(a.x, RIFLE_SIGHT_M + a.y, 0.07), Vector3(b.x, RIFLE_SIGHT_M + b.y, 0.07), 0.0018, 0.0018, MeshKit.DARK, 5)
-	k.tube(Vector3(0.015, 0.012, 0.08), Vector3(0.042, -0.018, 0.085), 0.0045, 0.0045, blued, 7)
-	k.ball(Vector3(0.044, -0.021, 0.085), Vector3(0.008, 0.008, 0.008), blued, 6, 10)
-	k.box(Vector3(0, -0.068, 0.06), Vector3(0.008, 0.008, 0.09), MeshKit.STEEL)
-	if not friendly:
-		k.box(Vector3(0, -0.060, 0.0), Vector3(0.028, 0.045, 0.09), MeshKit.STEEL)
-	return k.commit()
-
-static func lmg_mesh(friendly: bool) -> ArrayMesh:
-	var k := MeshKit.new()
-	k.box(Vector3(0, -0.045, 0.34), Vector3(0.045, 0.13, 0.26), Color(0.150, 0.080, 0.040, 0.55), 0.0, 0.1)
-	k.box(Vector3(0, 0.0, 0.05), Vector3(0.060, 0.090, 0.34), MeshKit.STEEL)
-	k.tube(Vector3(0, 0.012, -0.12), Vector3(0, 0.012, -0.55), 0.030 if not friendly else 0.022, 0.026 if not friendly else 0.018, MeshKit.STEEL, 10)
-	k.tube(Vector3(0, 0.012, -0.55), Vector3(0, 0.012, -0.72), 0.013, 0.017, MeshKit.STEEL, 9)
-	k.box(Vector3(0, -0.115, 0.02) if friendly else Vector3(-0.10, -0.01, 0.02), Vector3(0.030, 0.16, 0.09) if friendly else Vector3(0.12, 0.10, 0.12), MeshKit.shade(MeshKit.STEEL, 1.3))
-	k.box(Vector3(0, -0.095, 0.17), Vector3(0.030, 0.10, 0.045), MeshKit.DARK)
-	for side in [-1.0, 1.0]:
-		k.tube(Vector3(0, -0.01, -0.52), Vector3(side * 0.13, -0.27, -0.56), 0.009, 0.008, MeshKit.STEEL, 6)
-	k.box(Vector3(0, LMG_SIGHT_M - 0.0175, -0.64), Vector3(0.004, 0.035, 0.010), MeshKit.DARK)
-	for side in [-1.0, 1.0]:
-		k.box(Vector3(side * 0.0075, LMG_SIGHT_M - 0.012, 0.10), Vector3(0.007, 0.030, 0.006), MeshKit.DARK)
-	return k.commit()
 
 # ------------------------------------------------------------------ posing
 

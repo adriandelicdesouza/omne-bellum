@@ -43,7 +43,7 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_local.append(p)
-	for loop_name in ["rain", "wind", "engine"]:
+	for loop_name in ["rain", "wind", "engine", "buzz", "rotor"]:
 		var p := AudioStreamPlayer.new()
 		p.volume_db = -80.0
 		add_child(p)
@@ -72,18 +72,35 @@ func _process(delta: float) -> void:
 	_fade("rain", rain * (0.10 if inside else 0.42), delta)
 	_fade("wind", (0.04 if inside else 0.10 + 0.10 * rain), delta)
 	_fade("engine", _engine_level(), delta)
+	_fade("buzz", _flight_level(["recon", "strike"], 0.42, 0.045), delta)
+	_fade("rotor", _flight_level(["lift"], 0.75, 0.012), delta)
 
 func _engine_level() -> float:
 	var truck := SectorSim.get_entity("logi_truck_1")
-	if truck.is_empty():
+	var cam := get_viewport().get_camera_3d()
+	if truck.is_empty() or cam == null:
 		return 0.0
+	var tracks := 0.0
+	for side in ArmorSim.SIDES:
+		var v := SectorSim.armor.vehicle_of(side)
+		if not v.is_empty():
+			tracks = maxf(tracks, (0.40 if v["moving"] else 0.16) / (1.0 + cam.global_position.distance_to(v["pos"]) * 0.05) * (0.3 if GameState.is_inside_hq else 1.0))
 	var driven: bool = truck["controller"] == "PLAYER"
 	if not driven and String(truck["order"]) == "PARKED":
-		return 0.0
-	var cam := get_viewport().get_camera_3d()
-	var far := cam.global_position.distance_to(truck["pos"]) if cam != null else 100.0
+		return tracks
+	var far := cam.global_position.distance_to(truck["pos"])
 	_loops["engine"].pitch_scale = lerpf(_loops["engine"].pitch_scale, 0.75 + clampf(float(truck.get("speed", 5.0)) / 11.0, 0.0, 1.0) * 0.75, 0.05)
-	return (0.30 if driven else 0.24 / (1.0 + far * 0.07)) * (0.4 if GameState.is_inside_hq else 1.0)
+	return maxf(tracks, (0.30 if driven else 0.24 / (1.0 + far * 0.07)) * (0.4 if GameState.is_inside_hq else 1.0))
+
+## Aircraft are heard long before they are seen; walls and earth take most of it away.
+func _flight_level(kinds: Array, loud: float, fall_off: float) -> float:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or SectorSim.air.flights.is_empty():
+		return 0.0
+	var far := MachinesView.nearest_flight(cam.global_position, kinds)
+	if far > 1200.0:
+		return 0.0
+	return loud / (1.0 + far * fall_off) * (0.15 if GameState.is_inside_hq else 1.0)
 
 func _fade(loop_name: String, level: float, delta: float) -> void:
 	var p: AudioStreamPlayer = _loops[loop_name]
@@ -210,6 +227,8 @@ func _synthesize_all() -> void:
 	out["rain"] = [[_wav(_noise_loop(rng, 2.5, 5200.0, 600.0), 0.5, true)]]
 	out["wind"] = [[_wav(_noise_loop(rng, 4.0, 320.0, 60.0), 0.8, true)]]
 	out["engine"] = [[_wav(_engine(rng), 0.6, true)]]
+	out["buzz"] = [[_wav(_buzz(rng), 0.5, true)]]
+	out["rotor"] = [[_wav(_rotor(rng), 0.85, true)]]
 	_mutex.lock()
 	_ready_streams = out
 	_mutex.unlock()
@@ -454,6 +473,37 @@ static func _noise_loop(rng: RandomNumberGenerator, seconds: float, hz: float, f
 		var k := float(i) / n
 		b[i] = b[i] * k + b[b.size() - n + i] * (1.0 - k)
 	return b.slice(0, b.size() - n)
+
+## Four small motors a few hertz apart. Whole cycles in two seconds, so the loop closes on itself.
+static func _buzz(rng: RandomNumberGenerator) -> PackedFloat32Array:
+	var b := _buffer(2.0)
+	var hiss := 0.0
+	for i in range(b.size()):
+		var t := i / MIX_RATE
+		hiss += lowpass_alpha(3800.0) * (rng.randf_range(-1.0, 1.0) - hiss)
+		var v := 0.0
+		for hz in [186.0, 191.5, 197.0, 203.5]:
+			var ph := fposmod(t * hz, 1.0)
+			v += (ph * 2.0 - 1.0) * 0.16 + sin(ph * TAU * 2.0) * 0.10 # blades slapping the air: saw plus an octave
+		b[i] = v + hiss * 0.45
+	return lowpass(b, 2600.0)
+
+## Two blades at 324 rounds a minute give 10.8 beats a second; ten beats close the loop.
+## 324 rpm is the main rotor speed of the UH-1H.
+static func _rotor(rng: RandomNumberGenerator) -> PackedFloat32Array:
+	var beat := 60.0 / (324.0 * 2.0)
+	var b := _buffer(beat * 10.0)
+	var low := 0.0
+	var mid := 0.0
+	for i in range(b.size()):
+		var t := i / MIX_RATE
+		var white := rng.randf_range(-1.0, 1.0)
+		low += lowpass_alpha(95.0) * (white - low)
+		mid += lowpass_alpha(900.0) * (white - mid)
+		var ph := fposmod(t / beat, 1.0)
+		var slap := exp(-ph * 9.0)
+		b[i] = low * (1.2 + 5.0 * slap) + mid * (0.16 + 0.9 * slap) + sin(minf(ph * 5.0, 1.0) * PI) * 0.35
+	return b
 
 static func _engine(rng: RandomNumberGenerator) -> PackedFloat32Array:
 	# Whole number of cycles at 45 and 22.5 Hz, so the loop closes on itself

@@ -18,6 +18,15 @@ var _is_truck: bool = true
 
 func _ready() -> void:
 	_body = get_node_or_null(body_path) as Node3D
+	_build()
+	SectorSim.campaign_started.connect(_build) # another era has another lorry
+
+func _build() -> void:
+	for c in get_children():
+		if c != _body:
+			remove_child(c)
+			c.queue_free()
+	_wheels.clear()
 	_is_truck = SectorSim.get_entity(entity_id).get("kind", "truck") == "truck"
 	if _is_truck:
 		_build_truck()
@@ -72,8 +81,96 @@ func muzzle() -> Transform3D:
 
 # ------------------------------------------------------------------ 2.5-ton cargo truck
 
+## The era's lorry: a bonneted one, a flat-nosed one with a steel cab, or a pickup. All three keep the
+## driver's seat, wheel and bed in the same place, so the player drives any of them.
 static func add_truck(kit: MeshKit, burnt: bool) -> void:
-	var paint := MeshKit.OLIVE if not burnt else Color(0.085, 0.060, 0.045, 0.95)
+	var paint := Color(0.085, 0.060, 0.045, 0.95) if burnt else MachineMeshes.paint("friendly")
+	match EraLoader.truck_model():
+		"cab_over": _cab_over(kit, burnt, paint)
+		"pickup": _pickup(kit, burnt, paint if burnt else Color(0.30, 0.31, 0.29, 0.55))
+		_: _bonneted(kit, burnt, paint)
+
+static func _wheel_places() -> Array[Vector3]:
+	var out: Array[Vector3] = [Vector3(-0.88, 0.46, -2.05), Vector3(0.88, 0.46, -2.05), Vector3(-0.86, 0.46, 2.15), Vector3(0.86, 0.46, 2.15)]
+	if EraLoader.truck_model() != "pickup":
+		out.append_array([Vector3(-0.86, 0.46, 1.05), Vector3(0.86, 0.46, 1.05)])
+	return out
+
+static func _dashboard(kit: MeshKit) -> void:
+	kit.box(Vector3(-0.45, 1.20, -0.45), Vector3(0.62, 0.22, 0.55), MeshKit.shade(MeshKit.CANVAS, 0.6))
+	kit.box(Vector3(0.45, 1.20, -0.45), Vector3(0.62, 0.22, 0.55), MeshKit.shade(MeshKit.CANVAS, 0.6))
+	var c := Vector3(-0.45, 1.66, -0.92)
+	kit.tube(c, Vector3(-0.45, 1.35, -1.28), 0.022, 0.022, MeshKit.DARK, 8)
+	for i in range(4):
+		var s := TAU * i / 4.0
+		kit.tube(c, c + Vector3(cos(s) * 0.21, sin(s) * 0.19, sin(s) * 0.10), 0.008, 0.008, MeshKit.DARK, 5)
+	for x in [-0.72, -0.45, -0.18]:
+		kit.tube(Vector3(x, 1.68, -1.285), Vector3(x, 1.68, -1.27), 0.055, 0.055, Color(0.62, 0.60, 0.50, 0.4), 14)
+		kit.tube(Vector3(x, 1.68, -1.288), Vector3(x, 1.68, -1.275), 0.066, 0.066, MeshKit.DARK, 14)
+	for i in range(24):
+		var a := TAU * i / 24.0
+		var b := TAU * (i + 1.25) / 24.0
+		kit.tube(c + Vector3(cos(a) * 0.21, sin(a) * 0.19, sin(a) * 0.10), c + Vector3(cos(b) * 0.21, sin(b) * 0.19, sin(b) * 0.10), 0.013, 0.013, MeshKit.DARK, 7, false)
+
+## Roof, window pillars, doors and back wall of a steel cab, from `front` to just behind the seats.
+static func _steel_cab(kit: MeshKit, paint: Color, front: float, half: float, roof: float, burnt: bool) -> void:
+	kit.box(Vector3(0, roof, (front - 0.10) * 0.5), Vector3(half * 2.0 + 0.08, 0.09, -front + 0.05), paint)
+	kit.box(Vector3(0, 1.35, -0.10), Vector3(half * 2.0, 0.90, 0.06), paint)
+	kit.box(Vector3(0, roof - 0.12, -0.10), Vector3(half * 2.0, 0.22, 0.06), paint)
+	for x in [-half, half]:
+		kit.box(Vector3(x, 1.28, (front - 0.10) * 0.5), Vector3(0.07, 0.72, -front - 0.05), paint)
+		for z in [front + 0.04, -0.12]:
+			kit.box(Vector3(x, (roof + 1.62) * 0.5, z), Vector3(0.07, roof - 1.62, 0.08), paint)
+		if not burnt:
+			kit.tube(Vector3(x * 1.02, 1.72, front + 0.05), Vector3(x * 1.20, 1.78, front - 0.02), 0.012, 0.012, MeshKit.DARK, 5)
+			kit.box(Vector3(x * 1.22, 1.86, front - 0.02), Vector3(0.15, 0.27, 0.03), MeshKit.DARK)
+
+static func _cab_over(kit: MeshKit, burnt: bool, paint: Color) -> void:
+	var dark := MeshKit.shade(paint, 0.6)
+	kit.box(Vector3(0, 0.72, 0.3), Vector3(0.8, 0.18, 5.9), dark)
+	kit.box(Vector3(0, 0.96, -1.40), Vector3(2.16, 0.10, 2.5), dark)
+	kit.box(Vector3(0, 1.28, -2.62), Vector3(2.20, 0.74, 0.09), paint)
+	for i in range(5):
+		kit.box(Vector3(0, 1.10 + i * 0.09, -2.675), Vector3(1.15, 0.04, 0.03), dark)
+	for x in [-0.86, 0.86]:
+		kit.tube(Vector3(x, 1.14, -2.66), Vector3(x, 1.14, -2.70), 0.12, 0.12, Color(0.55, 0.55, 0.48, 0.15), 12)
+	kit.box(Vector3(0, 0.74, -2.80), Vector3(2.3, 0.28, 0.16), dark)
+	kit.box(Vector3(0, 1.58, -1.95), Vector3(2.10, 0.10, 1.35), MeshKit.shade(MeshKit.DARK, 1.4)) # top of the dashboard
+	kit.box(Vector3(0, 1.45, -1.32), Vector3(2.10, 0.50, 0.06), MeshKit.shade(MeshKit.DARK, 1.6))
+	_steel_cab(kit, paint, -2.60, 1.09, 2.62, burnt)
+	kit.box(Vector3(0, 2.05, -2.58), Vector3(0.05, 1.0, 0.05), paint)
+	if not burnt:
+		_dashboard(kit)
+	_bed(kit, paint, dark, true)
+
+static func _pickup(kit: MeshKit, burnt: bool, paint: Color) -> void:
+	var dark := MeshKit.shade(paint, 0.45)
+	kit.box(Vector3(0, 0.66, 0.2), Vector3(0.9, 0.16, 5.4), MeshKit.DARK)
+	kit.box(Vector3(0, 1.12, -2.10), Vector3(1.80, 0.50, 1.50), paint, 0.0, 0.05)
+	kit.box(Vector3(0, 1.02, -2.88), Vector3(1.45, 0.26, 0.05), MeshKit.DARK)
+	for x in [-0.78, 0.78]:
+		kit.box(Vector3(x, 1.10, -2.875), Vector3(0.26, 0.16, 0.05), Color(0.60, 0.60, 0.55, 0.12))
+		kit.box(Vector3(x * 1.17, 0.96, -2.05), Vector3(0.09, 0.14, 1.25), dark)
+	kit.box(Vector3(0, 0.70, -2.93), Vector3(1.85, 0.22, 0.12), dark)
+	kit.box(Vector3(0, 0.98, -0.75), Vector3(1.90, 0.10, 1.3), MeshKit.DARK)
+	kit.box(Vector3(0, 1.45, -1.32), Vector3(1.90, 0.50, 0.10), MeshKit.shade(MeshKit.DARK, 1.6))
+	_steel_cab(kit, paint, -1.36, 0.96, 2.50, burnt)
+	if not burnt:
+		_dashboard(kit)
+	_bed(kit, paint, dark, false)
+
+## Steel cargo bed; the lorry's has high sides, the pickup's low ones.
+static func _bed(kit: MeshKit, paint: Color, dark: Color, high: bool) -> void:
+	var h := 0.70 if high else 0.42
+	kit.box(Vector3(0, 1.06, 1.45), Vector3(2.15, 0.12, 3.05), dark)
+	for x in [-1.06, 1.06]:
+		kit.box(Vector3(x, 1.10 + h * 0.5, 1.45), Vector3(0.06, h, 3.05), paint)
+		for z in [0.0, 1.0, 1.95, 2.9]:
+			kit.box(Vector3(x * 1.03, 1.10 + h * 0.5, z), Vector3(0.05, h, 0.08), dark)
+	kit.box(Vector3(0, 1.10 + h * 0.5, -0.03), Vector3(2.15, h, 0.05), paint)
+	kit.box(Vector3(0, 1.10 + h * 0.5, 2.98), Vector3(2.15, h, 0.05), paint)
+
+static func _bonneted(kit: MeshKit, burnt: bool, paint: Color) -> void:
 	var dark := MeshKit.shade(paint, 0.6)
 	kit.box(Vector3(0, 0.72, 0.3), Vector3(0.8, 0.18, 5.6), dark)
 	# Bonnet, radiator, wings
@@ -97,20 +194,7 @@ static func add_truck(kit: MeshKit, burnt: bool) -> void:
 		for x in [-0.95, 0.0, 0.95]:
 			kit.box(Vector3(x, 2.10, -1.30), Vector3(0.05, 0.60, 0.05), paint)
 		kit.box(Vector3(0, 2.44, -0.70), Vector3(2.0, 0.07, 1.35), MeshKit.CANVAS)
-		kit.box(Vector3(-0.45, 1.20, -0.45), Vector3(0.62, 0.22, 0.55), MeshKit.shade(MeshKit.CANVAS, 0.6))
-		kit.box(Vector3(0.45, 1.20, -0.45), Vector3(0.62, 0.22, 0.55), MeshKit.shade(MeshKit.CANVAS, 0.6))
-		var c := Vector3(-0.45, 1.66, -0.92)
-		kit.tube(c, Vector3(-0.45, 1.35, -1.28), 0.022, 0.022, MeshKit.DARK, 8)
-		for i in range(4):
-			var s := TAU * i / 4.0
-			kit.tube(c, c + Vector3(cos(s) * 0.21, sin(s) * 0.19, sin(s) * 0.10), 0.008, 0.008, MeshKit.DARK, 5)
-		for x in [-0.72, -0.45, -0.18]:
-			kit.tube(Vector3(x, 1.68, -1.285), Vector3(x, 1.68, -1.27), 0.055, 0.055, Color(0.62, 0.60, 0.50, 0.4), 14)
-			kit.tube(Vector3(x, 1.68, -1.288), Vector3(x, 1.68, -1.275), 0.066, 0.066, MeshKit.DARK, 14)
-		for i in range(24):
-			var a := TAU * i / 24.0
-			var b := TAU * (i + 1.25) / 24.0
-			kit.tube(c + Vector3(cos(a) * 0.21, sin(a) * 0.19, sin(a) * 0.10), c + Vector3(cos(b) * 0.21, sin(b) * 0.19, sin(b) * 0.10), 0.013, 0.013, MeshKit.DARK, 7, false)
+		_dashboard(kit)
 	# Cargo bed with slatted sides
 	kit.box(Vector3(0, 1.08, 1.45), Vector3(2.15, 0.12, 3.05), MeshKit.shade(MeshKit.PLANK, 0.7))
 	for x in [-1.06, 1.06]:
@@ -125,7 +209,7 @@ func _build_truck() -> void:
 	var kit := MeshKit.new()
 	add_truck(kit, false)
 	kit.instance(self, "Body")
-	for w in [Vector3(-0.88, 0.46, -2.05), Vector3(0.88, 0.46, -2.05), Vector3(-0.86, 0.46, 1.05), Vector3(0.86, 0.46, 1.05), Vector3(-0.86, 0.46, 2.15), Vector3(0.86, 0.46, 2.15)]:
+	for w in _wheel_places():
 		var k := MeshKit.new()
 		var width := 0.13 if w.z < 0.0 else 0.22
 		k.tube(Vector3(-width, 0, 0), Vector3(width, 0, 0), 0.46, 0.46, MeshKit.RUBBER, 16)
