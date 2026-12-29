@@ -32,7 +32,7 @@ const BLANK_SOLDIER: Dictionary = {
 	"suppression": 0.0, "fatigue": 0.1, "morale": START_MORALE, "stance": 1, "cover": 0.0, "moving": false,
 	"weapon": "bolt_rifle", "mag": 5, "rounds": 60, "cooldown": 1.0, "last_shot_sec": -999.0, "visible": [],
 	"spot_timer": 0.5, "fire_target": "", "activity": {}, "kills": 0, "order": "HOLD", "yaw_rad": 0.0,
-	"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": 7.0 * 3600.0, "saved": 0, "medals": []
+	"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": 7.0 * 3600.0, "saved": 0, "medals": [], "carrying": ""
 }
 
 var sim: Node
@@ -90,7 +90,7 @@ func make_soldier(id: String, squad_id: String, faction: String, role: String, l
 		"cooldown": rng.randf_range(0.5, 3.0), "last_shot_sec": -999.0,
 		"visible": [], "spot_timer": rng.randf(), "fire_target": "", "activity": {},
 		"kills": 0, "order": "HOLD", "order_target": pos,
-		"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": GameState.sim_seconds, "saved": 0, "medals": []
+		"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": GameState.sim_seconds, "saved": 0, "medals": [], "carrying": ""
 	}
 
 func ground_pos(p: Vector2) -> Vector3:
@@ -426,6 +426,8 @@ func _go_down(ent: Dictionary, dead: bool, cause: String = "") -> void:
 	ent["fire_target"] = ""
 	ent["activity"] = {}
 	ent["moving"] = false
+	if ent["faction"] == "friendly":
+		sim.supply.hand_back(ent)
 	if dead:
 		_die(ent, cause)
 	else:

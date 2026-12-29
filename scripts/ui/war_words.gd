@@ -1,0 +1,52 @@
+class_name WarWords
+extends RefCounted
+## The state of the war in plain words, for the watch, the operation order and the last report. Built
+## from delivered reports and our own books only (D12).
+
+const FRONTS: Array[String] = ["the northern front", "the main road", "the southern front"]
+
+static func objective() -> String:
+	var town := SectorLayout.VILLAGE_NAME
+	var left := maxi(1, ceili((SectorSim.CAPTURE_SEC - SectorSim.village_hold_sec) * GameState.CLOCK_SEC_PER_SECTOR_SEC / 60.0))
+	match SectorSim.objective_phase():
+		"THREAT": return "The enemy is at our headquarters. Clear them out."
+		"HOLDING": return "We hold %s. %d more minute%s." % [town, left, "" if left == 1 else "s"]
+		"CONTESTED": return "Our men are in %s. Clear out the last of the enemy." % town
+	return "Take %s: get three men into it and clear the enemy out." % town
+
+static func squad(id: String) -> String:
+	var rep: Dictionary = SectorSim.squad_reports.get(id, {})
+	var title: String = SectorSim.squads[id]["name"]
+	if rep.is_empty():
+		return "%s: no report yet" % title
+	var mood := "pinned" if float(rep["suppression"]) > SectorSim.SUPPRESSED_THRESHOLD else ("under fire" if float(rep["suppression"]) > 0.08 else "quiet")
+	return "%s: %d men, %s" % [title, int(rep["strength"]), mood]
+
+## One line for a front, whichever tier it is being fought in.
+static func front(id: String) -> String:
+	var th := SectorSim.theatre
+	var rec: Dictionary = th.sectors[id]
+	if id == th.active_id:
+		return "%s, %s: headquarters is here" % [rec["name"], FRONTS[int(rec["row"])]]
+	var snap: Dictionary = rec["state"]
+	return "%s, %s: %d of ours, about %d of theirs" % [rec["name"], FRONTS[int(rec["row"])], TacticalSim.fit_men(snap, "friendly").size(), int(snap["tier2"]["estimate"]["friendly"])]
+
+## How far we are from their capital and they from ours.
+static func ground() -> String:
+	var ours := 0
+	var theirs := 0
+	for rec in SectorSim.theatre.sectors.values():
+		ours += 1 if rec["owner"] == "friendly" else 0
+		theirs += 1 if rec["owner"] == "enemy" else 0
+	return "We hold %d of %d sectors, they hold %d." % [ours, SectorSim.theatre.sectors.size(), theirs]
+
+## The whole war in figures, one line each.
+static func totals() -> PackedStringArray:
+	var t: Dictionary = SectorSim.theatre.tally
+	var n := func(key: String) -> int: return int(t.get(key, 0))
+	var days := int(GameState.sim_seconds / 86400.0) + 1
+	return [
+		"%d day%s of fighting. Sectors won: %d. Sectors lost: %d." % [days, "" if days == 1 else "s", n.call("sectors_won"), n.call("sectors_lost")],
+		"Men lost: %d of ours, %d of theirs." % [n.call("friendly_losses"), n.call("enemy_losses")],
+		"Shells fired: %d. Crates brought to the front by lorry: %d, by your own hands: %d." % [n.call("shells"), n.call("crates_forward"), n.call("carried")]
+	]

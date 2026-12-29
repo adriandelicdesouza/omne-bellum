@@ -5,6 +5,7 @@ extends CharacterBody3D
 
 signal status_feedback(message: String)
 signal body_hit(strength: float)
+signal crates_wanted(from: Dictionary) # [F] at a depot or lorry with empty hands
 signal folder_wanted() # [Esc] on foot: the campaign menu
 
 # assumption: speeds and handling below are feel, close to the AI's own movement speeds
@@ -52,6 +53,7 @@ var _step_phase: float = 0.0
 var _shake: float = 0.0
 var _dig_sound: float = 0.0
 var _reload_pressed: bool = false
+var _crate: MeshInstance3D
 
 func _ready() -> void:
 	PlayerInput.register()
@@ -87,8 +89,10 @@ func _on_mode_changed(new_mode: GameState.Mode) -> void:
 	var on_foot := new_mode == GameState.Mode.HQ_ON_FOOT or new_mode == GameState.Mode.FIELD_PERSONA
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on_foot else Input.MOUSE_MODE_VISIBLE
 
-func _on_possession_changed(_previous_id: String, current_id: String) -> void:
+func _on_possession_changed(previous_id: String, current_id: String) -> void:
 	_enter_body(current_id)
+	if previous_id.is_empty(): # a campaign was opened, or he woke up at headquarters
+		return
 	var ent := SectorSim.get_entity(current_id)
 	if current_id == "hq_commander":
 		status_feedback.emit("Back at headquarters.")
@@ -184,7 +188,7 @@ func _infantry_input(event: InputEvent) -> void:
 
 func _look(relative: Vector2) -> void:
 	var sens := MOUSE_SENS * float(UserSettings.values["mouse"]) * (lerpf(1.0, 0.55, weapon.aim) if _kind() == "infantry" else 1.0)
-	_pitch = clampf(_pitch - relative.y * sens, deg_to_rad(-82.0), deg_to_rad(82.0))
+	_pitch = clampf(_pitch - relative.y * sens * (-1.0 if UserSettings.values["invert"] else 1.0), deg_to_rad(-82.0), deg_to_rad(82.0))
 	if _kind() == "infantry" and Input.is_action_pressed("freelook"):
 		_look_yaw = clampf(_look_yaw - relative.x * sens, deg_to_rad(-FREELOOK_MAX_DEG), deg_to_rad(FREELOOK_MAX_DEG))
 	elif _kind() == "infantry":
@@ -246,6 +250,12 @@ func _nearby_casualty() -> Dictionary:
 			return ent
 	return {}
 
+func _carrying() -> bool:
+	return not String(_entity().get("carrying", "")).is_empty()
+
+func _crates_in_reach() -> Dictionary:
+	return {} if GameState.is_inside_hq else SectorSim.supply.source_near(Vector2(global_position.x, global_position.z))
+
 func _cache_in_reach() -> bool:
 	var ent := _entity()
 	if String(ent["squad"]).is_empty():
@@ -259,6 +269,10 @@ func _interact() -> void:
 		return
 	if not (ent["activity"] as Dictionary).is_empty():
 		return
+	if _carrying():
+		status_feedback.emit(SectorSim.supply.drop_crate(ent))
+		get_tree().call_group("sound_bank", "play_local", "cloth", -6.0)
+		return
 	var hurt := _nearby_casualty()
 	if not hurt.is_empty():
 		SectorSim.infantry.start_activity(ent, "treat", hurt["id"])
@@ -266,6 +280,10 @@ func _interact() -> void:
 	elif _cache_in_reach():
 		SectorSim.infantry.start_activity(ent, "rearm")
 		get_tree().call_group("sound_bank", "play_local", "cloth", -8.0)
+	else:
+		var from := _crates_in_reach()
+		if not from.is_empty():
+			crates_wanted.emit(from)
 
 func _update_target() -> void:
 	_target = null
@@ -296,6 +314,9 @@ func get_interact_prompt() -> String:
 		return {"bandage": "Bandaging…", "tourniquet": "Tying it off…", "treat": "Treating the casualty…", "rearm": "Filling your pouches…"}.get(act["kind"], "")
 	if _target != null:
 		return String(_target.call("get_prompt"))
+	if _carrying():
+		var to := SectorSim.supply.drop_near(ent)
+		return "[F] %s" % to["text"] if not to.is_empty() else ""
 	var hurt := _nearby_casualty()
 	if not hurt.is_empty():
 		return "[F] Treat %s" % hurt["person"]
@@ -305,6 +326,9 @@ func get_interact_prompt() -> String:
 		return "[F] Take ammunition"
 	if (float(ent["health"]) < 60.0 or MedicalModel.bleeding(ent) > 0.0) and int(ent["bandages"]) > 0:
 		return "[B] Bandage your wound"
+	var from := _crates_in_reach()
+	if not from.is_empty():
+		return "[F] Take a crate"
 	return ""
 
 # ------------------------------------------------------------------ per frame
@@ -330,7 +354,7 @@ func _physics_process(delta: float) -> void:
 	var sprinting := _is_sprinting(held)
 	var top: float = [SPEED_SPRINT if sprinting else SPEED_WALK, SPEED_CROUCH, SPEED_PRONE][_stance]
 	top *= 1.0 - 0.45 * float(ent["fatigue"])
-	top *= lerpf(1.0, 0.6, weapon.aim) * (0.0 if busy else 1.0)
+	top *= lerpf(1.0, 0.6, weapon.aim) * (0.0 if busy else 1.0) * (SupplySim.CARRY_SPEED if _carrying() else 1.0)
 	var here := Vector2(global_position.x, global_position.z)
 	top *= SectorSim.terrain.speed_at(here) * MedicalModel.speed_factor(ent)
 	if sprinting:
@@ -362,7 +386,7 @@ func _physics_process(delta: float) -> void:
 	_footsteps(delta, ent)
 
 func _is_sprinting(held: Vector2) -> bool:
-	return Input.is_action_pressed("sprint") and held.y < -0.4 and _stance == 0 and float(_entity()["fatigue"]) < 0.9 and MedicalModel.speed_factor(_entity()) >= 0.99 and weapon.aim < 0.2
+	return Input.is_action_pressed("sprint") and not _carrying() and held.y < -0.4 and _stance == 0 and float(_entity()["fatigue"]) < 0.9 and MedicalModel.speed_factor(_entity()) >= 0.99 and weapon.aim < 0.2
 
 func _footsteps(delta: float, ent: Dictionary) -> void:
 	_step_phase += _speed * delta
@@ -416,9 +440,10 @@ func _process_infantry(delta: float, jolt: Vector3) -> void:
 		_look_yaw = lerpf(_look_yaw, 0.0, 1.0 - exp(-12.0 * delta))
 	head.rotation = Vector3(_pitch + weapon.recoil_pitch, _look_yaw, -_lean * deg_to_rad(10.0)) + jolt
 	var held := Vector2(0.0, Input.get_action_strength("move_back") - Input.get_action_strength("move_forward"))
-	var armed := can_act() and not _is_third_person and not GameState.is_inside_hq
+	var armed := can_act() and not _is_third_person and not GameState.is_inside_hq and not _carrying()
 	weapon.visible = armed
-	var ready := can_act() and not GameState.is_inside_hq and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	_show_crate(can_act() and _carrying() and not _is_third_person)
+	var ready := can_act() and not GameState.is_inside_hq and not _carrying() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	weapon.tick(delta, ent, {
 		"aim": ready and Input.is_action_pressed("aim"),
 		"trigger": ready and Input.is_action_pressed("fire_weapon"),
@@ -430,7 +455,19 @@ func _process_infantry(delta: float, jolt: Vector3) -> void:
 		"camera": fp_camera
 	})
 	_reload_pressed = false
-	fp_camera.fov = lerpf(74.0, 46.0, smoothstep(0.0, 1.0, weapon.aim))
+	fp_camera.fov = lerpf(float(UserSettings.values["fov"]), 46.0, smoothstep(0.0, 1.0, weapon.aim))
+
+## The crate in his arms, low in the view.
+func _show_crate(on: bool) -> void:
+	if _crate == null:
+		if not on:
+			return
+		_crate = MeshInstance3D.new()
+		_crate.mesh = StructuresView.crate_mesh()
+		_crate.position = Vector3(0.0, -0.80, -0.86)
+		_crate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fp_camera.add_child(_crate)
+	_crate.visible = on
 
 func _process_truck(delta: float, jolt: Vector3) -> void:
 	weapon.visible = false

@@ -10,7 +10,7 @@
 ## Audio Direction: Distant Physically Accurate Soundscape
 Audio is a **primary gameplay & mood pillar**, not decorative background noise.
 
-1. **Speed-of-Sound Propagation (~343 m/s):** Distant flashes and impacts arrive *before* their booms. Close supersonic rounds produce a sharp crack before the muffled rifle report.
+1. **Speed-of-Sound Propagation (~343 m/s):** Distant flashes and impacts arrive *before* their booms. While the clock is paused, sounds in the world and on their way wait with it. Close supersonic rounds produce a sharp crack before the muffled rifle report.
 2. **Distance Attenuation & Low-Pass Filtering:** Sharp gunfire softens into dull rhythmic pops and low rolling thunder over distance, conveying battlefield scale from safety.
 3. **Interior / Terrain Occlusion:** Dugouts, canvas tents, basements, and trenches apply dynamic low-pass reverb and muffled earth vibration when shells land nearby. Opening the HQ door instantly reveals the crisp exterior soundscape.
 4. **Live Tier 2 Ambient Events:** Off-screen Tier 2 firefights and barrages emit real directional sound events weighted by range, caliber, and terrain—you *hear* a sector heating up before the radio desk reports it.

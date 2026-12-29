@@ -51,16 +51,18 @@ cd D:\developing
 git clone https://github.com/adriandelicdesouza/omne-bellum.git
 cd omne-bellum
 ```
-Open `project.godot` in **Godot 4.3+** and press **Play**.
+Open `project.godot` in **Godot 4.8**, the version it is tested on, and press **Play**. (4.3 is the oldest version the project aims for, but nobody has tried it there.)
 
 ### How it plays
-The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the country and how hard the guns, wounds and seasons should be. Your headquarters stands in one of fifteen sectors. Take the town in front of you and hold it, then move headquarters and go on towards the enemy's capital.
+On a first campaign, short notes walk you through the opening: the map table, an order, the supply runs, taking over a man in the field, and the attack. `O` takes out the operation order again at any time on foot, with the state of all three fronts.
 
-1. **Map table:** pick a squad, pick an order, click the map. Drag to draw a trench or another fieldwork. Call artillery on what has been reported. In later eras, send the watcher and the strike drones from the same sheet. The theatre map shows the other fronts.
+The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the country and how hard the guns, wounds and seasons should be. Your headquarters stands in one of fifteen sectors. Get three men into the town in front of you, clear it and hold it for ten minutes on the clock, then move headquarters and go on towards the enemy's capital. The war ends when a capital falls, or when an army has no men left to send and no will to go on. The last report then gives the totals, and you can begin again.
+
+1. **Map table:** pick a squad, pick an order, click the map. Drag to draw a trench or another fieldwork. Call artillery on what has been reported. In later eras, send the watcher and the strike drones from the same sheet. The theatre map shows the other fronts, and lets you choose which one is fed with men and convoys first.
 2. **Radio desk:** answer squads that call for help, or take over a squad leader, the supply lorry or the howitzer.
 3. **Logistics board:** start the supply runs, set how much of each crate the front should hold, and give convoys an escort. Where bombs are buried in the road, order it swept.
 4. **Personnel desk:** read and answer letters, and see the roll, the losses and past sitreps.
-5. **In the field:** shoot, dig, treat the wounded and give orders on the spot. `H` brings you back to the dugout.
+5. **In the field:** shoot, dig, treat the wounded and give orders on the spot. Carry a crate by hand from the depot or a lorry to a squad, a building site or the gun. `H` brings you back to the dugout.
 6. **Bunk:** sleep and let the front fight on. The Forward Depot runs dry in about ten minutes unless crates move.
 
 ### Controls
@@ -74,9 +76,11 @@ The game opens on a folder of papers: continue, load, or start a new campaign an
 | Left mouse or `Space` | Fire | | Fire |
 | Right mouse | Aim | | |
 | `R` | Reload | Load or unload crates at a depot | Load a shell |
-| `F` | Use, dig, treat a casualty, take ammunition | | |
+| `F` | Use, dig, treat a casualty, take ammunition, pick up or put down a crate | | |
 | `B` / `N` / `G` | Bandage / tourniquet / throw smoke | | |
 | `Tab` | Squad orders, when you are the squad leader | | Fire-plan map (assisted step) |
 | `V` | Third person | | |
 
-Everywhere: `T` watch and kit · `H` return to HQ · `1–9` pick from an open list · `Esc` step away, or open the folder to save and change settings · `F1` controls · `F3` AI plan inspector
+Everywhere: `T` watch, kit and objective · `O` operation order (on foot or in the field) · `H` return to HQ · `1–9` pick from an open list · `Esc` step away, or open the folder to save and change settings · `F1` controls · `F3` AI plan inspector
+
+Keys can be changed under Settings, then Change the keys. The mouse buttons, `Esc` and the number keys stay as they are.

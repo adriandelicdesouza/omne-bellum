@@ -61,6 +61,7 @@ const OBSERVE_SPLASH_M: float = 330.0
 const SMOKE_SEC: float = 45.0
 const CONTACT_MEMORY_CLOCK_SEC: float = 3600.0 * 1.5
 const CAPTURE_SEC: float = 40.0
+const CAPTURE_MEN: int = 3
 const START_RESERVES: Dictionary = {"friendly": 10, "enemy": 12}
 const START_MORTAR_BOMBS: int = 36
 const ENEMY_CONVOY_SEC: float = 240.0 # assumption: round trip of the enemy's own supply lorry
@@ -159,6 +160,7 @@ var village_hold_sec: float = 0.0
 var hq_threat_sec: float = 0.0
 var sector_result: String = ""
 var sector_reason: String = ""
+var _said_phase: String = "" # how the fight for the objective stood when it was last reported
 
 func _ready() -> void:
 	reset_vertical_slice_state()
@@ -205,6 +207,7 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 	hq_threat_sec = 0.0
 	sector_result = ""
 	sector_reason = ""
+	_said_phase = ""
 	entities = {}
 	squads = {}
 	enemy_plan = {}
@@ -468,9 +471,13 @@ func start_new_sector() -> void:
 	GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
 	possession_changed.emit("", "hq_commander")
 
+## Nothing moves any more: the sector is decided and headquarters has yet to leave, or the war is over.
+func stands_still() -> bool:
+	return not sector_result.is_empty() or (theatre != null and not theatre.result.is_empty())
+
 func _process(delta: float) -> void:
 	var scaled_delta := delta * GameState.time_speed
-	if scaled_delta <= 0.0 or in_transit or not sector_result.is_empty():
+	if scaled_delta <= 0.0 or in_transit or stands_still():
 		return
 	step_simulation(scaled_delta)
 
@@ -593,6 +600,7 @@ func swap_to_entity(target_id: String) -> bool:
 	var prev_id := possessed_entity_id
 	if entities.has(prev_id):
 		var prev: Dictionary = entities[prev_id]
+		supply.hand_back(prev)
 		prev["controller"] = "AI"
 		prev["handoff_grace_sec"] = 0.0 if prev_id == "hq_commander" else HANDOFF_GRACE_SEC
 
@@ -628,6 +636,8 @@ func issue_squad_order(squad_id: String, order: String, target: Vector2, by_voic
 		_apply_order(squad_id, order, target)
 		return
 	var ours: bool = squads[squad_id]["faction"] == "friendly"
+	if ours and theatre != null:
+		theatre.count("orders")
 	if ours and not relocation.is_empty():
 		target += Vector2.from_angle(infantry.rng.randf() * TAU) * infantry.rng.randf() * GARBLED_ORDER_M
 	_pending_orders.append({"squad": squad_id, "order": order, "target": target, "deliver_in_sec": comms_latency_sec() if ours else EraLoader.get_comms_latency_sec()})
@@ -1257,6 +1267,8 @@ func fire_gun(gun_id: String = "gun_105mm_1") -> String:
 
 	gun["breech_loaded"] = false
 	gun["shells_fired"] = int(gun.get("shells_fired", 0)) + 1
+	if theatre != null:
+		theatre.count("shells")
 	var rng := float(gun.get("range_m", GUN_REGISTRATION_RANGE_M))
 	var impact := compute_gun_impact_point(gun_id)
 	var flight_sec := 0.0
@@ -1452,6 +1464,8 @@ func _tick_requests_and_smoke(_scaled_delta: float) -> void:
 
 func on_soldier_lost(ent: Dictionary) -> void:
 	losses[ent["faction"]] = int(losses[ent["faction"]]) + 1
+	if theatre != null:
+		theatre.count("%s_losses" % ent["faction"])
 	if ent["faction"] == "friendly" and ent["id"] != "hq_commander" and not resting:
 		var squad: Dictionary = squads[ent["squad"]]
 		GameState.post_radio(squad["name"], "%s is hit. We have %d fit." % [ent["person"], get_squad_members(ent["squad"]).size()], "CASUALTY", SectorLayout.grid_ref(Vector2(ent["pos"].x, ent["pos"].z)))
@@ -1480,7 +1494,7 @@ func _tick_objective(scaled_delta: float) -> void:
 		return
 	var ours_in_village := _count_near("friendly", SectorLayout.VILLAGE, 60.0)
 	var theirs_in_village := _count_near("enemy", SectorLayout.VILLAGE, 90.0)
-	if ours_in_village >= 3 and theirs_in_village == 0:
+	if ours_in_village >= CAPTURE_MEN and theirs_in_village == 0:
 		village_hold_sec += scaled_delta
 	else:
 		village_hold_sec = maxf(0.0, village_hold_sec - scaled_delta * 0.5)
@@ -1488,6 +1502,7 @@ func _tick_objective(scaled_delta: float) -> void:
 		hq_threat_sec += scaled_delta
 	else:
 		hq_threat_sec = maxf(0.0, hq_threat_sec - scaled_delta)
+	_report_objective()
 	if village_hold_sec >= CAPTURE_SEC:
 		_decide("victory", "%s is ours." % SectorLayout.VILLAGE_NAME)
 	elif hq_threat_sec >= CAPTURE_SEC:
@@ -1496,6 +1511,41 @@ func _tick_objective(scaled_delta: float) -> void:
 		_decide("victory", "The enemy has no men left to hold the sector.")
 	elif count_fit("friendly") == 0 and int(reserves["friendly"]) == 0:
 		_decide("defeat", "There is nobody left to hold the ridge.")
+
+## How the fight for the sector stands: TAKE, HOLDING, CONTESTED (our men are in, so are theirs) or THREAT.
+func objective_phase() -> String:
+	if hq_threat_sec > 0.0:
+		return "THREAT"
+	var inside := _count_near("friendly", SectorLayout.VILLAGE, 60.0)
+	if inside >= CAPTURE_MEN:
+		return "HOLDING" if _count_near("enemy", SectorLayout.VILLAGE, 90.0) == 0 else "CONTESTED"
+	return "TAKE"
+
+## The men on the spot call in each turn of the fight once.
+func _report_objective() -> void:
+	var phase := objective_phase()
+	if phase == _said_phase or resting:
+		return
+	var before := _said_phase
+	_said_phase = phase
+	var town := SectorLayout.VILLAGE_NAME
+	match phase:
+		"HOLDING":
+			GameState.post_radio(_nearest_squad_name(SectorLayout.VILLAGE), "We're in %s and it's clear. Ten minutes and we'll have it nailed down." % town, "SITREP", SectorLayout.grid_ref(SectorLayout.VILLAGE))
+		"CONTESTED":
+			GameState.post_radio(_nearest_squad_name(SectorLayout.VILLAGE), "We're in %s, but they still have men here." % town, "CONTACT", SectorLayout.grid_ref(SectorLayout.VILLAGE))
+		"THREAT":
+			GameState.post_radio("Sentry", "They're at the headquarters! We need men back here now.", "URGENT", SectorLayout.grid_ref(SectorLayout.HQ))
+		"TAKE":
+			if before in ["HOLDING", "CONTESTED"]:
+				GameState.post_radio("Command", "We no longer have enough men in %s to hold it." % town, "URGENT", SectorLayout.grid_ref(SectorLayout.VILLAGE))
+
+func _nearest_squad_name(at: Vector2) -> String:
+	var best := ""
+	for id in squad_ids("friendly"):
+		if not get_squad_members(id).is_empty() and (best.is_empty() or squad_center(id).distance_to(at) < squad_center(best).distance_to(at)):
+			best = id
+	return squads[best]["name"] if not best.is_empty() else "Command"
 
 func _count_near(faction: String, at: Vector2, radius: float) -> int:
 	var n := 0

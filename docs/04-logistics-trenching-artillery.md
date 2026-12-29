@@ -13,9 +13,12 @@
 - Rations / Comfort Items *(Human Layer)*
 
 ### Standing Orders (No Convoy Micromanagement)
-As Commander at the **Logistics Board** or **Map Table**, set min/max stock policies per depot (e.g., `Target: 40 Ammo, 15 Shells, 20 Mats`). AI logistics assigns idle trucks automatically and flags interdicted routes for escorts.
+As Commander at the **Logistics Board** or **Map Table**, set min/max stock policies per depot (e.g., `Target: 40 Ammo, 15 Shells, 20 Mats`). AI logistics assigns idle trucks automatically and flags interdicted routes for escorts. On the theatre map the Commander can name one front to be fed first: it gets recruits and convoys before the others and may keep a larger reserve. The enemy makes the same choice under the same rules.
 
 Running dry never magically deletes squads—it **slows fire rates, drops morale, triggers fallback decisions, and queues urgent radio callouts**.
+
+### Crates by Hand
+A man on foot can carry one crate from a depot or a parked lorry to a squad, a building site, the gun or another dump. He walks slower and cannot shoot meanwhile. If he falls, or the player leaves him, the crate goes back to the Forward Depot.
 
 ## Trenching & Base Building
 - **Underlying Tech (Godot 4):** **Spline-cut heightmap deformation** paired with **snap-in modular props** (sandbags, timber retaining walls, duckboards, firing steps, wire belts, overhead netting).

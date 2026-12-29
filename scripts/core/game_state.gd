@@ -64,7 +64,7 @@ var radio_queue: Array[Dictionary] = [
 ]
 
 func _process(delta: float) -> void:
-	if time_speed > 0.0:
+	if time_speed > 0.0 and not SectorSim.stands_still():
 		sim_seconds += delta * time_speed * CLOCK_SEC_PER_SECTOR_SEC
 		var day := int(sim_seconds / 86400.0) + 1
 		var hour := fmod(sim_seconds / 3600.0, 24.0)

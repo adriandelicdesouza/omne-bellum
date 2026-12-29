@@ -42,7 +42,7 @@ static func sheet(color: Color = PAPER, pad: int = 18) -> StyleBoxFlat:
 
 static func label(text: String, size: int = 14, color: Color = INK, font: Font = null) -> Label:
 	var l := Label.new()
-	l.text = text
+	l.text = KeyBindings.shown(text)
 	l.add_theme_font_override("font", font if font != null else typewriter())
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
@@ -56,7 +56,7 @@ static func heading(text: String, size: int = 20) -> Label:
 ## Pick-list entry: a line of type with its number key, underlined when chosen.
 static func pick(slot: int, text: String, callback: Callable, enabled: bool = true, chosen: bool = false) -> Button:
 	var b := Button.new()
-	b.text = "%d  %s" % [slot, text] if slot > 0 else text
+	b.text = "%d  %s" % [slot, text] if slot > 0 else KeyBindings.shown(text)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = Control.FOCUS_NONE
 	b.clip_text = false

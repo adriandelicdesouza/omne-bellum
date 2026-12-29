@@ -43,6 +43,8 @@ func fill(box: VBoxContainer, actions: Array[Callable]) -> void:
 	var attacking: bool = th.orders.get(_chosen, "HOLD") == "ATTACK"
 	_pick("Hold the line there", func() -> void: th.set_order(_chosen, "HOLD"), elsewhere and not attacking, elsewhere)
 	_pick("Attack when ready", func() -> void: th.set_order(_chosen, "ATTACK"), elsewhere and attacking, elsewhere)
+	var first := th.has_priority("friendly", _chosen)
+	_pick("This front is fed first" if first else "Feed this front first", func() -> void: th.set_priority("friendly", _chosen), first, rec["owner"] == "contested")
 	if SectorSim.relocation.is_empty():
 		_pick("Move headquarters there", func() -> void: _note = SectorSim.order_relocation(_chosen), false, elsewhere)
 	else:
@@ -50,6 +52,8 @@ func fill(box: VBoxContainer, actions: Array[Callable]) -> void:
 			SectorSim.cancel_relocation()
 			_note = "Unpacking again.", true)
 		_box.add_child(PaperKit.label("Packing up. The lorry is ready in %.0f minutes." % maxf(0.0, float(SectorSim.relocation["remaining"]) * GameState.CLOCK_SEC_PER_SECTOR_SEC / 60.0) if not SectorSim.relocation_ready() else "The lorry is loaded. Step away from the table to leave.", 13, PaperKit.RED))
+	if rec["owner"] == "contested":
+		_box.add_child(PaperKit.label("The front fed first gets recruits and convoys before the others.", 12, PaperKit.FADED))
 	if not _note.is_empty():
 		_box.add_child(PaperKit.label(_note, 13, PaperKit.BLUE))
 	_box.add_child(PaperKit.rule())

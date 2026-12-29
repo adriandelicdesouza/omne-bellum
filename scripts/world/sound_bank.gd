@@ -24,6 +24,7 @@ var _next_voice: int = 0
 var _local: Array[AudioStreamPlayer] = []
 var _loops: Dictionary = {}
 var _task: int = -1
+var _held: bool = false
 var _ready_streams: Dictionary = {}
 var _mutex := Mutex.new()
 
@@ -67,6 +68,7 @@ func _process(delta: float) -> void:
 			_loops[loop_name].play()
 	if _streams.is_empty():
 		return
+	hold_still(GameState.time_speed <= 0.0 or SectorSim.stands_still())
 	var rain := WeatherModel.rain(GameState.sim_seconds)
 	var inside := GameState.is_inside_hq
 	_fade("rain", rain * (0.10 if inside else 0.42), delta)
@@ -74,6 +76,22 @@ func _process(delta: float) -> void:
 	_fade("engine", _engine_level(), delta)
 	_fade("buzz", _flight_level(["recon", "strike"], 0.42, 0.045), delta)
 	_fade("rotor", _flight_level(["lift"], 0.75, 0.012), delta)
+
+## While the clock stands still so does the battlefield: what is already sounding stops where it is and
+## goes on with the clock (D4). Wind, rain and the player's own hands belong to the room and carry on.
+func hold_still(held: bool) -> void:
+	if held:
+		for v in _voices: # every frame, because a voice only begins to sound the frame after play()
+			if v.playing and not v.stream_paused:
+				v.stream_paused = true
+	if held == _held:
+		return
+	_held = held
+	if not held:
+		for v in _voices:
+			v.stream_paused = false
+	for loop_name in ["engine", "buzz", "rotor"]:
+		_loops[loop_name].stream_paused = held
 
 func _engine_level() -> float:
 	var truck := SectorSim.get_entity("logi_truck_1")

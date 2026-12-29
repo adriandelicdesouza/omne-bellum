@@ -19,7 +19,7 @@
 All four criteria were run against `scenes/main.tscn` with scripted input and pass. They still need a hands-on play check, above all for sound, which has only been tested as numbers.
 
 - **Built:** the 2 km sector with hedgerows, sunken lane, village, ridge and woods; terrain cut by trenches and craters; rain and a 24 h day; two squads a side run by the GOAP planner; an enemy commander who probes, assaults and uses mortars on reported positions; rifle and light machine gun; wounds, medics, replacements and finite ammunition; support calls to answer at the Radio Desk.
-- **Winning and losing:** hold Sainte-Aubière with three men for 40 s, or exhaust the enemy. The sector is lost if the enemy holds the dugout for 40 s or nobody is left (D7).
+- **Winning and losing:** hold Sainte-Aubière with three men for 40 s (ten minutes on the clock), or exhaust the enemy. The sector is lost if the enemy holds the dugout for 40 s or nobody is left (D7).
 - **Added on `feat/phase1-finish`:** the 4-step artillery difficulty on one shell-flight model (`scripts/core/ballistics.gd`), a plotting board for the reported fall of shot, free-look on foot, trench props, finite enemy supply, and sound that waits while the clock is paused.
 
 ### Hard Non-Goals for Vertical Slice

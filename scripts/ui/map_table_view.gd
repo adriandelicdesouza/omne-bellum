@@ -150,6 +150,7 @@ func _rebuild() -> void:
 		_rebuild(), off_line, not ours.is_empty() and not off_line)
 	_column.add_child(PaperKit.label("Crates: %d at the rear, %d forward." % [GameState.backline_ammo_crates, GameState.forward_ammo_crates], 13, PaperKit.RED if GameState.forward_ammo_crates < 5 else PaperKit.FADED))
 	_column.add_child(PaperKit.label("Replacements left: %d" % int(SectorSim.reserves["friendly"]), 13, PaperKit.FADED))
+	_column.add_child(PaperKit.label(WarWords.objective(), 13))
 	_column.add_child(PaperKit.label(_note if not _note.is_empty() else _hint(), 13, PaperKit.BLUE))
 	_foot("Theatre map")
 
@@ -217,12 +218,7 @@ func _foot(other_sheet: String) -> void:
 	_column.add_child(PaperKit.pick(0, "Step away [Esc]", func() -> void: GameState.set_mode(GameState.Mode.HQ_ON_FOOT)))
 
 func _squad_line(id: String) -> String:
-	var rep: Dictionary = SectorSim.squad_reports.get(id, {})
-	var title: String = SectorSim.squads[id]["name"]
-	if rep.is_empty():
-		return "%s: no report yet" % title
-	var mood := "pinned" if float(rep["suppression"]) > 0.35 else ("under fire" if float(rep["suppression"]) > 0.08 else "quiet")
-	return "%s: %d men, %s" % [title, int(rep["strength"]), mood]
+	return WarWords.squad(id)
 
 func _choose(t: Tool) -> void:
 	_tool = t

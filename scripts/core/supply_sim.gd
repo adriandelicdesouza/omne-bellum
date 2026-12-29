@@ -110,6 +110,8 @@ func transfer(entity_id: String, only: String = "") -> String:
 		for kind in cargo.keys():
 			if kind != "shells" and int(cargo[kind]) > 0:
 				dropped[kind] = Stores.move(cargo, GameState.forward, kind, int(cargo[kind]))
+				if sim.theatre != null:
+					sim.theatre.count("crates_forward", dropped[kind])
 		_count(truck)
 		if dropped.is_empty():
 			return "Those shells belong at the gun pit." if int(cargo.get("shells", 0)) > 0 else "Truck bed empty. Load crates at the rear depot, west along the road."
@@ -131,6 +133,90 @@ func _refuel(truck: Dictionary, depot: Dictionary) -> void:
 
 func burn_fuel(truck: Dictionary, metres: float) -> void:
 	truck["fuel"] = maxf(0.0, float(truck["fuel"]) - absf(metres) / TRUCK_RANGE_M)
+
+# ------------------------------------------------------------------ crates carried by hand
+
+const CARRY_REACH_M: float = 9.0 # from the middle of a dump or a lorry
+const CARRY_SPEED: float = 0.6 # assumption: a man with a 30 to 40 kg crate in his arms
+
+## Where a man on foot can take a crate from: a depot or one of our lorries. {} when there is none.
+func source_near(at: Vector2) -> Dictionary:
+	if at.distance_to(SectorLayout.FORWARD_DEPOT) <= CARRY_REACH_M:
+		return {"name": "Forward Depot", "stock": GameState.forward}
+	if at.distance_to(SectorLayout.BACKLINE_DEPOT) <= CARRY_REACH_M:
+		return {"name": "Rear depot", "stock": GameState.backline}
+	for ent in sim.entities.values():
+		if ent["kind"] == "truck" and ent["faction"] == "friendly" and absf(float(ent["speed"])) < 0.5 and Vector2(ent["pos"].x, ent["pos"].z).distance_to(at) <= 5.0:
+			return {"name": ent["display_name"], "stock": ent["cargo"], "truck": ent}
+	return {}
+
+func take_crate(ent: Dictionary, kind: String) -> String:
+	var from := source_near(Vector2(ent["pos"].x, ent["pos"].z))
+	if from.is_empty() or not String(ent.get("carrying", "")).is_empty():
+		return "There is no dump or lorry in reach." if from.is_empty() else "You have your arms full."
+	if int(from["stock"].get(kind, 0)) <= 0:
+		return "There is none of that here."
+	from["stock"][kind] = int(from["stock"][kind]) - 1
+	if from.has("truck"):
+		_count(from["truck"])
+	ent["carrying"] = kind
+	sim.logistics_updated.emit()
+	return "One crate: %s." % Stores.LABELS[kind].to_lower()
+
+## What setting the carried crate down here would do: {"text": prompt, "act": Callable}, or {}.
+func drop_near(ent: Dictionary) -> Dictionary:
+	var kind := String(ent.get("carrying", ""))
+	if kind.is_empty():
+		return {}
+	var at := Vector2(ent["pos"].x, ent["pos"].z)
+	if kind == "construction":
+		for bp in sim.trenches.values():
+			if int(bp["crates_owed"]) > 0 and at.distance_to(Geometry2D.get_closest_point_to_segment(at, bp["a"], bp["b"])) < 6.0:
+				return {"text": "Use it for %s" % String(bp["label"]).to_lower(), "act": func() -> void: bp["crates_owed"] = int(bp["crates_owed"]) - 1}
+	if kind == "shells" and at.distance_to(SectorLayout.GUN_PIT) < 12.0:
+		return {"text": "Stack the shells at the gun", "act": func() -> void: GameState.artillery_shell_crates += Stores.SHELLS_PER_CRATE}
+	for squad in sim.squads.values():
+		if squad["faction"] == "friendly" and kind in ["small_arms", "heavy", "medical", "rations"] and sim.cache_position(squad["id"]).distance_to(at) < 5.0:
+			return {"text": "Leave it with %s" % squad["name"], "act": _give_squad.bind(squad, kind)}
+	var here := source_near(at)
+	if not here.is_empty():
+		if here.has("truck") and int(here["truck"]["cargo_crates"]) >= int(here["truck"]["cargo_capacity"]):
+			return {}
+		return {"text": "Put it %s" % ("on the lorry" if here.has("truck") else "with the stores"), "act": func() -> void:
+			here["stock"][kind] = int(here["stock"].get(kind, 0)) + 1
+			if here.has("truck"):
+				_count(here["truck"])}
+	return {}
+
+func drop_crate(ent: Dictionary) -> String:
+	var to := drop_near(ent)
+	if to.is_empty():
+		return "Nobody needs it here. Take it to a squad, a building site or a dump."
+	(to["act"] as Callable).call()
+	ent["carrying"] = ""
+	if sim.theatre != null:
+		sim.theatre.count("carried")
+	sim.logistics_updated.emit()
+	return "Done."
+
+func _give_squad(squad: Dictionary, kind: String) -> void:
+	match kind:
+		"small_arms":
+			squad["cache_rounds"] = int(squad["cache_rounds"]) + InfantrySim.CACHE_CRATE_ROUNDS
+			squad["ammo_warned"] = false
+		"heavy": squad["heavy_rounds"] = int(squad["heavy_rounds"]) + int(LauncherSim.spec(EraLoader.active_era)["rounds_per_crate"])
+		"medical": squad["dressings"] = int(squad["dressings"]) + int(sim.DRESSINGS_PER_CRATE)
+		"rations": squad["meals"] = int(squad["meals"]) + CRATE_MEALS
+	for man in sim.get_squad_members(squad["id"]):
+		sim.infantry.shift_morale(man, 0.01) # assumption: seeing someone bring stores up helps a little
+
+## A man who falls, or whom the player leaves, lets go of his crate; the depot's men fetch it back.
+func hand_back(ent: Dictionary) -> void:
+	var kind := String(ent.get("carrying", ""))
+	if not kind.is_empty():
+		ent["carrying"] = ""
+		GameState.forward[kind] = int(GameState.forward[kind]) + 1
+		sim.logistics_updated.emit()
 
 static func make_truck(id: String, label: String, at: Vector2, ground: float) -> Dictionary:
 	return {
