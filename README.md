@@ -54,7 +54,7 @@ cd omne-bellum
 Open `project.godot` in **Godot 4.8**, the version it is tested on, and press **Play**. (4.3 is the oldest version the project aims for, but nobody has tried it there.)
 
 ### How it plays
-On a first campaign, short notes walk you through the opening: the map table, an order, the supply runs, taking over a man in the field, and the attack. `O` takes out the operation order again at any time on foot, with the state of all three fronts.
+On a first campaign, short notes walk you through the opening: the map table, an order, the supply runs, taking over a man in the field, the guns and the attack. They stay until the first town is won, and say how to recover from a failed attack. `O` takes out the operation order again at any time on foot, with the state of all three fronts.
 
 The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the country and how hard the guns, wounds and seasons should be. Your headquarters stands in one of fifteen sectors. Get three men into the town in front of you, clear it and hold it for ten minutes on the clock, then move headquarters and go on towards the enemy's capital. The war ends when a capital falls, or when an army has no men left to send and no will to go on. The last report then gives the totals, and you can begin again.
 

@@ -53,6 +53,11 @@ static func label(text: String, size: int = 14, color: Color = INK, font: Font =
 static func heading(text: String, size: int = 20) -> Label:
 	return label(text, size, INK, serif())
 
+## Lets a long choice run onto a second line instead of pushing its sheet wider.
+static func wrapped(b: Button) -> Button:
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return b
+
 ## Pick-list entry: a line of type with its number key, underlined when chosen.
 static func pick(slot: int, text: String, callback: Callable, enabled: bool = true, chosen: bool = false) -> Button:
 	var b := Button.new()

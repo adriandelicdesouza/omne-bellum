@@ -54,7 +54,9 @@ func _decide() -> void:
 		Phase.DEFEND:
 			if _threat_near(SectorLayout.VILLAGE, 110.0):
 				return # stay and fight for the village
-			if now >= _next_move and strength >= 6:
+			# an army running out of men waits until both squads are full
+			var short: bool = SectorSim.theatre != null and SectorSim.theatre.saves_men("enemy")
+			if now >= _next_move and strength >= (12 if short else 6):
 				# D8: an army that masses attacks early; one that doesn't keeps feeling its way forward
 				var patience := clampi(roundi(3.0 / maxf(0.2, EraLoader.massing_factor())), 2, 9)
 				if probes_done == 0 or (probes_done < patience and strength < (10 if patience <= 3 else 12)):

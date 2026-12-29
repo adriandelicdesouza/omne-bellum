@@ -3,6 +3,8 @@ extends Control
 ## The small-scale sheet on the map table: every sector of the war as last reported, the roads the
 ## convoys use, orders for the other fronts, and where headquarters should move (docs/02, docs/03).
 
+signal picked # the order sheet should be written again
+
 var _map: Control
 var _box: VBoxContainer
 var _actions: Array[Callable] = []
@@ -76,8 +78,9 @@ func _pick(text: String, callback: Callable, chosen: bool = false, enabled: bool
 	var run := func() -> void:
 		callback.call()
 		SectorSim.theatre.changed.emit()
+		picked.emit()
 	_actions.append(run if enabled else Callable())
-	_box.add_child(PaperKit.pick(_actions.size(), text, run, enabled, chosen))
+	_box.add_child(PaperKit.wrapped(PaperKit.pick(_actions.size(), text, run, enabled, chosen)))
 
 # ------------------------------------------------------------------ the sheet
 
@@ -93,6 +96,7 @@ func _on_click(event: InputEvent) -> void:
 				_chosen = rec["id"]
 				_note = ""
 				SectorSim.theatre.changed.emit()
+				picked.emit()
 
 func _text(at: Vector2, text: String, px: int, color: Color) -> void:
 	var font := PaperKit.typewriter()

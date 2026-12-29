@@ -163,6 +163,23 @@ func _test_exhaustion(t: SceneTree) -> void:
 	t.check(is_equal_approx(th.will_to_fight("enemy"), 0.7), "D7: with 150 recruits waiting an army stays steady")
 	th.manpower["enemy"] = 0.0
 	t.check(is_equal_approx(th.will_to_fight("enemy"), 0.15), "D7: with none it loses heart")
+	th.sectors["c2r0"]["owner"] = "friendly"
+	th.sectors["c3r0"]["owner"] = "contested"
+	t.check(is_equal_approx(th.will_to_fight("enemy"), 0.10) and is_equal_approx(th.ground_gained("friendly"), 1.0), "D7: one sector lost costs an army 0.05 of its resolve")
+	th.time = 72.0 * 240.0
+	t.check(is_equal_approx(th.recruiting(), 0.5), "D7: after three days half the usual recruits come")
+	th.time = 200.0 * 240.0
+	th.manpower["friendly"] = 50.0
+	th._flow()
+	t.check(float(th.manpower["friendly"]) < 50.0, "D7: and the depots empty, even on a quiet front")
+	th.result = ""
+	th.manpower = {"friendly": 0.0, "enemy": 0.0}
+	th.morale = {"friendly": 0.19, "enemy": 0.18}
+	th._check_exhaustion()
+	t.check(th.result == "victory", "D7: when both are finished the weaker heart gives up")
+	th.result = ""
+	th.morale["friendly"] = 0.7
+	t.check(th.recruiting() == 0.0, "D7: after four days none do, so no war lasts for ever")
 	th.morale["enemy"] = 0.19
 	th._check_exhaustion()
 	t.check(th.result == "victory" and _sim.stands_still(), "D7: an army with no men to send and no heart gives up the war")
@@ -246,7 +263,15 @@ func _test_guide(t: SceneTree) -> void:
 		t.check(note.visible and note._label.text.contains("[H]"), "every post is told the way back (%s)" % post)
 	_sim.return_to_hq()
 	note.tick(false)
-	t.check(note.step_name() == "attack", "back at headquarters only the attack is left")
+	t.check(note.step_name() == "guns", "back at headquarters come the guns")
+	_sim.order_fire_mission_at(SectorLayout.VILLAGE)
+	note.tick(false)
+	t.check(note.step_name() == "attack" and note._label.text.contains("two or three times"), "then the attack, shells first")
+	for id in _sim.squad_ids("friendly"):
+		_sim.squad_reports[id] = {"strength": 3, "suppression": 0.0}
+	t.check(Orientation.attack_words().contains("Pull both squads back"), "after a failed attack it says how to recover")
+	_sim.theatre.count("sectors_won")
+	t.check(note._is_done("attack"), "the notes stay until the first town is won")
 	t.root.remove_child(note)
 	note.free()
 	UserSettings.values = kept

@@ -106,6 +106,7 @@ var FORWARD_DEPOT_POS: Vector3:
 var sector_time: float = 0.0
 ## True while sleeping. Nobody is watching, so shots and blasts are simulated but not announced.
 var resting: bool = false
+var fire_missions_ordered: int = 0 # since the sector was entered; only the first-day notes ask
 
 ## Standing-order logistics policy (D11), kept by SupplySim
 var standing_order_enabled: bool:
@@ -182,6 +183,7 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 	possessed_entity_id = "hq_commander"
 	sector_time = 0.0
 	resting = false
+	fire_missions_ordered = 0
 	_attrition_accum_sec = 0.0
 	_acting_cmd_accum_sec = 0.0
 	trenches.clear()
@@ -1178,6 +1180,7 @@ func order_fire_mission_at(target: Vector2, gun_id: String = "gun_105mm_1") -> S
 	_lay_gun_on(gun, target)
 	load_gun_shell(gun_id)
 	var answer := fire_gun(gun_id)
+	fire_missions_ordered += 1
 	_fire_missions.append({"faction": "friendly", "target": target, "rounds": MISSION_ROUNDS - 1, "timer": mission_interval_sec(), "gun": gun_id})
 	return answer
 

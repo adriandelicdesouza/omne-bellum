@@ -33,6 +33,13 @@ const WELL_OIL: float = 4.0
 const FACTORY_CRATES: int = 5
 const START_MANPOWER: float = 150.0
 const RECRUITS_PER_FLOW: float = 0.3
+# assumption: a country gives its last recruits over the third and fourth day, so no war lasts for ever
+const RECRUITS_THIN_SEC: float = 48.0 * 240.0 # 48 h on the clock
+const RECRUITS_END_SEC: float = 96.0 * 240.0
+const SPENT_PER_FLOW: float = 0.8 # assumption: men the depots lose to sickness and other duties once nobody replaces them
+const SAVE_MEN_BELOW: float = 30.0 # assumption: with fewer recruits waiting the enemy stops trying his luck
+const HEART_PER_FLOW: float = 0.004 # assumption: from steady to broken in about a day
+const HEART_PER_SECTOR: float = 0.05 # assumption: what a sector gained or lost does to an army's resolve
 const SECTOR_KINDS: Array = [ # by row, west to east
 	["mine", "town", "town", "town", "mine"],
 	["capital", "railhead", "town", "railhead", "capital"],
@@ -257,7 +264,7 @@ func _plan() -> void:
 			var stock: Dictionary = snap["front"] if side == "friendly" else snap["enemy_forward"]
 			var seems := int(t2["estimate"][side])
 			# The enemy looks for a weak spot, and now and then tries his luck without one
-			var wants: bool = orders[id] == "ATTACK" if side == "friendly" else (own >= seems * 1.2 or rng.randf() < 0.03)
+			var wants: bool = orders[id] == "ATTACK" if side == "friendly" else (own >= seems * 1.2 or (not saves_men("enemy") and rng.randf() < 0.03))
 			if wants and own >= 8 and int(stock["small_arms"]) >= 5:
 				TacticalSim.order_attack(snap, side)
 				if side == "friendly":
@@ -534,20 +541,41 @@ func _flow() -> void:
 		if int(yard["fuel"]) < 40:
 			yard["fuel"] = int(yard["fuel"]) + barrels
 			ind["oil"] = float(ind["oil"]) - barrels * 2.0
-		manpower[side] = float(manpower[side]) + RECRUITS_PER_FLOW
+		manpower[side] = float(manpower[side]) + RECRUITS_PER_FLOW * recruiting()
+		if time >= RECRUITS_END_SEC:
+			manpower[side] = maxf(0.0, float(manpower[side]) - SPENT_PER_FLOW)
 		_send_men(side)
 		_send_convoys(side)
-		morale[side] = move_toward(float(morale[side]), will_to_fight(side), 0.002)
+		morale[side] = move_toward(float(morale[side]), will_to_fight(side), HEART_PER_FLOW)
+	for at in [RECRUITS_THIN_SEC, RECRUITS_END_SEC]:
+		if time >= at and time < at + FLOW_SEC:
+			report("Division", "Fewer recruits are coming in, for them as well as for us." if at == RECRUITS_THIN_SEC else "There are no more recruits. The men in the depots are the last, on both sides.", "SITREP")
 	_check_exhaustion()
 	if not cautious:
 		_counter_attacks()
 	changed.emit()
 
 ## Where an army's spirits settle. With depots full of men that is 0.7; as the last recruits go to the
-## front it sinks, and an army with nobody left to send loses heart within about two days (D7).
+## front it sinks, and an army with nobody left to send loses heart within about a day (D7). Ground
+## counts too: the side that has been driven back gives up first, so sitting still doesn't win a war.
 ## assumption: the level, and that 40 waiting recruits are enough for people to feel safe
 func will_to_fight(side: String) -> float:
-	return lerpf(0.15, 0.7, clampf(float(manpower[side]) / 40.0, 0.0, 1.0))
+	return clampf(lerpf(0.15, 0.7, clampf(float(manpower[side]) / 40.0, 0.0, 1.0)) + HEART_PER_SECTOR * ground_gained(side), 0.0, 1.0)
+
+## Sectors taken from the other side since the war began, less those lost. Contested ones count half.
+func ground_gained(side: String) -> float:
+	var net := 0
+	for rec in sectors.values():
+		net += int(rec["owner"] == side) - int(rec["owner"] == TacticalSim.other(side))
+	return net * 0.5
+
+## An army short of recruits only attacks where it is clearly stronger.
+func saves_men(side: String) -> bool:
+	return float(manpower[side]) < SAVE_MEN_BELOW
+
+## Share of the usual recruits that still come forward.
+func recruiting() -> float:
+	return 1.0 - clampf((time - RECRUITS_THIN_SEC) / (RECRUITS_END_SEC - RECRUITS_THIN_SEC), 0.0, 1.0)
 
 func _reserves_of(id: String) -> Dictionary:
 	return sim.reserves if id == active_id else sectors[id]["state"]["reserves"]
@@ -673,7 +701,9 @@ func _convoy_arrives(c: Dictionary) -> void:
 
 ## D7: a side that has no men left to send and no will to go on gives up the war.
 func _check_exhaustion() -> void:
-	for side in TacticalSim.SIDES:
+	var order: Array = TacticalSim.SIDES.duplicate()
+	order.sort_custom(func(a: String, b: String) -> bool: return float(morale[a]) < float(morale[b])) # the weaker heart gives up first
+	for side in order:
 		if float(manpower[side]) >= 1.0 or float(morale[side]) > 0.45:
 			continue
 		var left := 0

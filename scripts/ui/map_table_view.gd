@@ -25,6 +25,7 @@ var _building: bool = false # the list of fieldworks is open
 var _flying: bool = false # the list of guns and aircraft is open
 var _actions: Array[Callable] = []
 var _column: VBoxContainer
+var _foot_box: VBoxContainer # stays in sight however long the list above it gets
 var _map: Control
 var _drag_from: Vector2 = Vector2.INF
 var _drag_to: Vector2 = Vector2.INF
@@ -46,6 +47,7 @@ func _ready() -> void:
 	add_child(_map)
 	_theatre = TheatreMapView.new()
 	_theatre.visible = false
+	_theatre.picked.connect(_rebuild)
 	add_child(_theatre)
 	var side := PanelContainer.new()
 	side.name = "Orders"
@@ -55,9 +57,18 @@ func _ready() -> void:
 	side.anchor_top = 0.03
 	side.anchor_bottom = 0.97
 	add_child(side)
+	var stack := VBoxContainer.new()
+	side.add_child(stack)
+	var roll := ScrollContainer.new()
+	roll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	roll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stack.add_child(roll)
 	_column = VBoxContainer.new()
 	_column.add_theme_constant_override("separation", 5)
-	side.add_child(_column)
+	_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roll.add_child(_column)
+	_foot_box = VBoxContainer.new()
+	stack.add_child(_foot_box)
 	resized.connect(_lay_out)
 	visibility_changed.connect(func() -> void:
 		if visible:
@@ -94,13 +105,14 @@ func handle_key(event: InputEvent) -> bool:
 
 func _pick(text: String, callback: Callable, chosen: bool = false, enabled: bool = true) -> void:
 	_actions.append(callback if enabled else Callable())
-	_column.add_child(PaperKit.pick(_actions.size(), text, callback, enabled, chosen))
+	_column.add_child(PaperKit.wrapped(PaperKit.pick(_actions.size(), text, callback, enabled, chosen)))
 
 func _rebuild() -> void:
 	_actions.clear()
-	for c in _column.get_children():
-		_column.remove_child(c)
-		c.queue_free()
+	for box in [_column, _foot_box]:
+		for c in box.get_children():
+			box.remove_child(c)
+			c.queue_free()
 	_column.add_child(PaperKit.heading("Operations map"))
 	_column.add_child(PaperKit.label("%s   %s" % [GameState.get_formatted_clock(), "Paused" if GameState.time_speed == 0.0 else "%.0fx" % GameState.time_speed], 14))
 	var speeds := HBoxContainer.new()
@@ -208,14 +220,13 @@ func _air_list() -> void:
 		_rebuild())
 
 func _foot(other_sheet: String) -> void:
-	var gap := Control.new()
-	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_column.add_child(gap)
 	if SectorSim.theatre != null:
-		_pick(other_sheet, func() -> void:
+		var turn := func() -> void:
 			_show_theatre = not _show_theatre
-			_rebuild())
-	_column.add_child(PaperKit.pick(0, "Step away [Esc]", func() -> void: GameState.set_mode(GameState.Mode.HQ_ON_FOOT)))
+			_rebuild()
+		_actions.append(turn)
+		_foot_box.add_child(PaperKit.pick(_actions.size(), other_sheet, turn))
+	_foot_box.add_child(PaperKit.pick(0, "Step away [Esc]", func() -> void: GameState.set_mode(GameState.Mode.HQ_ON_FOOT)))
 
 func _squad_line(id: String) -> String:
 	return WarWords.squad(id)

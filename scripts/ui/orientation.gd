@@ -9,13 +9,17 @@ const STEPS: Array = [
 	["supply", "Step away with [Esc]. On the logistics board, start the supply runs, or the line runs dry within the day."],
 	["swap", "At the radio desk you can take over a squad leader, the lorry or the howitzer. Try one."],
 	["back", ""], # worded for the post he took
-	["attack", "To win, three men must hold the town alone for ten minutes. When you're ready, order both squads to attack it. Guns first helps. Time runs faster at the map table and in the bunk."]
+	["guns", "Let them come to you first. Red marks on the map are sightings, with the time of each. Pick \"Artillery\" and click on the newest."],
+	["attack", ""] # worded for how the attack stands
 ]
 const FIELD_WORDS: Dictionary = {
 	"infantry": "[Tab] gives your squad orders and [T] checks your watch and kit. At the Forward Depot, [F] picks up a crate you can carry to the men. [H] takes you back to headquarters.",
 	"truck": "Drive west to the rear depot, load with [R], then bring it to the Forward Depot. [H] takes you back; the driver carries on.",
 	"artillery": "Lay the gun with [WASD], load with [R] and fire with [Space]. The card shows the targets. [H] takes you back."
 }
+
+const ENOUGH_MEN: int = 9 # assumption: of twelve, from simulated attacks
+const TOO_FEW: int = 6
 
 var _label: Label
 var _step: int = 0
@@ -44,9 +48,27 @@ func _is_done(step: String) -> bool:
 		"supply": return SectorSim.supply.enabled
 		"swap": return post != "hq_commander"
 		"back": return post == "hq_commander"
-		"attack": return SectorSim.squads.values().any(func(q: Dictionary) -> bool:
-			return q["faction"] == "friendly" and q["order"] == "ADVANCE" and (q["target"] as Vector2).distance_to(SectorLayout.VILLAGE) < 90.0)
+		"guns": return SectorSim.fire_missions_ordered > 0
+		"attack": return int(SectorSim.theatre.tally.get("sectors_won", 0)) > 0
 	return false
+
+## Advice on taking the town, from delivered reports only (D12).
+static func attack_words() -> String:
+	if SectorSim.objective_phase() == "HOLDING":
+		return "The town is yours. Keep three men in it until the time on the map sheet is up."
+	var men := 0
+	var going := false
+	for id in SectorSim.squad_ids("friendly"):
+		men += int(SectorSim.squad_reports.get(id, {}).get("strength", InfantrySim.SQUAD_SIZE))
+		var q: Dictionary = SectorSim.squads[id]
+		going = going or (q["order"] == "ADVANCE" and (q["target"] as Vector2).distance_to(SectorLayout.VILLAGE) < 90.0)
+	if men <= TOO_FEW:
+		return "You have %d men left. Pull both squads back to the ridge. Replacements walk up every few minutes; attack again with ten." % men
+	if going:
+		return "They are going in. Keep the guns on the newest red marks. Three men alone in the town for ten minutes win the sector."
+	if men < ENOUGH_MEN:
+		return "Hold the ridge until you have ten men again, and keep shelling what they report. You have %d." % men
+	return "Shell the newest red marks two or three times, then order both squads to attack the town together. Time runs faster at the map table and in the bunk."
 
 ## Called every frame by the HUD, which says whether anything more important covers the view.
 func tick(covered: bool) -> void:
@@ -64,6 +86,8 @@ func tick(covered: bool) -> void:
 	if not visible:
 		return
 	var words: String = STEPS[_step][1]
+	if step_name() == "attack":
+		words = attack_words()
 	if SectorSim.possessed_entity_id != "hq_commander":
 		words = FIELD_WORDS[SectorSim.get_entity(SectorSim.possessed_entity_id)["kind"]]
 	_label.text = KeyBindings.shown("%d of %d. %s" % [_step + 1, STEPS.size(), words])
