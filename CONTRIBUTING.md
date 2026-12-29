@@ -59,7 +59,7 @@ Run everything in one command with:
 ## Releases
 Versions follow Semantic Versioning (`MAJOR.MINOR.PATCH`, or prereleases like `0.2.0-rc.1`):
 1. In a dedicated release PR, update `config/version="<version>"` under `[application]` in `project.godot` and write `docs/releases/v<version>.md`. `tools/check_schemas.py` fails CI if a non-`-dev` version lacks its release notes file.
-2. Squash-merge to `main`. Merging a version bump is what marks a release; never bump `config/version` inside feature PRs.
+2. Squash-merge to `main`. Merging a version bump publishes the release; never bump `config/version` inside feature PRs. Once `CI passed` is green on `main`, the `Publish release` job in `.github/workflows/ci.yml` builds the Windows x86_64 and ARM64 zips, tags the commit and publishes them with the release notes. Versions with a suffix like `-rc.1` are published as prereleases, and `-dev` versions are not published. If the job fails, re-run it: it picks up where it left off and never changes a published release.
 3. Never move published git tags. Fix release regressions on `main` and cut the next patch version.
 
 ## Windows build
@@ -70,7 +70,7 @@ Versions follow Semantic Versioning (`MAJOR.MINOR.PATCH`, or prereleases like `0
 godot --headless --path . --export-release Windows C:\path\outside\the\repo\OmneBellum.exe
 ```
 
-Ship the `.exe` and the `.pck` together. Never commit either.
+Ship the `.exe` and the `.pck` together. Never commit either. Releases don't need this step: `tools/build_windows.sh <version> <output folder>` makes the release zips on Linux, and CI runs it.
 
 ## Disk space
 Godot export templates, `.godot/imported/` caches, Blender staging meshes, and parallel agent worktrees can consume tens of gigabytes quickly across machines (Windows desktop, Surface, Linux homeserver):
