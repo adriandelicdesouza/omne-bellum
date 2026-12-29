@@ -26,6 +26,13 @@ func _ready() -> void:
 	SectorSim.smoke_added.connect(_on_smoke)
 	SectorSim.shell_fired.connect(_on_shell_fired)
 
+## Drops smoke and dust left over from another sector.
+func clear() -> void:
+	for c in get_children():
+		if c is GPUParticles3D:
+			c.emitting = false
+			c.visible = false
+
 static func _puff_material(color: Color, lit: bool) -> StandardMaterial3D:
 	var n := 96
 	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)

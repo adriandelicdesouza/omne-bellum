@@ -11,19 +11,13 @@ var structures: StructuresView
 var soldiers: SoldiersView
 var fx: BattleFx
 var works: WorksView
+var convoy: Dictionary = {} # entity id -> VehicleView of a lorry passing through
+
+var _built: String = ""
+var _weather: Vector2 = Vector2(0.3, 0.0)
 
 func _ready() -> void:
-	terrain_view = TerrainView.new()
-	terrain_view.name = "Terrain"
-	add_child(terrain_view)
-	vegetation = VegetationView.new()
-	vegetation.name = "Vegetation"
-	add_child(vegetation)
-	vegetation.build(terrain_view)
-	structures = StructuresView.new()
-	structures.name = "Structures"
-	add_child(structures)
-	structures.build()
+	_build_ground()
 	works = WorksView.new()
 	works.name = "Works"
 	add_child(works)
@@ -38,8 +32,53 @@ func _ready() -> void:
 	if sky != null:
 		sky.weather_changed.connect(_on_weather_changed)
 		_on_weather_changed(sky.wind, sky.wetness)
+	SectorSim.sector_changed.connect(func(_id: String) -> void: rebuild())
+	SectorSim.vehicle_joined.connect(_on_vehicle_joined)
+	SectorSim.vehicle_left.connect(_on_vehicle_left)
+
+func _build_ground() -> void:
+	_built = SectorLayout.ID
+	terrain_view = TerrainView.new()
+	terrain_view.name = "Terrain"
+	add_child(terrain_view)
+	vegetation = VegetationView.new()
+	vegetation.name = "Vegetation"
+	add_child(vegetation)
+	vegetation.build(terrain_view)
+	structures = StructuresView.new()
+	structures.name = "Structures"
+	add_child(structures)
+	structures.build()
+
+## Headquarters has moved: another sector's ground, fields and buildings. Takes about a second, so the
+## HUD does it behind a black screen.
+func rebuild() -> void:
+	fx.clear()
+	for id in convoy.keys():
+		_on_vehicle_left(id)
+	if _built == SectorLayout.ID:
+		return
+	MapSheet.prepare() # painted on a worker thread while the ground is built here
+	for old in [terrain_view, vegetation, structures]:
+		remove_child(old)
+		old.queue_free()
+	_build_ground()
+	_on_weather_changed(_weather.x, _weather.y)
+
+func _on_vehicle_joined(id: String) -> void:
+	var view := VehicleView.new()
+	view.entity_id = id
+	view.name = id
+	add_child(view)
+	convoy[id] = view
+
+func _on_vehicle_left(id: String) -> void:
+	if convoy.has(id):
+		convoy[id].queue_free()
+		convoy.erase(id)
 
 func _on_weather_changed(wind: float, wetness: float) -> void:
+	_weather = Vector2(wind, wetness)
 	terrain_view.set_wetness(wetness)
 	vegetation.set_weather(wind, wetness)
 	MeshKit.material().set_shader_parameter("wetness", wetness)

@@ -10,6 +10,8 @@
 [ext_resource type="Script" uid="uid://dopi8eepaouo4" path="res://scripts/world/dugout_view.gd" id="10_dugout"]
 [ext_resource type="Script" uid="uid://bxh2xvk8ir8xj" path="res://scripts/world/vehicle_view.gd" id="11_vehicle"]
 
+[ext_resource type="PackedScene" path="res://scenes/hq_stations.tscn" id="12_stations"]
+
 [sub_resource type="Environment" id="Environment_autumn"]
 background_mode = 1
 
@@ -108,6 +110,8 @@ target_mode = 3
 
 [node name="Col" type="CollisionShape3D" parent="HQ_Dugout/Bunk" unique_id=1901763815]
 shape = SubResource("Shape_station")
+
+[node name="Stations" parent="HQ_Dugout" instance=ExtResource("12_stations")]
 
 [node name="Yard" type="Node3D" parent="."]
 

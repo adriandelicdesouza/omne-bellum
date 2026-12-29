@@ -26,6 +26,11 @@ var _card: PanelContainer
 var _card_box: VBoxContainer
 var _card_kind: String = ""
 var _menu: PanelContainer
+var _menu_box: VBoxContainer
+var _menu_actions: Array[Callable] = []
+var _card_actions: Array[Callable] = []
+var _board: LogisticsBoardView
+var _journey: JourneyView
 var _gun_card: GunCardView
 var _goap_panel: PanelContainer
 var _goap_text: Label
@@ -50,6 +55,8 @@ func _ready() -> void:
 		_close_menu()
 		if _black.color.a < 0.05:
 			_dip())
+	SectorSim.campaign_started.connect(func() -> void:
+		SectorSim.theatre.campaign_decided.connect(func(_r: String, _why: String) -> void: _war_over_elsewhere.call_deferred()))
 	if _player != null:
 		_player.status_feedback.connect(_say)
 		_player.body_hit.connect(func(strength: float) -> void: _pain = minf(1.0, _pain + strength))
@@ -97,12 +104,8 @@ func _build() -> void:
 	_gun_card.attach_sheets(self)
 
 	_menu = _paper(0.70, 0.985, 0.30, 0.30)
-	var list := VBoxContainer.new()
-	_menu.add_child(list)
-	list.add_child(PaperKit.heading("Orders to the squad", 17))
-	for i in range(SQUAD_MENU.size()):
-		list.add_child(PaperKit.pick(i + 1, SQUAD_MENU[i], _give_squad_order.bind(i)))
-	list.add_child(PaperKit.label("[Tab] close", 12, PaperKit.FADED))
+	_menu_box = VBoxContainer.new()
+	_menu.add_child(_menu_box)
 
 	_map = MapTableView.new()
 	_map.visible = false
@@ -110,10 +113,17 @@ func _build() -> void:
 	_radio = RadioDeskView.new()
 	_radio.visible = false
 	add_child(_radio)
+	_board = LogisticsBoardView.new()
+	_board.visible = false
+	add_child(_board)
 	_bunk = _paper(0.33, 0.67, 0.28, 0.28)
 	_bunk_box = VBoxContainer.new()
 	_bunk_box.add_theme_constant_override("separation", 7)
 	_bunk.add_child(_bunk_box)
+
+	_journey = JourneyView.new()
+	add_child(_journey)
+	_journey.finished.connect(func(_id: String) -> void: _show_orders())
 
 	_card = _paper(0.27, 0.73, 0.10, 0.10)
 	_card_box = VBoxContainer.new()
@@ -166,10 +176,14 @@ func _paper(left: float, right: float, top: float, bottom: float) -> PanelContai
 # ------------------------------------------------------------------ input
 
 func _input(event: InputEvent) -> void:
-	if _sleeping:
+	if _sleeping or _journey.busy:
 		get_viewport().set_input_as_handled()
 		return
 	if _card.visible:
+		if not _card_actions.is_empty():
+			if PaperKit.press_number(event, _card_actions):
+				get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("interact") or event.is_action_pressed("exit_station") or event.is_action_pressed("ui_accept") or event.is_action_pressed("show_help"):
 			_close_card()
 			get_viewport().set_input_as_handled()
@@ -179,13 +193,12 @@ func _input(event: InputEvent) -> void:
 		used = _map.handle_key(event)
 	elif _radio.visible:
 		used = _radio.handle_key(event)
+	elif _board.visible:
+		used = _board.handle_key(event)
 	elif _bunk.visible:
 		used = PaperKit.press_number(event, _bunk_actions)
 	elif _menu.visible:
-		var picks: Array[Callable] = []
-		for i in range(SQUAD_MENU.size()):
-			picks.append(_give_squad_order.bind(i))
-		used = PaperKit.press_number(event, picks)
+		used = PaperKit.press_number(event, _menu_actions)
 		if not used and event.is_action_pressed("exit_station"):
 			_close_menu()
 			used = true
@@ -234,13 +247,47 @@ func _toggle_menu() -> void:
 		_close_menu()
 		return
 	var ent := SectorSim.get_entity(SectorSim.possessed_entity_id)
-	if GameState.current_mode != GameState.Mode.FIELD_PERSONA or ent["kind"] != "infantry":
+	if GameState.current_mode != GameState.Mode.FIELD_PERSONA:
+		return
+	if ent["kind"] == "truck":
+		_open_cargo_menu(ent)
+		return
+	if ent["kind"] != "infantry":
 		return
 	if ent["role"] != "Squad Leader":
 		_say("Only the squad leader gives orders.")
 		return
+	var items: Array = []
+	for i in range(SQUAD_MENU.size()):
+		items.append([SQUAD_MENU[i], _give_squad_order.bind(i), true])
+	_open_menu("Orders to the squad", items)
+
+## Items are [text, callback, enabled]. The number keys pick, [Tab] closes.
+func _open_menu(title: String, items: Array) -> void:
+	PaperKit.empty(_menu_box)
+	_menu_actions.clear()
+	_menu_box.add_child(PaperKit.heading(title, 17))
+	for item in items:
+		_menu_actions.append(item[1] if item[2] else Callable())
+		_menu_box.add_child(PaperKit.pick(_menu_actions.size(), item[0], item[1], item[2]))
+	_menu_box.add_child(PaperKit.label("[Tab] close", 12, PaperKit.FADED))
 	_menu.visible = true
 	_player.menu_open = true
+
+## The clipboard in the cab: what to take on at the rear depot.
+func _open_cargo_menu(truck: Dictionary) -> void:
+	if SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS) > SectorSim.DEPOT_INTERACT_RADIUS_M:
+		_say("You can choose a load at the rear depot.")
+		return
+	var items: Array = [["What the front lacks most", _load_truck.bind(""), true]]
+	for kind in Stores.KINDS:
+		var there := int(GameState.backline[kind])
+		items.append(["%s (%d here)" % [Stores.LABELS[kind], there] if there > 0 else "%s: none here" % Stores.LABELS[kind], _load_truck.bind(kind), there > 0])
+	_open_menu("Load the truck (%d of %d)" % [int(truck["cargo_crates"]), int(truck["cargo_capacity"])], items)
+
+func _load_truck(kind: String) -> void:
+	_say(SectorSim.transfer_truck_cargo("logi_truck_1", kind))
+	_close_menu()
 
 func _close_menu() -> void:
 	_menu.visible = false
@@ -282,6 +329,8 @@ func _process(delta: float) -> void:
 	_watch.visible = _watch_timer > 0.0 and on_foot
 	if _watch.visible:
 		_watch_text.text = _pocket_check(ent)
+	if SectorSim.relocation_ready() and GameState.current_mode == GameState.Mode.HQ_ON_FOOT and not _card.visible and not _sleeping:
+		_journey.start(SectorSim.relocation["to"])
 	_gun_card.tick(delta, on_foot and ent["kind"] == "artillery")
 	_pain = maxf(0.0, _pain - delta * 0.7)
 	var hurt := 1.0 - clampf(float(ent.get("health", 100.0)) / 75.0, 0.0, 1.0)
@@ -296,7 +345,8 @@ func _pocket_check(ent: Dictionary) -> String:
 	var lines: PackedStringArray = [GameState.get_formatted_clock()]
 	match String(ent["kind"]):
 		"truck":
-			lines.append("Load: %d of %d crates" % [int(ent["cargo_crates"]), int(ent["cargo_capacity"])])
+			lines.append("Load: %s" % (Stores.describe(ent["cargo"]) if int(ent["cargo_crates"]) > 0 else "empty"))
+			lines.append("Fuel: %s" % ("dry" if float(ent["fuel"]) <= 0.0 else ("low" if float(ent["fuel"]) < 0.25 else "plenty")))
 			lines.append("Rear depot %.0f m, Forward Depot %.0f m" % [SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS), SectorSim.depot_distance(SectorSim.FORWARD_DEPOT_POS)])
 		"infantry":
 			lines.append(WeaponView.ammo_feel(ent))
@@ -340,8 +390,9 @@ func _on_mode_changed(mode: GameState.Mode) -> void:
 	_close_menu()
 	_map.visible = mode == GameState.Mode.MAP_TABLE
 	_radio.visible = mode == GameState.Mode.RADIO_DESK
+	_board.visible = mode == GameState.Mode.LOGISTICS_BOARD
 	_bunk.visible = mode == GameState.Mode.BUNK
-	_radio_box.visible = mode != GameState.Mode.RADIO_DESK and mode != GameState.Mode.MAP_TABLE
+	_radio_box.visible = not (mode in [GameState.Mode.RADIO_DESK, GameState.Mode.MAP_TABLE, GameState.Mode.LOGISTICS_BOARD])
 	if _bunk.visible:
 		_build_bunk()
 
@@ -401,6 +452,7 @@ func _on_player_fell(_id: String, text: String) -> void:
 
 func _open_card(kind: String) -> void:
 	_card_kind = kind
+	_card_actions.clear()
 	for c in _card_box.get_children():
 		_card_box.remove_child(c)
 		c.queue_free()
@@ -408,6 +460,7 @@ func _open_card(kind: String) -> void:
 
 func _close_card() -> void:
 	_card.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if _card_kind == "end":
 		SectorSim.start_new_sector()
 		_show_orders()
@@ -417,9 +470,14 @@ func _show_orders() -> void:
 	_card_box.add_child(PaperKit.heading("Operation order", 24))
 	_card_box.add_child(PaperKit.label(GameState.get_formatted_clock(), 13, PaperKit.FADED))
 	_card_box.add_child(PaperKit.rule())
-	_card_box.add_child(PaperKit.label("Take %s, the village at the east end of the road. Clear it and hold it. Do not let them reach this dugout." % SectorLayout.VILLAGE_NAME, 16))
-	_card_box.add_child(PaperKit.label("Alpha and Bravo squads hold the hedge on the ridge, 320 m east. Two enemy squads face them. Expect them to probe us within minutes.", 15))
-	_card_box.add_child(PaperKit.label("Map table: order squads, sketch trenches, call artillery.\nRadio desk: answer calls, or take over a squad leader, the truck or the howitzer.\nBunk: sleep and let time pass.", 14))
+	_card_box.add_child(PaperKit.label("Take %s, at the east end of the road. Clear it and hold it. Do not let them reach this dugout." % SectorLayout.VILLAGE_NAME, 16))
+	var names: PackedStringArray = []
+	for id in SectorSim.squad_ids("friendly"):
+		names.append(SectorSim.squads[id]["name"])
+	_card_box.add_child(PaperKit.label("%s hold the line on the ridge, %.0f m east. Two enemy squads face them. Expect them to probe us within minutes." % [" and ".join(names), snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
+	if SectorSim.theatre != null:
+		_card_box.add_child(PaperKit.label("This is one of three fronts. The war is won when their capital falls, and lost when ours does.", 15))
+	_card_box.add_child(PaperKit.label("Map table: order squads, sketch trenches, call artillery, run the other fronts.\nRadio desk: answer calls, or take over a squad leader, the truck or the howitzer.\nLogistics board: what goes forward. Bunk: sleep and let time pass.", 14))
 	_card_box.add_child(PaperKit.label("The Forward Depot has %d crates. When it runs dry, the line stops shooting." % GameState.forward_ammo_crates, 14, PaperKit.RED))
 	_card_box.add_child(PaperKit.label("[F] Put it down      [F1] Controls", 13, PaperKit.FADED))
 
@@ -442,7 +500,7 @@ func _show_controls() -> void:
 	_card_box.add_child(PaperKit.label("[F] Close", 13, PaperKit.FADED))
 
 func _on_decided(result: String, reason: String) -> void:
-	if _map.visible or _radio.visible or _bunk.visible:
+	if _map.visible or _radio.visible or _bunk.visible or _board.visible:
 		GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
 	_open_card("end")
 	_card_box.add_child(PaperKit.heading("Sector won" if result == "victory" else "Sector lost", 28))
@@ -450,4 +508,43 @@ func _on_decided(result: String, reason: String) -> void:
 	_card_box.add_child(PaperKit.rule())
 	_card_box.add_child(PaperKit.label(reason, 17))
 	_card_box.add_child(PaperKit.label("Our losses: %d.  Theirs: %d." % [int(SectorSim.losses["friendly"]), int(SectorSim.losses["enemy"])], 15))
-	_card_box.add_child(PaperKit.label("[F] Start the sector again", 14, PaperKit.RED))
+	if SectorSim.theatre == null:
+		_card_box.add_child(PaperKit.label("[F] Start the sector again", 14, PaperKit.RED))
+		return
+	var th := SectorSim.theatre
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if not th.result.is_empty():
+		_show_war_over()
+		return
+	_card_box.add_child(PaperKit.label("The front has moved. Where should headquarters go?" if result == "victory" else "We have to get out. Where should headquarters go?", 15))
+	for id in th.contested_ids():
+		_card_pick("%s, %s" % [th.sectors[id]["name"], ["the northern front", "the main road", "the southern front"][int(th.sectors[id]["row"])]], func() -> void:
+			_card.visible = false
+			_journey.start(id))
+
+func _card_pick(text: String, callback: Callable) -> void:
+	_card_actions.append(callback)
+	_card_box.add_child(PaperKit.pick(_card_actions.size(), text, callback))
+
+## The deciding blow fell in a sector the player was not in.
+func _war_over_elsewhere() -> void:
+	if not _card.visible:
+		if not (GameState.current_mode in [GameState.Mode.HQ_ON_FOOT, GameState.Mode.FIELD_PERSONA]):
+			GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
+		_show_war_over()
+
+## D7: the capital has fallen, or one side has no men and no will left.
+func _show_war_over() -> void:
+	var th := SectorSim.theatre
+	_open_card("war_over")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_card_box.add_child(PaperKit.heading("The war is won" if th.result == "victory" else "The war is lost", 28))
+	_card_box.add_child(PaperKit.label(GameState.get_formatted_clock(), 13, PaperKit.FADED))
+	_card_box.add_child(PaperKit.rule())
+	_card_box.add_child(PaperKit.label(th.reason, 17))
+	for entry in th.chronicle.slice(-9):
+		_card_box.add_child(PaperKit.label("%s  %s" % [entry["clock"], entry["text"]], 13, PaperKit.FADED))
+	_card_pick("Start a new campaign", func() -> void:
+		_card.visible = false
+		SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000)
+		_show_orders())

@@ -1,0 +1,174 @@
+class_name TheatreMapView
+extends Control
+## The small-scale sheet on the map table: every sector of the war as last reported, the roads the
+## convoys use, orders for the other fronts, and where headquarters should move (docs/02, docs/03).
+
+var _map: Control
+var _box: VBoxContainer
+var _actions: Array[Callable] = []
+var _chosen: String = ""
+var _note: String = ""
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map = Control.new()
+	_map.draw.connect(_draw_map)
+	_map.gui_input.connect(_on_click)
+	add_child(_map)
+	resized.connect(func() -> void: _map.size = size)
+
+## Fills the map table's order sheet with the choices for the chosen sector.
+func fill(box: VBoxContainer, actions: Array[Callable]) -> void:
+	_box = box
+	_actions = actions
+	_map.queue_redraw()
+	var th := SectorSim.theatre
+	if not th.sectors.has(_chosen):
+		_chosen = th.active_id
+	var rec: Dictionary = th.sectors[_chosen]
+	_box.add_child(PaperKit.heading(rec["name"], 18))
+	_box.add_child(PaperKit.label("%s. %s" % [TheatreSim.KIND_LABELS[rec["kind"]], {"friendly": "In our hands.", "enemy": "Held by the enemy.", "contested": "On the front line."}[rec["owner"]]], 13))
+	if rec["owner"] == "contested":
+		if _chosen == th.active_id:
+			_box.add_child(PaperKit.label("Headquarters is here.", 13, PaperKit.BLUE))
+		else:
+			var snap: Dictionary = rec["state"]
+			_box.add_child(PaperKit.label("Last count: %d of ours, about %d of theirs. Forward ammunition %d crates." % [TacticalSim.fit_men(snap, "friendly").size(), int(snap["tier2"]["estimate"]["friendly"]), int(snap["front"]["small_arms"])], 13))
+			_box.add_child(PaperKit.label(_front_words(float(snap["tier2"]["front"])), 13))
+	_box.add_child(PaperKit.rule())
+	for id in th.contested_ids():
+		_pick("%s%s" % [th.sectors[id]["name"], " (HQ)" if id == th.active_id else ""], func() -> void: _chosen = id, _chosen == id)
+	_box.add_child(PaperKit.rule())
+	var elsewhere: bool = rec["owner"] == "contested" and _chosen != th.active_id
+	var attacking: bool = th.orders.get(_chosen, "HOLD") == "ATTACK"
+	_pick("Hold the line there", func() -> void: th.set_order(_chosen, "HOLD"), elsewhere and not attacking, elsewhere)
+	_pick("Attack when ready", func() -> void: th.set_order(_chosen, "ATTACK"), elsewhere and attacking, elsewhere)
+	if SectorSim.relocation.is_empty():
+		_pick("Move headquarters there", func() -> void: _note = SectorSim.order_relocation(_chosen), false, elsewhere)
+	else:
+		_pick("Call off the move to %s" % th.sectors[SectorSim.relocation["to"]]["name"], func() -> void:
+			SectorSim.cancel_relocation()
+			_note = "Unpacking again.", true)
+		_box.add_child(PaperKit.label("Packing up. The lorry is ready in %.0f minutes." % maxf(0.0, float(SectorSim.relocation["remaining"]) * GameState.CLOCK_SEC_PER_SECTOR_SEC / 60.0) if not SectorSim.relocation_ready() else "The lorry is loaded. Step away from the table to leave.", 13, PaperKit.RED))
+	if not _note.is_empty():
+		_box.add_child(PaperKit.label(_note, 13, PaperKit.BLUE))
+	_box.add_child(PaperKit.rule())
+	_box.add_child(PaperKit.label("Men in the depots: %d. Our army's morale: %s." % [int(th.manpower["friendly"]), mood(float(th.morale["friendly"]))], 13))
+	for i in range(mini(4, th.chronicle.size())):
+		var entry: Dictionary = th.chronicle[th.chronicle.size() - 1 - i]
+		_box.add_child(PaperKit.label("%s. %s" % [entry["clock"], entry["text"]], 12, PaperKit.FADED))
+
+static func mood(m: float) -> String:
+	return "high" if m >= 0.8 else ("steady" if m >= 0.6 else ("shaken" if m >= 0.45 else "breaking"))
+
+static func _front_words(front: float) -> String:
+	if front > 0.6: return "Our men are among the first houses."
+	if front > 0.15: return "We are pushing them back."
+	if front < -0.6: return "They are nearly at the headquarters there."
+	if front < -0.15: return "They are pushing us back."
+	return "Both sides are in their old lines."
+
+func _pick(text: String, callback: Callable, chosen: bool = false, enabled: bool = true) -> void:
+	var run := func() -> void:
+		callback.call()
+		SectorSim.theatre.changed.emit()
+	_actions.append(run if enabled else Callable())
+	_box.add_child(PaperKit.pick(_actions.size(), text, run, enabled, chosen))
+
+# ------------------------------------------------------------------ the sheet
+
+func _cell(col: int, row: int) -> Rect2:
+	var pad := size * Vector2(0.035, 0.075)
+	var each := (size - pad * 2.0) / Vector2(TheatreSim.COLS, TheatreSim.ROWS)
+	return Rect2(pad + each * Vector2(col, row), each).grow(-5.0)
+
+func _on_click(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		for rec in SectorSim.theatre.sectors.values():
+			if _cell(rec["col"], rec["row"]).has_point(event.position):
+				_chosen = rec["id"]
+				_note = ""
+				SectorSim.theatre.changed.emit()
+
+func _text(at: Vector2, text: String, px: int, color: Color) -> void:
+	var font := PaperKit.typewriter()
+	_map.draw_string(font, at - Vector2(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x * 0.5, 0.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, color)
+
+## Lettering on a scrap of plain paper, so roads don't run through it.
+func _label(at: Vector2, text: String, px: int, color: Color) -> void:
+	var w := PaperKit.typewriter().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	_map.draw_rect(Rect2(at - Vector2(w * 0.5 + 3.0, px * 0.85), Vector2(w + 6.0, px * 1.15)), PaperKit.PAPER.lightened(0.05))
+	_text(at, text, px, color)
+
+## Woods, slopes and farms sketched in pencil. Decoration only: the sector sheet has the real ground.
+func _draw_country(r: Rect2, country_seed: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = country_seed
+	for _i in range(3):
+		var c := r.position + r.size * Vector2(rng.randf_range(0.12, 0.88), rng.randf_range(0.3, 0.88))
+		for _k in range(9):
+			_map.draw_circle(c + Vector2(rng.randfn(0.0, 9.0), rng.randfn(0.0, 5.0)), 2.6, Color(0.36, 0.45, 0.27, 0.5))
+	for _i in range(2):
+		var a := r.position + r.size * Vector2(rng.randf_range(0.08, 0.7), rng.randf_range(0.3, 0.85))
+		for k in range(3):
+			_map.draw_arc(a + Vector2(16.0, 12.0 + k * 5.0), 15.0 + k * 6.0, PI * 1.15, PI * 1.85, 10, Color(0.55, 0.36, 0.20, 0.35), 1.2, true)
+	for _i in range(5):
+		_map.draw_rect(Rect2(r.get_center() + Vector2(rng.randfn(0.0, 15.0), rng.randfn(0.0, 9.0)), Vector2(4.0, 3.0)), Color(0.30, 0.16, 0.12, 0.75))
+
+func _draw_map() -> void:
+	var th := SectorSim.theatre
+	if th == null:
+		return
+	_map.draw_rect(Rect2(Vector2.ZERO, size), PaperKit.PAPER.lightened(0.05))
+	# Roads: out of each capital, then along the rows
+	for row in range(TheatreSim.ROWS):
+		_map.draw_line(_cell(0, row).get_center(), _cell(TheatreSim.COLS - 1, row).get_center(), Color(0.50, 0.38, 0.24), 5.0, true)
+		_map.draw_line(_cell(0, row).get_center(), _cell(TheatreSim.COLS - 1, row).get_center(), Color(0.86, 0.77, 0.58), 2.5, true)
+	for col in [0, TheatreSim.COLS - 1]:
+		_map.draw_line(_cell(col, 0).get_center(), _cell(col, TheatreSim.ROWS - 1).get_center(), Color(0.50, 0.38, 0.24), 5.0, true)
+	for rec in th.sectors.values():
+		var r := _cell(rec["col"], rec["row"])
+		_draw_country(r, int(rec["seed"]))
+		var tone: Color = {"friendly": PaperKit.BLUE, "enemy": PaperKit.RED, "contested": PaperKit.INK}[rec["owner"]]
+		_map.draw_rect(r, Color(tone, 0.10 if rec["owner"] != "contested" else 0.05))
+		_map.draw_rect(r, Color(tone, 0.95 if rec["id"] == _chosen else 0.35), false, 3.0 if rec["id"] == _chosen else 1.2)
+		var c := r.get_center()
+		_map.draw_circle(c, 5.0, PaperKit.INK)
+		_label(Vector2(c.x, r.position.y + 21.0), rec["name"], 15, tone)
+		if rec["kind"] != "town":
+			_label(Vector2(c.x, r.position.y + 39.0), TheatreSim.KIND_LABELS[rec["kind"]], 12, PaperKit.FADED)
+		if rec["id"] == th.active_id:
+			_map.draw_rect(Rect2(c + Vector2(-48.0, 12.0), Vector2(26.0, 17.0)), PaperKit.BLUE, false, 2.0)
+			_text(c + Vector2(-35.0, 25.0), "HQ", 12, PaperKit.BLUE)
+		if rec["owner"] == "contested":
+			_draw_front(r, rec)
+	for c in th.convoys:
+		if c["side"] == "friendly":
+			var path: Array = c["path"]
+			var a: Dictionary = th.sectors[path[mini(int(c["leg"]), path.size() - 1)]]
+			var b: Dictionary = th.sectors[path[mini(int(c["leg"]) + 1, path.size() - 1)]]
+			var p := _cell(a["col"], a["row"]).get_center().lerp(_cell(b["col"], b["row"]).get_center(), float(c["progress"]))
+			_map.draw_rect(Rect2(p - Vector2(7, 4), Vector2(14, 8)), PaperKit.BLUE)
+
+## The front line, drawn as a wavy pencil stroke that leans the way the fighting is going.
+func _draw_front(r: Rect2, rec: Dictionary) -> void:
+	var front := 0.0
+	if rec["state"].has("tier2"):
+		front = float(rec["state"]["tier2"]["front"])
+	elif rec["id"] == SectorSim.theatre.active_id:
+		front = TacticalSim.front_from_live({"squads": SectorSim.squads})
+	var x := r.get_center().x + 20.0 + front * r.size.x * 0.36
+	var ours := PackedVector2Array()
+	var theirs := PackedVector2Array()
+	for i in range(13):
+		var y := r.position.y + 30.0 + (r.size.y - 54.0) * i / 12.0
+		var wave := sin(i * 1.7 + float(rec["col"]) * 2.0 + float(rec["row"])) * 6.0
+		ours.append(Vector2(x + wave - 3.0, y))
+		theirs.append(Vector2(x + wave + 3.0, y))
+	_map.draw_polyline(ours, PaperKit.BLUE, 2.5, true)
+	_map.draw_polyline(theirs, PaperKit.RED, 2.5, true)
+	if SectorSim.theatre.orders.get(rec["id"], "HOLD") == "ATTACK" and rec["id"] != SectorSim.theatre.active_id:
+		var y := r.get_center().y + 22.0
+		_map.draw_line(Vector2(x - 46.0, y), Vector2(x - 10.0, y), PaperKit.BLUE, 3.0, true)
+		_map.draw_line(Vector2(x - 10.0, y), Vector2(x - 19.0, y - 6.0), PaperKit.BLUE, 3.0, true)
+		_map.draw_line(Vector2(x - 10.0, y), Vector2(x - 19.0, y + 6.0), PaperKit.BLUE, 3.0, true)

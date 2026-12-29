@@ -72,7 +72,7 @@ func _rebuild() -> void:
 		_pick("No, hold on", _answer.bind(id, false))
 	_calls.add_child(PaperKit.rule())
 	_calls.add_child(PaperKit.label("Take over in the field", 14, PaperKit.FADED))
-	for squad_id in ["alpha", "bravo"]:
+	for squad_id in SectorSim.squad_ids("friendly"):
 		var leader := SectorSim.get_squad_leader(squad_id)
 		var title: String = SectorSim.squads[squad_id]["name"]
 		_pick("%s squad leader" % title if not leader.is_empty() else "%s: nobody left" % title,

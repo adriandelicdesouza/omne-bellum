@@ -267,9 +267,11 @@ func get_interact_prompt() -> String:
 	match _kind():
 		"truck":
 			if SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS) <= SectorSim.DEPOT_INTERACT_RADIUS_M:
-				return "[R] Load ammunition crates"
+				return "[R] Load ammunition   [Tab] Choose a load"
 			if SectorSim.depot_distance(SectorSim.FORWARD_DEPOT_POS) <= SectorSim.DEPOT_INTERACT_RADIUS_M:
 				return "[R] Unload at the Forward Depot"
+			if int(ent["cargo"].get("shells", 0)) > 0 and SectorSim.supply.distance(SupplySim.SHELL_DUMP, "logi_truck_1") <= SectorSim.DEPOT_INTERACT_RADIUS_M:
+				return "[R] Unload shells at the gun pit"
 			return ""
 		"artillery":
 			return "" # the keys are written on the firing card

@@ -14,10 +14,12 @@ var _cargo: MultiMesh
 var _barrel: Node3D
 var _recoil: float = 0.0
 var _last_pos: Vector3 = Vector3.ZERO
+var _is_truck: bool = true
 
 func _ready() -> void:
 	_body = get_node_or_null(body_path) as Node3D
-	if entity_id == "logi_truck_1":
+	_is_truck = SectorSim.get_entity(entity_id).get("kind", "truck") == "truck"
+	if _is_truck:
 		_build_truck()
 	else:
 		add_to_group("field_gun")
@@ -28,13 +30,15 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	var truck := SectorSim.get_entity(entity_id)
+	if not SectorSim.entities.has(entity_id): # between sectors
+		return
 	# The AI's record turns on the spot at a junction; ease the drawn turn so it reads as steering
 	var ease_turn := 1.0 - exp(-3.0 * delta) if truck.get("controller") == "AI" else 1.0
 	_yaw = lerp_angle(_yaw, float(truck.get("yaw_rad", 0.0)), ease_turn)
 	_follow()
 	if _body != null:
 		_body.global_transform = global_transform.translated_local(Vector3(0.0, 1.0, 0.0))
-	if entity_id == "logi_truck_1":
+	if _is_truck:
 		var moved := (global_position - _last_pos).dot(-global_basis.z)
 		_last_pos = global_position
 		for w in _wheels:
@@ -50,7 +54,7 @@ func _follow() -> void:
 		return
 	var p: Vector3 = ent["pos"]
 	var yaw := _yaw
-	if entity_id == "gun_105mm_1":
+	if not _is_truck:
 		yaw = -deg_to_rad(float(ent["azimuth_deg"]))
 		_barrel.rotation.x = deg_to_rad(float(ent["elevation_mil"]) / Ballistics.MILS_PER_DEG)
 		global_transform = Transform3D(Basis(Vector3.UP, yaw), p)

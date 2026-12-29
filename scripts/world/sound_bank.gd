@@ -102,7 +102,7 @@ func _on_sound_arrived(ev: Dictionary) -> void:
 
 func _on_shell_incoming(shell: Dictionary) -> void:
 	var cam := get_viewport().get_camera_3d()
-	if cam == null or not _streams.has("whistle"):
+	if cam == null or shell["kind"] == "grenade" or not _streams.has("whistle"):
 		return
 	var far := cam.global_position.distance_to(shell["impact_pos"])
 	if far < 170.0:
@@ -183,7 +183,10 @@ func _synthesize_all() -> void:
 		"105mm_muzzle": _boom(rng, 3.2, 900.0, 90.0, 2.2, 1.0),
 		"105mm_impact": _boom(rng, 3.4, 700.0, 70.0, 1.9, 1.3),
 		"81mm_impact": _boom(rng, 2.2, 1100.0, 110.0, 3.0, 1.3),
+		"grenade_impact": _boom(rng, 1.6, 1500.0, 160.0, 4.5, 1.5),
+		"launcher": _boom(rng, 0.7, 1300.0, 240.0, 9.0, 0.8),
 		"distant_artillery": _boom(rng, 3.4, 160.0, 60.0, 1.5, 0.15),
+		"distant_battle": _rattle(rng),
 		"whistle": _whistle(rng)
 	}
 	for kind in booms:
@@ -369,6 +372,16 @@ static func _boom(rng: RandomNumberGenerator, seconds: float, hz_from: float, hz
 		two += a * (one - two)
 		b[i] = tanh(_pressure(t, 0.012) * 2.2 + two * gain * (0.6 + 0.4 * grit) + n * exp(-t * 42.0) * 2.0 * grit)
 	return b
+
+## A whole firefight heard from kilometres away: soft irregular thuds that run into each other.
+static func _rattle(rng: RandomNumberGenerator) -> PackedFloat32Array:
+	var out := _buffer(3.6)
+	var t := 0.1
+	while t < 3.0:
+		var hit := lowpass(_boom(rng, 0.5, 420.0, 120.0, 12.0, 0.6), 500.0)
+		_add_delayed(out, hit, t, rng.randf_range(0.15, 0.6) * sin(PI * t / 3.2))
+		t += rng.randf_range(0.05, 0.34)
+	return out
 
 static func _whistle(rng: RandomNumberGenerator) -> PackedFloat32Array:
 	var b := _buffer(1.8)

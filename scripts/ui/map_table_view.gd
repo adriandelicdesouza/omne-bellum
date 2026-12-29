@@ -16,6 +16,8 @@ const TOOL_HINT: Dictionary = {
 }
 
 var _squad: String = "alpha"
+var _theatre: TheatreMapView
+var _show_theatre: bool = false
 var _tool: Tool = Tool.HOLD
 var _actions: Array[Callable] = []
 var _column: VBoxContainer
@@ -24,7 +26,6 @@ var _drag_from: Vector2 = Vector2.INF
 var _drag_to: Vector2 = Vector2.INF
 var _note: String = ""
 var _refresh_in: float = 0.0
-var _sheet: ImageTexture
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -34,12 +35,14 @@ func _ready() -> void:
 	wood.set_anchors_preset(Control.PRESET_FULL_RECT)
 	wood.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(wood)
-	_sheet = MapSheet.texture()
 	_map = Control.new()
 	_map.draw.connect(_draw_map)
 	_map.gui_input.connect(_on_map_input)
 	_map.mouse_default_cursor_shape = Control.CURSOR_CROSS
 	add_child(_map)
+	_theatre = TheatreMapView.new()
+	_theatre.visible = false
+	add_child(_theatre)
 	var side := PanelContainer.new()
 	side.name = "Orders"
 	side.add_theme_stylebox_override("panel", PaperKit.sheet(PaperKit.PAPER, 16))
@@ -56,6 +59,7 @@ func _ready() -> void:
 		if visible:
 			_note = ""
 			_drag_from = Vector2.INF
+			_show_theatre = false
 			_rebuild())
 	_lay_out()
 
@@ -65,6 +69,8 @@ func _lay_out() -> void:
 	var w := minf(area.size.x, area.size.y * ratio)
 	_map.size = Vector2(w, w / ratio)
 	_map.position = area.position + (area.size - _map.size) * 0.5
+	_theatre.position = area.position
+	_theatre.size = area.size
 
 func _process(delta: float) -> void:
 	if not visible:
@@ -98,7 +104,16 @@ func _rebuild() -> void:
 			_rebuild(), true, is_equal_approx(GameState.time_speed, s)))
 	_column.add_child(speeds)
 	_column.add_child(PaperKit.rule())
-	for id in ["alpha", "bravo"]:
+	_theatre.visible = _show_theatre and SectorSim.theatre != null
+	_map.visible = not _theatre.visible
+	if _theatre.visible:
+		_theatre.fill(_column, _actions)
+		_foot("Back to the sector map")
+		return
+	var ours := SectorSim.squad_ids("friendly")
+	if not ours.has(_squad) and not ours.is_empty():
+		_squad = ours[0]
+	for id in ours:
 		_pick(_squad_line(id), func() -> void:
 			_squad = id
 			_rebuild(), _squad == id)
@@ -113,10 +128,17 @@ func _rebuild() -> void:
 		_rebuild(), SectorSim.standing_order_enabled)
 	_column.add_child(PaperKit.label("Crates: %d at the rear, %d forward." % [GameState.backline_ammo_crates, GameState.forward_ammo_crates], 13, PaperKit.RED if GameState.forward_ammo_crates < 5 else PaperKit.FADED))
 	_column.add_child(PaperKit.label("Replacements left: %d" % int(SectorSim.reserves["friendly"]), 13, PaperKit.FADED))
+	_column.add_child(PaperKit.label(_note if not _note.is_empty() else TOOL_HINT[_tool], 13, PaperKit.BLUE))
+	_foot("Theatre map")
+
+func _foot(other_sheet: String) -> void:
 	var gap := Control.new()
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_column.add_child(gap)
-	_column.add_child(PaperKit.label(_note if not _note.is_empty() else TOOL_HINT[_tool], 13, PaperKit.BLUE))
+	if SectorSim.theatre != null:
+		_pick(other_sheet, func() -> void:
+			_show_theatre = not _show_theatre
+			_rebuild())
 	_column.add_child(PaperKit.pick(0, "Step away [Esc]", func() -> void: GameState.set_mode(GameState.Mode.HQ_ON_FOOT)))
 
 func _squad_line(id: String) -> String:
@@ -179,7 +201,7 @@ func _text(at: Vector2, text: String, px: int, color: Color, centred: bool = tru
 
 func _draw_map() -> void:
 	_map.draw_rect(Rect2(Vector2(5, 7), _map.size), Color(0, 0, 0, 0.4))
-	_map.draw_texture_rect(_sheet, Rect2(Vector2.ZERO, _map.size), false)
+	_map.draw_texture_rect(MapSheet.texture(), Rect2(Vector2.ZERO, _map.size), false)
 	_draw_grid()
 	for site in [[SectorLayout.HQ, "HQ"], [SectorLayout.BACKLINE_DEPOT, "Rear depot"], [SectorLayout.FORWARD_DEPOT, "Forward depot"], [SectorLayout.GUN_PIT, "Battery"]]:
 		var p := _to_px(site[0])
@@ -195,7 +217,7 @@ func _draw_map() -> void:
 			_map.draw_line(p - Vector2(3, 3), p + Vector2(3, 3), Color(PaperKit.INK, 0.6), 1.5)
 			_map.draw_line(p - Vector2(3, -3), p + Vector2(3, -3), Color(PaperKit.INK, 0.6), 1.5)
 	_draw_contacts()
-	for id in ["alpha", "bravo"]:
+	for id in SectorSim.squad_ids("friendly"):
 		_draw_squad(id)
 	if _drag_from != Vector2.INF:
 		var a := _to_px(_drag_from)
@@ -246,7 +268,7 @@ func _draw_contacts() -> void:
 func _draw_squad(id: String) -> void:
 	var squad: Dictionary = SectorSim.squads[id]
 	var rep: Dictionary = SectorSim.squad_reports.get(id, {})
-	var at: Vector2 = rep.get("pos", SectorLayout.ALPHA_START if id == "alpha" else SectorLayout.BRAVO_START)
+	var at: Vector2 = rep.get("pos", SectorLayout.ALPHA_START if SectorSim.squad_ids("friendly").find(id) == 0 else SectorLayout.BRAVO_START)
 	var p := _to_px(at)
 	var pending := SectorSim.get_pending_order(id)
 	var goal: Vector2 = pending["target"] if not pending.is_empty() else squad["target"]

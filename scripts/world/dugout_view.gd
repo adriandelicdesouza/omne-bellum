@@ -29,6 +29,7 @@ func _ready() -> void:
 	_clutter(kit, rng)
 	kit.instance(self, "Interior")
 	_map_sheet()
+	SectorSim.sector_changed.connect(func(_id: String) -> void: _map_material.albedo_texture = MapSheet.texture())
 	_lamp(Vector3(0.0, 2.32, -1.1), 2.6, 7.0)
 	_lamp(Vector3(-3.2, 1.32, -1.60), 0.9, 4.2)
 	_lamp(Vector3(-3.7, 1.28, 3.25), 0.7, 4.0)
@@ -89,6 +90,15 @@ func _clutter(kit: MeshKit, rng: RandomNumberGenerator) -> void:
 	kit.box(Vector3(3.6, 0.38, 2.75), Vector3(0.20, 0.16, 0.02), Color(0.9, 0.35, 0.08, 0.5))
 	for i in range(4):
 		kit.crate(Vector3(1.2 + (i % 2) * 0.8, 0.05 + (i / 2) * 0.36, 3.35), Vector3(0.72, 0.36, 0.42), rng.randf_range(-0.05, 0.05), Color(0.23, 0.24, 0.14, 0.85))
+	# Logistics board: a plank frame with pinned tally sheets
+	kit.box(Vector3(1.15, 1.72, 3.75), Vector3(1.85, 1.12, 0.04), MeshKit.shade(MeshKit.PLANK, 0.55))
+	for y in [1.15, 2.29]:
+		kit.box(Vector3(1.15, y, 3.72), Vector3(1.95, 0.06, 0.05), MeshKit.shade(MeshKit.TIMBER, 0.9))
+	for i in range(8):
+		var at := Vector3(0.47 + (i % 4) * 0.45, 1.45 + (i / 4) * 0.52, 3.722)
+		kit.box(at, Vector3(0.36, 0.44, 0.006), MeshKit.shade(MeshKit.PAPER, rng.randf_range(0.8, 1.0)))
+		for k in range(6):
+			kit.box(at + Vector3(0.0, 0.15 - k * 0.055, -0.005), Vector3(rng.randf_range(0.16, 0.28), 0.008, 0.002), MeshKit.shade(MeshKit.DARK, 1.6))
 	# Coat and helmet on pegs, notices on the wall
 	kit.box(Vector3(-0.8, 1.55, 3.70), Vector3(0.46, 1.0, 0.13), Color(0.19, 0.18, 0.12, 0.97), 0.0, 0.25)
 	kit.ball(Vector3(-0.8, 2.12, 3.66), Vector3(0.15, 0.13, 0.17), MeshKit.OLIVE, 5, 10, 0.0, 95.0)

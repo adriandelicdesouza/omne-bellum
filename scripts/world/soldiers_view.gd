@@ -23,6 +23,9 @@ func _rebuild() -> void:
 	for v in _views.values():
 		v.queue_free()
 	_views.clear()
+	for box in _boxes.values():
+		box.queue_free()
+	_boxes.clear()
 	for ent in SectorSim.entities.values():
 		if ent.get("kind") == "infantry":
 			_add(ent["id"])

@@ -7,11 +7,27 @@ const AREA: Rect2 = Rect2(-420.0, -330.0, 1200.0, 660.0) # metres, x and z
 const PIXELS: Vector2i = Vector2i(1800, 990)
 
 static var _texture: ImageTexture
+static var _painted_id: String = ""
+static var _job: int = -1
+static var _job_image: Image
 
 static func texture() -> ImageTexture:
-	if _texture == null:
-		_texture = ImageTexture.create_from_image(_paint())
+	if _texture == null or _painted_id != SectorLayout.ID:
+		if _job < 0:
+			prepare()
+		WorkerThreadPool.wait_for_task_completion(_job)
+		_job = -1
+		_painted_id = SectorLayout.ID
+		_texture = ImageTexture.create_from_image(_job_image)
 	return _texture
+
+## Starts painting on a worker thread. The terrain must not change until ready() is true.
+static func prepare() -> void:
+	if _job < 0 and _painted_id != SectorLayout.ID:
+		_job = WorkerThreadPool.add_task(func() -> void: _job_image = _paint())
+
+static func ready() -> bool:
+	return _job < 0 or WorkerThreadPool.is_task_completed(_job)
 
 static func to_uv(p: Vector2) -> Vector2:
 	return (p - AREA.position) / AREA.size

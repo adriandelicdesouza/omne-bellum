@@ -82,6 +82,40 @@ static func pick(slot: int, text: String, callback: Callable, enabled: bool = tr
 		b.pressed.connect(callback)
 	return b
 
+## One short entry in a table. Never wraps.
+static func cell(text: String, size: int = 14, color: Color = INK) -> Label:
+	var l := label(text, size, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	return l
+
+## Darkens the room behind a sheet that fills the view.
+static func dim(parent: Control) -> void:
+	var r := ColorRect.new()
+	r.color = Color(0.03, 0.025, 0.02, 0.62)
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(r)
+
+## A sheet of paper at a share of the screen (x, y, width, height from 0 to 1) with a column to fill.
+static func panel(parent: Control, area: Rect2, node_name: String) -> VBoxContainer:
+	var p := PanelContainer.new()
+	p.name = node_name
+	p.anchor_left = area.position.x
+	p.anchor_right = area.end.x
+	p.anchor_top = area.position.y
+	p.anchor_bottom = area.end.y
+	p.add_theme_stylebox_override("panel", sheet(PAPER, 20))
+	parent.add_child(p)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	p.add_child(box)
+	return box
+
+static func empty(box: Container) -> void:
+	for c in box.get_children():
+		box.remove_child(c)
+		c.queue_free()
+
 static func rule() -> HSeparator:
 	var h := HSeparator.new()
 	var s := StyleBoxLine.new()

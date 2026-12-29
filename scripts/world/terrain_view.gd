@@ -27,6 +27,9 @@ func _ready() -> void:
 	SectorSim.trench_updated.connect(_on_trench_updated)
 	SectorSim.crater_added.connect(_on_crater_added)
 	SectorSim.sector_reset.connect(_on_reset)
+	_mark_works()
+
+func _mark_works() -> void:
 	for bp in SectorSim.trenches.values():
 		_on_trench_updated(bp["id"], bp)
 	for crater in SectorSim.craters:
@@ -96,6 +99,7 @@ func _on_reset() -> void:
 	_dug_steps.clear()
 	_mask.fill(Color.BLACK)
 	_mask_tex.update(_mask)
+	_mark_works() # a restored sector comes with its trenches and craters
 
 func _mark(lo: Vector2, hi: Vector2) -> void:
 	for tx in range(floori(lo.x / TILE_M), floori(hi.x / TILE_M) + 1):

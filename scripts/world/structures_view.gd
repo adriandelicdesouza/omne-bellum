@@ -13,6 +13,9 @@ func build() -> void:
 		var kit := MeshKit.new()
 		match String(b["kind"]):
 			"church": _church(kit, b, rng)
+			"compound", "fort": _compound(kit, b, rng)
+			"block": _block(kit, b, rng)
+			"silo": _silo(kit, b, rng)
 			_: _house(kit, b, rng)
 		var c: Vector2 = b["c"]
 		kit.instance(self, String(b["kind"]), Vector3(c.x, _ground_low(b), c.y), deg_to_rad(float(b["yaw"])))
@@ -194,9 +197,125 @@ func _church(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
 		var r := rng.randf_range(0.15, 0.6)
 		kit.box(Vector3(hx + rng.randf_range(0.2, 3.5), r * 0.3, rng.randf_range(-hz, 0.0)), Vector3(r * 1.4, r, r), MeshKit.shade(color, rng.randf_range(0.6, 1.0)), rng.randf() * PI)
 
+## Mud-brick farm: thick blank walls, a flat roof with a parapet and, on a fort, corner towers.
+func _compound(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
+	kit.pattern = MeshKit.Pattern.MASONRY
+	var s: Vector2 = b["s"]
+	var h := float(b["h"]) * (1.35 if b["kind"] == "fort" else 1.0)
+	var broken := clampf((float(b["dmg"]) - 0.35) * 1.2, 0.0, 0.75)
+	var mud := MeshKit.shade(Color(0.47, 0.37, 0.25, 0.97), rng.randf_range(0.85, 1.08))
+	var frame := Color(0.20, 0.15, 0.10, 0.9)
+	var hx := s.x * 0.5
+	var hz := s.y * 0.5
+	for side in [1.0, -1.0]:
+		var openings: Array = [[s.x * 0.5, 1.3, 0.0, 2.1]] if side > 0.0 else [[s.x * 0.3, 0.5, 1.6, 2.2], [s.x * 0.7, 0.5, 1.6, 2.2]]
+		_wall(kit, Vector3(-hx * side, 0.0, hz * side), Vector3(hx * side, 0.0, hz * side), h, mud, openings, broken, rng, frame)
+		_wall(kit, Vector3(hx * side, 0.0, hz * side), Vector3(hx * side, 0.0, -hz * side), h, mud, [[s.y * 0.5, 0.5, 1.6, 2.2]], broken, rng, frame)
+		kit.box(Vector3(0.0, h + 0.25, side * hz), Vector3(s.x + 0.5, 0.6, 0.45), mud, 0.0, 0.1)
+		kit.box(Vector3(side * hx, h + 0.25, 0.0), Vector3(0.45, 0.6, s.y + 0.5), mud, 0.0, 0.1)
+	if broken <= 0.0:
+		kit.box(Vector3(0.0, h - 0.05, 0.0), Vector3(s.x, 0.25, s.y), MeshKit.shade(mud, 0.9))
+		for i in range(int(s.x / 1.1)):
+			kit.tube(Vector3(-hx + 0.6 + i * 1.1, h - 0.3, -hz - 0.35), Vector3(-hx + 0.6 + i * 1.1, h - 0.3, hz + 0.35), 0.09, 0.09, MeshKit.shade(MeshKit.TIMBER, 0.8), 6)
+	else:
+		_rubble(kit, mud, Vector2(hx, hz), float(b["dmg"]), rng)
+	if b["kind"] == "fort":
+		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+			var at: Vector2 = corner * Vector2(hx, hz)
+			kit.tube(Vector3(at.x, -0.3, at.y), Vector3(at.x, h + 2.6, at.y), 2.0, 1.6, mud, 12)
+			for i in range(8):
+				var a := TAU * i / 8.0
+				kit.box(Vector3(at.x + cos(a) * 1.5, h + 2.85, at.y + sin(a) * 1.5), Vector3(0.5, 0.6, 0.35), mud, -a)
+
+## Concrete flats of several floors, with whole bays torn open where they were shelled.
+func _block(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
+	kit.pattern = MeshKit.Pattern.MASONRY
+	var s: Vector2 = b["s"]
+	var h := float(b["h"])
+	var dmg := float(b["dmg"])
+	var hx := s.x * 0.5
+	var hz := s.y * 0.5
+	var concrete := MeshKit.shade(Color(0.42, 0.41, 0.39, 0.93), rng.randf_range(0.75, 1.1))
+	var floors := maxi(2, int(h / 3.1))
+	var floor_h := h / floors
+	var top := floors - (int(dmg * floors * 0.6) if dmg > 0.3 else 0)
+	var bays := maxi(2, int(s.x / 3.2))
+	var bay := s.x / bays
+	_wall(kit, Vector3(-hx, 0, hz), Vector3(hx, 0, hz), floor_h, concrete, [[s.x * 0.5, 1.4, 0.0, 2.3]], 0.0, rng, MeshKit.DARK)
+	_wall(kit, Vector3(hx, 0, -hz), Vector3(-hx, 0, -hz), floor_h, concrete, [[s.x * 0.3, 1.2, 1.0, 2.3], [s.x * 0.7, 1.2, 1.0, 2.3]], 0.0, rng, MeshKit.DARK)
+	for side in [-1.0, 1.0]:
+		kit.box(Vector3(side * hx, floor_h * 0.5, 0.0), Vector3(0.4, floor_h, s.y), concrete)
+	for f in range(1, floors):
+		var y := f * floor_h
+		if f <= top:
+			kit.box(Vector3(0.0, y, 0.0), Vector3(s.x, 0.25, s.y), MeshKit.shade(concrete, 0.8))
+		for side in [-1.0, 1.0]:
+			if f < top or rng.randf() > dmg:
+				kit.box(Vector3(side * hx, y + floor_h * 0.5, 0.0), Vector3(0.35, floor_h, s.y), concrete)
+			for i in range(bays):
+				if f >= top and rng.randf() < 0.75 or rng.randf() < dmg * 0.45:
+					continue # shot away: the floor behind shows
+				var x := -hx + (i + 0.5) * bay
+				kit.box(Vector3(x, y + 0.5, side * hz), Vector3(bay, 1.0, 0.3), concrete)
+				kit.box(Vector3(x, y + floor_h - 0.25, side * hz), Vector3(bay, 0.5, 0.3), concrete)
+				kit.box(Vector3(x - bay * 0.5 + 0.3, y + floor_h * 0.5, side * hz), Vector3(0.6, floor_h, 0.3), concrete)
+				kit.box(Vector3(x + 0.3, y + 1.8, side * (hz - 0.12)), Vector3(bay - 0.6, 1.7, 0.05), Color(0.05, 0.06, 0.07, 0.35))
+	if dmg < 0.35:
+		kit.box(Vector3(0.0, h, 0.0), Vector3(s.x + 0.5, 0.35, s.y + 0.5), MeshKit.shade(concrete, 0.9))
+		kit.box(Vector3(hx * 0.4, h + 1.0, 0.0), Vector3(3.0, 1.9, 2.4), MeshKit.shade(concrete, 0.8))
+	else:
+		_rubble(kit, concrete, Vector2(hx + 2.0, hz + 2.0), dmg, rng)
+
+## Grain store: a row of concrete cylinders with a head house on top.
+func _silo(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
+	kit.pattern = MeshKit.Pattern.MASONRY
+	var s: Vector2 = b["s"]
+	var h := float(b["h"])
+	var grey := MeshKit.shade(Color(0.50, 0.49, 0.45, 0.92), rng.randf_range(0.85, 1.05))
+	var r := s.x * 0.26
+	for ix in [-1.0, 1.0]:
+		for i in range(maxi(2, int(s.y / (r * 2.0)))):
+			var z := -s.y * 0.5 + r + i * r * 2.0
+			kit.tube(Vector3(ix * r, -0.3, z), Vector3(ix * r, h, z), r, r, MeshKit.shade(grey, rng.randf_range(0.92, 1.05)), 18)
+	kit.box(Vector3(0.0, h + 1.4, 0.0), Vector3(s.x * 0.55, 2.8, s.y * 0.96), MeshKit.shade(grey, 0.85))
+	kit.box(Vector3(0.0, 1.8, s.y * 0.5 + 1.6), Vector3(s.x * 0.8, 3.6, 3.4), MeshKit.shade(grey, 0.75))
+	kit.box(Vector3(0.0, 1.3, s.y * 0.5 + 3.32), Vector3(2.4, 2.6, 0.06), MeshKit.DARK)
+
+func _rubble(kit: MeshKit, color: Color, half: Vector2, dmg: float, rng: RandomNumberGenerator) -> void:
+	for _i in range(int(80 * dmg)):
+		var p := Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.5, 1.15) * half
+		var r := rng.randf_range(0.15, 0.7)
+		kit.box(Vector3(p.x, r * 0.3, p.y), Vector3(r * 1.6, r, r * 1.1), MeshKit.shade(color, rng.randf_range(0.6, 1.0)), rng.randf() * PI, 0.2)
+
 # ------------------------------------------------------------------ clutter
 
+## Street furniture for a sector that wasn't laid out by hand: walls along the road, posts, a wreck.
+func _made_clutter(rng: RandomNumberGenerator) -> void:
+	var kit := MeshKit.new()
+	var goal := SectorLayout.VILLAGE
+	var mid := SectorLayout.road_project(goal)
+	for i in range(-4, 6):
+		for side in [-1.0, 1.0]:
+			var p := SectorLayout.road_point(mid + i * 13.0 + rng.randf_range(-3.0, 3.0))
+			var q := SectorLayout.road_point(mid + i * 13.0 + 8.0)
+			var off: Vector2 = (q - p).normalized().orthogonal() * float(side) * 7.4
+			if rng.randf() < 0.5 and SectorSim.terrain.obstacle_at((p + off).x, (p + off).y) == SectorTerrain.Obstacle.NONE and SectorSim.terrain.obstacle_at((q + off).x, (q + off).y) == SectorTerrain.Obstacle.NONE:
+				_stone_wall(kit, p + off, q + off, rng)
+	for off in [-9.0, 9.0, 16.0]:
+		var p := SectorLayout.road_point(mid - 64.0) + Vector2(0.0, off)
+		var g := _y(p)
+		kit.sandbags(Vector3(p.x, g, p.y - 1.8), Vector3(p.x, g, p.y + 1.8), 5, rng)
+		kit.sandbags(Vector3(p.x + 0.3, g, p.y - 1.9), Vector3(p.x + 1.9, g, p.y - 1.9), 4, rng)
+	var w := SectorLayout.road_point(mid - 190.0) + Vector2(0.0, 7.0)
+	kit.push_at(Vector3(w.x, _y(w) - 0.72, w.y), rng.randf_range(0.4, 2.4), 0.06, 0.12)
+	VehicleView.add_truck(kit, true)
+	kit.pop()
+	kit.instance(self, "VillageClutter")
+
 func _village_clutter(rng: RandomNumberGenerator) -> void:
+	if SectorLayout.ID != SectorLayout.NORMANDY["id"]:
+		_made_clutter(rng)
+		return
 	var kit := MeshKit.new()
 	# Low stone walls beside the street
 	for seg in [[Vector2(590, 17), Vector2(598, 17)], [Vector2(612, -4), Vector2(618, -4)], [Vector2(630, -8), Vector2(636, -8)], [Vector2(655, 20), Vector2(662, 19)], [Vector2(678, 12), Vector2(688, 10)], [Vector2(648, -9), Vector2(656, -10)], [Vector2(706, 8), Vector2(722, 5)]]:
