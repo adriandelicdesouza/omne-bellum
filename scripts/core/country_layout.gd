@@ -14,7 +14,7 @@ const TOWN_SIZE: Dictionary = {"capital": 2.2, "railhead": 1.5, "port": 1.5, "re
 ## Neighbouring regions are drawn on the horizon from this alone, without laying them out.
 static func frame(world: WorldMap, col: int, row: int) -> Dictionary:
 	var rng := world.dice("frame/%d/%d" % [col, row])
-	var origin := WorldMap.origin_of(col, row)
+	var origin := world.home(col, row)
 	var best: Dictionary = {}
 	var best_room := -INF
 	for _i in range(TRIES):
@@ -38,13 +38,43 @@ static func frame(world: WorldMap, col: int, row: int) -> Dictionary:
 	return best
 
 static func make(id: String, title: String, country: Dictionary, kind: String = "town") -> Dictionary:
-	var world := WorldMap.of(country["seed"], country["biome"], country["cols"], country["rows"])
+	var world := WorldMap.of(country["seed"], country["biome"], country["cols"], country["rows"], country.get("hex", false))
 	var col: int = country["col"]
 	var row: int = country["row"]
-	var origin := WorldMap.origin_of(col, row)
+	var origin := world.home(col, row)
 	var b: Dictionary = SectorGenerator.BIOMES[world.biome]
 	var f := frame(world, col, row)
 	var rng := world.dice("layout/%d/%d" % [col, row])
+	var out := spine(id, title, country, kind, world, f, rng)
+	if world.hex:
+		TileLayout.fill(world, col, row, f, rng, out)
+		return out
+	var goal: Vector2 = f["goal"]
+	var road: Array[Vector2] = out["main_road"]
+	var mid_x := (float(f["ridge_x"]) + 16.0 + float(f["enemy_x"])) * 0.5
+	var zm := SectorGenerator._road_z(road, mid_x)
+	var crossroad := _cross_road(world, col, row, origin, goal, road, rng)
+	out["side_roads"] = crossroad
+	var town := b.duplicate()
+	town["houses"] = roundi(float(b["houses"]) * float(TOWN_SIZE.get(kind, 1.0)))
+	town["spread"] = 0
+	out["buildings"] = SectorGenerator._buildings(rng, town, road, goal, mid_x, out)
+	_grow_town(rng, town, out, crossroad)
+	out["hamlets"] = _hamlets(world, origin, rng, b, out)
+	out["bridges"] = _bridges(world, origin, [road] + (out["side_roads"] as Array))
+	_clear_wet(world, origin, out)
+	out["woods"] = _woods(world, origin, rng, out)
+	out["orchard"] = [Vector2(mid_x + 22.0, zm + 74.0), 6, 7, 8.5] if rng.randf() < float(b["grove"]) and world.river_distance(origin + Vector2(mid_x + 45.0, zm + 100.0)) > 60.0 else []
+	out["sites"] = _sites(world, origin, out)
+	return out
+
+## What every region needs for its fight, whatever else stands on it: the road from the west border to the
+## east, depots, both lines and the ground between them.
+static func spine(id: String, title: String, country: Dictionary, kind: String, world: WorldMap, f: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var col: int = country["col"]
+	var row: int = country["row"]
+	var origin := world.home(col, row)
+	var b: Dictionary = SectorGenerator.BIOMES[world.biome]
 	var goal: Vector2 = f["goal"]
 	var fz: float = f["fz"]
 	var ridge_x: float = f["ridge_x"]
@@ -86,19 +116,6 @@ static func make(id: String, title: String, country: Dictionary, kind: String = 
 		"front_hedges": SectorGenerator.front_hedges(hx, zh, mid_x, zm, enemy_x, ze),
 		"front_area": Rect2(hx - 142.0, minf(zh, ze) - 215.0, enemy_x - hx + 312.0, absf(zh - ze) + 430.0)
 	}
-	var crossroad := _cross_road(world, col, row, origin, goal, road, rng)
-	out["side_roads"] = crossroad
-	var town := b.duplicate()
-	town["houses"] = roundi(float(b["houses"]) * float(TOWN_SIZE.get(kind, 1.0)))
-	town["spread"] = 0
-	out["buildings"] = SectorGenerator._buildings(rng, town, road, goal, mid_x, out)
-	_grow_town(rng, town, out, crossroad)
-	out["hamlets"] = _hamlets(world, origin, rng, b, out)
-	out["bridges"] = _bridges(world, origin, [road] + (out["side_roads"] as Array))
-	_clear_wet(world, origin, out)
-	out["woods"] = _woods(world, origin, rng, out)
-	out["orchard"] = [Vector2(mid_x + 22.0, zm + 74.0), 6, 7, 8.5] if rng.randf() < float(b["grove"]) and world.river_distance(origin + Vector2(mid_x + 45.0, zm + 100.0)) > 60.0 else []
-	out["sites"] = _sites(world, origin, out)
 	return out
 
 # ------------------------------------------------------------------ roads and bridges
@@ -127,7 +144,7 @@ static func _bridges(world: WorldMap, origin: Vector2, roads: Array) -> Array:
 	var out: Array = []
 	if bool(world.land["dry"]):
 		return out # the road dips through a dry bed
-	var near := world.rivers_in(Rect2(origin - WorldMap.HQ_IN_REGION, Vector2.ONE * WorldMap.REGION_M))
+	var near := world.rivers_in(Rect2(origin - WorldMap.HQ_IN_REGION, Vector2.ONE * WorldMap.REGION_M).grow(400.0 if world.hex else 0.0))
 	for line in roads:
 		var main: bool = is_same(line, roads[0])
 		for r in near:
@@ -219,6 +236,28 @@ static func _hamlets(world: WorldMap, origin: Vector2, rng: RandomNumberGenerato
 	return places
 
 ## Hamlets take their names from the far end of the country's list, which regions never reach.
+## A name for every hexagon, row by row. Only cities and towns have one of their own on the map; fields are
+## called after a farm and road tiles after the crossroads there.
+static func tile_names(world: WorldMap, first: Array) -> Array:
+	var places := world.names(world.cols * world.rows, first)
+	var after := {"urban_ruins": "%s outskirts"}.get(world.biome, "%s farm") as String
+	var out: Array = []
+	var used: Dictionary = {}
+	for row in range(world.rows):
+		for col in range(world.cols):
+			var style := world.style_of(col, row)
+			if style >= WorldMap.Style.TOWN:
+				out.append(places.pop_front())
+				continue
+			var title := ""
+			for farm in _farm_names(world, world.home(col, row)):
+				title = (after if style == WorldMap.Style.FIELD else "%s crossroads") % farm
+				if not used.has(title):
+					break
+			used[title] = true
+			out.append(title)
+	return out
+
 static func _farm_names(world: WorldMap, origin: Vector2) -> Array:
 	var parts: Array = WorldMap.NAME_PARTS[world.biome]
 	var rng := world.dice("farms/%s" % origin)

@@ -303,10 +303,9 @@ const BIOME_WORDS: Array = [
 ]
 
 const COUNTRY_SIZES: Array = [
-	[Vector2i(5, 3), "Small", "15 regions, 20 by 12 km, and three fronts."],
-	[Vector2i(7, 5), "Broad", "35 regions, 28 by 20 km, and five fronts."],
-	[Vector2i(9, 5), "Vast", "45 regions, 36 by 20 km. A long way to the other capital."],
-	[Vector2i(11, 7), "Endless", "77 regions, 44 by 28 km, and seven fronts. For a very long war."]
+	[Vector2i(7, 7), "A province", "49 hexagons, 30 by 25 km, and seven fronts."],
+	[Vector2i(13, 15), "Half a country", "195 hexagons, 54 by 53 km, and fifteen fronts."],
+	[Vector2i(25, 29), "The whole country", "725 hexagons, 100 by 100 km, and 29 fronts. For a very long war."]
 ]
 
 ## [key, title, explanation, choices]. The keys are GameState's own names, except era and biome.
@@ -317,7 +316,7 @@ func _setup_rows() -> Array:
 		["tension", "The front", "How soon the enemy usually stirs. Nobody can tell you when, how many he is, or where.", [
 			[1.2, "Tense", "He may come before you have a second tent up."], [3.0, "Uneasy", "Often a few hours. Sometimes much less."],
 			[6.5, "Sleepy", "Often most of a day. He uses it too."]]],
-		["country", "Size of the country", "Every war gets land of its own: rivers, hills, woods, towns and roads that run on from one region to the next. A region is four kilometres across.", COUNTRY_SIZES],
+		["country", "Size of the country", "Every war gets land of its own: cities, towns, open fields and crossroads, laid out in hexagons four kilometres across, with rivers and roads that run on from one to the next.", COUNTRY_SIZES],
 		["artillery_difficulty", "Artillery", "How much of the gunner's work is yours.", [
 			[0, "Assisted", "Pick a target; the crew lays the gun."], [1, "Standard", "Cranks and a bearing and range card."],
 			[2, "Manual", "Dial mils on the sight from the spotter's corrections."], [3, "Full simulation", "Charges, wind, height and bracketing."]]],
@@ -384,7 +383,7 @@ func _new_page() -> void:
 		var era := EraLoader.current_id()
 		if EraLoader.pack(era).is_empty(): # loaded from a save whose pack is no longer there
 			era = String(EraLoader.choices()[0][0])
-		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false, "tension": 3.0, "country": Vector2i(9, 5), "lift": Deployment.USUAL.duplicate(), "column": Deployment.COLUMNS[1]}
+		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false, "tension": 3.0, "country": Vector2i(25, 29), "lift": Deployment.USUAL.duplicate(), "column": Deployment.COLUMNS[1]}
 		for key in CampaignStore.TOGGLES:
 			_setup[key] = GameState.get(key)
 	_start_page("New campaign", _home)
@@ -465,7 +464,7 @@ func _begin() -> void:
 	EraLoader.use(_setup["era"], _setup["swaps"])
 	for key in CampaignStore.TOGGLES:
 		GameState.set(key, _setup[key])
-	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"], {"opening": "outpost", "tension": _setup["tension"], "country": _setup["country"], "lift": _setup["lift"].duplicate()})
+	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"], {"opening": "outpost", "tension": _setup["tension"], "country": _setup["country"], "hex": true, "lift": _setup["lift"].duplicate()})
 
 func _quit() -> void:
 	if can_save().is_empty():

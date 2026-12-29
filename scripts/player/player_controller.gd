@@ -420,12 +420,12 @@ static func _push_out(p: Vector2, c: Vector2, size: Vector2, yaw: float) -> Vect
 func _keep_out_of_buildings(p: Vector2) -> Vector2:
 	for b in SectorLayout.BUILDINGS:
 		var c: Vector2 = b["c"]
-		if float(b["dmg"]) <= 0.65 and p.distance_squared_to(c) < 400.0:
+		if float(b["dmg"]) <= 0.65 and p.distance_squared_to(c) < 676.0:
 			p = _push_out(p, c, b["s"], deg_to_rad(float(b["yaw"])))
 	for b in SectorSim.base.buildings.values():
 		if Buildings.KINDS[b["kind"]].get("solid", false) and float(b["progress"]) > 0.3 and p.distance_squared_to(b["pos"]) < 400.0:
 			p = _push_out(p, b["pos"], Buildings.KINDS[b["kind"]]["size"] - Vector2(1.0, 1.0), float(b["yaw"]))
-	return p.clamp(Vector2(SectorLayout.MIN_X, SectorLayout.MIN_Z) + Vector2.ONE * 20.0, Vector2(SectorLayout.MIN_X, SectorLayout.MIN_Z) + Vector2.ONE * (SectorLayout.SIZE_M - 20.0))
+	return SectorLayout.keep_inside(p, 20.0)
 
 func _process(delta: float) -> void:
 	_shake = lerpf(_shake, 0.0, 1.0 - exp(-4.5 * delta))

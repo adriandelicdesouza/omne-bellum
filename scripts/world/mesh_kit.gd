@@ -22,6 +22,7 @@ const DARK := Color(0.022, 0.022, 0.025, 0.90)
 enum Pattern { PLAIN, MASONRY, SLATES, GRASSY, BODY }
 
 static var _props: ShaderMaterial
+static var _outdoor_props: ShaderMaterial
 static var _noise: NoiseTexture2D
 
 var _verts := PackedVector3Array()
@@ -47,6 +48,14 @@ static func noise() -> NoiseTexture2D:
 		_noise.generate_mipmaps = true
 		_noise.noise = f
 	return _noise
+
+## The same paint for things that always stand outdoors, of which there may be thousands.
+static func outdoor_material() -> ShaderMaterial:
+	if _outdoor_props == null:
+		_outdoor_props = ShaderMaterial.new()
+		_outdoor_props.shader = load("res://shaders/outdoor_props.gdshader")
+		_outdoor_props.set_shader_parameter("noise_tex", noise())
+	return _outdoor_props
 
 static func material() -> ShaderMaterial:
 	if _props == null:
@@ -296,7 +305,7 @@ func crate(pos: Vector3, size: Vector3, yaw: float = 0.0, color: Color = PLANK) 
 func is_empty() -> bool:
 	return _verts.is_empty()
 
-func commit() -> ArrayMesh:
+func commit(outdoors: bool = false) -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _verts
@@ -318,7 +327,7 @@ func commit() -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	if not _verts.is_empty():
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, format)
-		mesh.surface_set_material(0, material())
+		mesh.surface_set_material(0, outdoor_material() if outdoors else material())
 	return mesh
 
 func instance(parent: Node, node_name: String, pos: Vector3 = Vector3.ZERO, yaw: float = 0.0) -> MeshInstance3D:
