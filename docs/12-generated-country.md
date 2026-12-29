@@ -70,7 +70,7 @@ The camp keeps clear of rivers and the town is always within reach of the guns a
 - The map table shows the middle 3.8 by 2.1 km of a tile, where the fighting is. The hills north and south of it can be walked but are not on the sheet.
 - Neighbouring regions are seen on the horizon but cannot be walked into. Headquarters moves there instead.
 - Loading a tile takes a few seconds, a city longest.
-- Nobody has yet crossed a city by hand or measured its frame rate on a real graphics card. Houses further than 520 m are drawn as plain walls and roofs.
+- Nobody has yet crossed a city by hand or measured its frame rate on a real graphics card. From about 190 m on, houses are drawn a block of 80 m at a time, as plain walls, roofs and windows. In a test view down a city street this cut the picture from 1.34 to 0.89 million triangles and from 864 to 437 draw calls.
 
 ## Assumptions
 Marked `# assumption:` in the code: wading depth and speed, fording depth, river depth, clear-air visibility, ore and oil from regions held, how many cities and towns there are, how dense they are, the shares of crops, what a style is worth to morale, how many men a deep country has, and how fast convoys cross it.

@@ -27,70 +27,156 @@ func build() -> void:
 	SectorSim.sector_reset.connect(_update_stacks)
 	_update_stacks()
 
-func _raise(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
+## Builds it and returns its colours, so that it can be painted the same from far away.
+func _raise(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	match String(b["kind"]):
 		"church": _church(kit, b, rng)
-		"compound", "fort": _compound(kit, b, rng)
-		"block": _block(kit, b, rng)
+		"compound", "fort": return _compound(kit, b, rng)
+		"block": return _block(kit, b, rng)
 		"silo": _silo(kit, b, rng)
-		_: _house(kit, b, rng)
+		_: return _house(kit, b, rng)
+	return {}
 
-const NEAR_M: float = 520.0 # beyond this a house in a town is drawn as plain walls and a roof
+const CELL_M: float = 80.0
+# assumption: chosen by eye and by triangle count. Measured to the middle of a block of houses CELL_M across
+const NEAR_M: float = 190.0
 
-## Hundreds of houses: worked out on all cores, and drawn simply from far away.
+## Hundreds of houses, worked out on all cores. Far away each block of them is one simple mesh, drawn in
+## their place.
 func _build_houses() -> void:
 	var list := SectorLayout.BUILDINGS
 	var meshes: Array[ArrayMesh] = []
 	meshes.resize(list.size())
+	var looks: Array[Dictionary] = []
+	looks.resize(list.size())
 	MeshKit.outdoor_material() # made once, here, before other threads ask for it
 	var work := func(i: int) -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 88 + i
 		var kit := MeshKit.new()
-		_raise(kit, list[i], rng)
+		looks[i] = _raise(kit, list[i], rng)
 		meshes[i] = kit.commit(true)
 	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(work, list.size(), -1, true))
-	var plain := {}
+	var cells := {}
 	for i in range(list.size()):
-		var b := list[i]
-		var c: Vector2 = b["c"]
-		var mi := MeshInstance3D.new()
-		mi.name = String(b["kind"])
-		mi.mesh = meshes[i]
-		mi.position = Vector3(c.x, _ground_low(b), c.y)
-		mi.rotation.y = deg_to_rad(float(b["yaw"]))
-		add_child(mi)
-		if b["kind"] in ["church", "fort", "silo"]:
+		if list[i]["kind"] in ["church", "fort", "silo"]:
+			_stand(list[i], meshes[i]) # landmarks are always drawn whole
 			continue
-		mi.visibility_range_end = NEAR_M
-		var gable: bool = b["kind"] in ["house", "barn"]
-		var broken := float(b["dmg"]) > 0.4
-		var look := "%s/%d/%s" % [b["kind"], i % 4, broken]
-		if not plain.has(look):
-			plain[look] = _plain(String(b["kind"]), gable, broken, 0.82 + 0.07 * (i % 4))
+		var key := Vector2i(((list[i]["c"] as Vector2) / CELL_M).floor())
+		if not cells.has(key):
+			cells[key] = []
+		cells[key].append(i)
+	var blocks: Array = cells.values()
+	var far: Array[ArrayMesh] = []
+	far.resize(blocks.size())
+	var origins: Array[Vector3] = []
+	for key in cells:
+		var mid := (Vector2(key) + Vector2(0.5, 0.5)) * CELL_M
+		origins.append(Vector3(mid.x, _y(mid) - 50.0, mid.y)) # well below, so the shader's damp foot of a wall stays out of it
+	var merge := func(n: int) -> void:
+		var kit := MeshKit.new()
+		for i in blocks[n]:
+			var b: Dictionary = list[i]
+			var c: Vector2 = b["c"]
+			var rng := RandomNumberGenerator.new()
+			rng.seed = i
+			kit.push_at(Vector3(c.x, _ground_low(b), c.y) - origins[n], deg_to_rad(float(b["yaw"])))
+			_simple(kit, b, looks[i], rng)
+			kit.pop()
+		far[n] = kit.commit(true)
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(merge, blocks.size(), -1, true))
+	for n in range(blocks.size()):
 		var away := MeshInstance3D.new()
-		away.name = "Plain"
-		away.mesh = plain[look]
-		away.position = mi.position
-		away.rotation = mi.rotation
-		away.scale = Vector3(b["s"].x, float(b["h"]) * (0.6 if broken else 1.0), b["s"].y)
+		away.name = "Block_%d" % n
+		away.mesh = far[n]
+		away.position = origins[n]
 		away.visibility_range_begin = NEAR_M
-		away.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(away)
+		for i in blocks[n]:
+			var mi := _stand(list[i], meshes[i])
+			mi.visibility_parent = mi.get_path_to(away) # drawn only while the block is not
 
-## A house one metre each way, to be stretched to size.
-func _plain(kind: String, gable: bool, broken: bool, tone: float) -> ArrayMesh:
-	var kit := MeshKit.new()
-	var wall: Color = {"compound": Color(0.47, 0.37, 0.25, 0.97), "block": Color(0.42, 0.41, 0.39, 0.93), "barn": MeshKit.STONE}.get(kind, MeshKit.PLASTER if tone > 0.95 else MeshKit.STONE)
-	kit.box(Vector3(0.0, 0.5, 0.0), Vector3.ONE, MeshKit.shade(wall, tone * (0.7 if broken else 1.0)), 0.0, 0.0)
-	if gable and not broken:
-		kit.push_at(Vector3(0.0, 1.0, 0.0), PI * 0.5)
-		kit.gable(Vector3(1.05, 0.62, 1.04), 0.0, MeshKit.shade(MeshKit.SLATE if kind == "house" else Color(0.23, 0.14, 0.10, 0.85), tone))
-		for z in [-0.5, 0.5]:
-			for turn in [1.0, -1.0]:
-				kit.tri(Vector3(-0.5 * turn, 0.0, z), Vector3(0.0, 0.62, z), Vector3(0.5 * turn, 0.0, z), MeshKit.shade(wall, tone))
-		kit.pop()
-	return kit.commit(true)
+func _stand(b: Dictionary, mesh: ArrayMesh) -> MeshInstance3D:
+	var c: Vector2 = b["c"]
+	var mi := MeshInstance3D.new()
+	mi.name = String(b["kind"])
+	mi.mesh = mesh
+	mi.position = Vector3(c.x, _ground_low(b), c.y)
+	mi.rotation.y = deg_to_rad(float(b["yaw"]))
+	add_child(mi)
+	return mi
+
+## A flat piece of wall or a window on the side of a house that looks along `yaw`, `out` metres from the middle.
+func _pane(kit: MeshKit, yaw: float, out: float, x: float, wide: float, low: float, high: float, color: Color) -> void:
+	kit.push_at(Vector3.ZERO, yaw)
+	var h := wide * 0.5
+	kit.quad(Vector3(x - h, high, out), Vector3(x + h, high, out), Vector3(x + h, low, out), Vector3(x - h, low, out), color)
+	kit.pop()
+
+## The same building in a few dozen triangles: walls, roof and dark windows where the real ones are.
+func _simple(kit: MeshKit, b: Dictionary, look: Dictionary, rng: RandomNumberGenerator) -> void:
+	var s: Vector2 = b["s"]
+	var h := float(b["h"])
+	var wall: Color = look["wall"]
+	var broken: float = look["broken"]
+	var kind := String(b["kind"])
+	var half := s * 0.5 + Vector2(0.21, 0.21)
+	kit.pattern = MeshKit.Pattern.MASONRY
+	var floors := maxi(2, int(h / 3.1))
+	var top := float(look.get("top", floors)) * h / floors if kind == "block" else h + (0.55 if kind == "compound" else 0.0)
+	for side in range(4):
+		var yaw := side * PI * 0.5
+		var wide := s.x if side % 2 == 0 else s.y
+		var out := half.y if side % 2 == 0 else half.x
+		if broken > 0.0 and kind != "block": # a jagged wall, seen from both sides
+			for k in range(4):
+				var high := top * (1.0 - broken * rng.randf() * 0.95)
+				var x := wide * ((k + 0.5) / 4.0 - 0.5)
+				_pane(kit, yaw, out, x, wide / 4.0, 0.0, high, wall)
+				_pane(kit, yaw + PI, -out, -x, wide / 4.0, 0.0, high, MeshKit.shade(wall, 0.8))
+		else:
+			_pane(kit, yaw, out, 0.0, wide + 0.42, 0.0, top, wall)
+		if kind == "block":
+			if side % 2 == 1:
+				continue
+			var bays := maxi(2, int(s.x / 3.2))
+			for f in range(int(look["top"])):
+				for i in range(bays):
+					_pane(kit, yaw, out + 0.03, s.x * ((i + 0.5) / bays - 0.5) + 0.3, s.x / bays - 0.6, f * h / floors + 1.0, (f + 1) * h / floors - 0.5, MeshKit.DARK)
+			continue
+		if kind == "compound":
+			_pane(kit, yaw, out + 0.03, 0.0, 1.3 if side == 0 else 0.5, 0.0 if side == 0 else 1.6, minf(2.2, h * (1.0 - broken)), MeshKit.DARK)
+			continue
+		if kind == "barn":
+			if side == 0:
+				_pane(kit, yaw, out + 0.03, 0.0, 2.6, 0.0, minf(3.1, h * (1.0 - broken)), look["frame"])
+			continue
+		var n := int(s.x / 2.9) if side % 2 == 0 else 1
+		for i in range(n):
+			var x := wide * ((i + 0.5) / n - 0.5)
+			var door := side == 0 and i == n / 2
+			_pane(kit, yaw, out + 0.03, x, 1.0, 0.0 if door else 0.95, 2.15, look["frame"] if door else MeshKit.DARK)
+			if broken <= 0.0 and side % 2 == 0:
+				_pane(kit, yaw, out + 0.03, x, 1.8, 3.3, 4.5, look["frame"])
+				_pane(kit, yaw, out + 0.05, x, 0.9, 3.33, 4.47, MeshKit.DARK)
+	if kind in ["block", "compound"]:
+		if kind == "block" or broken <= 0.0:
+			var y := top if kind == "block" else h + 0.08
+			kit.quad(Vector3(-half.x, y, -half.y), Vector3(half.x, y, -half.y), Vector3(half.x, y, half.y), Vector3(-half.x, y, half.y), MeshKit.shade(wall, 0.9))
+		return
+	if broken > 0.0:
+		return
+	var rise := s.y * 0.42
+	kit.push_at(Vector3(0.0, h, 0.0), PI * 0.5)
+	for z in [-half.x, half.x]:
+		for turn in [1.0, -1.0]:
+			kit.tri(Vector3(-half.y * turn, 0.0, z), Vector3(0.0, rise, z), Vector3(half.y * turn, 0.0, z), wall)
+	kit.pattern = MeshKit.Pattern.SLATES
+	kit.gable(Vector3(s.y, rise, s.x), 0.35, look["roof"])
+	kit.pop()
+	if kind == "house":
+		kit.pattern = MeshKit.Pattern.MASONRY
+		kit.box(Vector3(s.x * 0.36, h + rise * 0.95, 0.0), Vector3(0.75, 1.9, 0.6), MeshKit.shade(MeshKit.STONE, 0.8))
 
 ## Churchyards with their stones, and supply yards with what the army leaves standing about.
 func _yards() -> void:
@@ -184,7 +270,7 @@ func _wall(kit: MeshKit, a: Vector3, b: Vector3, h: float, color: Color, opening
 		x = cx + ow * 0.5
 	kit.pop()
 
-func _house(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
+func _house(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	kit.pattern = MeshKit.Pattern.MASONRY
 	var s: Vector2 = b["s"]
 	var h := float(b["h"])
@@ -252,6 +338,7 @@ func _house(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
 		for _i in range(4):
 			var q := Vector3(rng.randf_range(-hx, hx), 0.3, rng.randf_range(-hz, hz))
 			kit.tube(q, q + Vector3(rng.randf_range(-3, 3), rng.randf_range(0.5, 2.2), rng.randf_range(-2, 2)), 0.11, 0.10, MeshKit.shade(MeshKit.TIMBER, 0.6), 5)
+	return {"wall": color, "roof": roof, "frame": frame, "broken": broken}
 
 func _church(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
 	kit.pattern = MeshKit.Pattern.MASONRY
@@ -299,7 +386,7 @@ func _church(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
 		kit.box(Vector3(hx + rng.randf_range(0.2, 3.5), r * 0.3, rng.randf_range(-hz, 0.0)), Vector3(r * 1.4, r, r), MeshKit.shade(color, rng.randf_range(0.6, 1.0)), rng.randf() * PI)
 
 ## Mud-brick farm: thick blank walls, a flat roof with a parapet and, on a fort, corner towers.
-func _compound(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
+func _compound(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	kit.pattern = MeshKit.Pattern.MASONRY
 	var s: Vector2 = b["s"]
 	var h := float(b["h"]) * (1.35 if b["kind"] == "fort" else 1.0)
@@ -327,9 +414,10 @@ func _compound(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
 			for i in range(8):
 				var a := TAU * i / 8.0
 				kit.box(Vector3(at.x + cos(a) * 1.5, h + 2.85, at.y + sin(a) * 1.5), Vector3(0.5, 0.6, 0.35), mud, -a)
+	return {"wall": mud, "broken": broken}
 
 ## Concrete flats of several floors, with whole bays torn open where they were shelled.
-func _block(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
+func _block(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	kit.pattern = MeshKit.Pattern.MASONRY
 	var s: Vector2 = b["s"]
 	var h := float(b["h"])
@@ -366,6 +454,7 @@ func _block(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
 		kit.box(Vector3(hx * 0.4, h + 1.0, 0.0), Vector3(3.0, 1.9, 2.4), MeshKit.shade(concrete, 0.8))
 	else:
 		_rubble(kit, concrete, Vector2(hx + 2.0, hz + 2.0), dmg, rng)
+	return {"wall": concrete, "broken": 0.0, "top": top}
 
 ## Grain store: a row of concrete cylinders with a head house on top.
 func _silo(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
