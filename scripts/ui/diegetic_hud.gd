@@ -32,6 +32,7 @@ var _card_actions: Array[Callable] = []
 var _board: LogisticsBoardView
 var _journey: JourneyView
 var _folder: CampaignMenu
+var _guide: Orientation
 var _desk: PersonnelDeskView
 var _gun_card: GunCardView
 var _goap_panel: PanelContainer
@@ -58,9 +59,14 @@ func _ready() -> void:
 		if _black.color.a < 0.05:
 			_dip())
 	SectorSim.campaign_started.connect(func() -> void:
+		_guide.begin()
 		SectorSim.theatre.campaign_decided.connect(func(_r: String, _why: String) -> void: _war_over_elsewhere.call_deferred())
 		_after_opening.call_deferred())
 	_folder.controls_wanted.connect(_show_controls)
+	_folder.report_wanted.connect(_show_war_over)
+	_folder.closed.connect(func() -> void:
+		if _war_is_over():
+			_show_war_over())
 	_folder.time_passed.connect(_journey.catch_up)
 	_journey.caught_up.connect(_show_sitrep)
 	SectorSim.people.letter_arrived.connect(func(l: Dictionary) -> void:
@@ -69,6 +75,7 @@ func _ready() -> void:
 	if _player != null:
 		_player.status_feedback.connect(_say)
 		_player.folder_wanted.connect(_folder.open)
+		_player.crates_wanted.connect(_open_crate_menu)
 		_player.body_hit.connect(func(strength: float) -> void: _pain = minf(1.0, _pain + strength))
 	_folder.open()
 
@@ -162,6 +169,9 @@ func _build() -> void:
 	_black_label = _caption(22)
 	_black_label.anchor_top = 0.47
 	_black_label.anchor_bottom = 0.47
+
+	_guide = Orientation.new()
+	add_child(_guide)
 
 	_folder = CampaignMenu.new()
 	add_child(_folder)
@@ -268,6 +278,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_goap_panel.visible = not _goap_panel.visible
 	elif event.is_action_pressed("show_help"):
 		_show_controls()
+	elif event.is_action_pressed("read_orders") and SectorSim.theatre != null:
+		_show_orders()
 	elif event.is_action_pressed("squad_orders"):
 		_toggle_menu()
 
@@ -316,6 +328,19 @@ func _open_cargo_menu(truck: Dictionary) -> void:
 		items.append(["%s (%d here)" % [Stores.LABELS[kind], there] if there > 0 else "%s: none here" % Stores.LABELS[kind], _load_truck.bind(kind), there > 0])
 	_open_menu("Load the truck (%d of %d)" % [int(truck["cargo_crates"]), int(truck["cargo_capacity"])], items)
 
+## What a man on foot can pick up at a dump or off a lorry.
+func _open_crate_menu(from: Dictionary) -> void:
+	var items: Array = []
+	for kind in Stores.KINDS:
+		var there := int(from["stock"].get(kind, 0))
+		items.append(["%s (%d)" % [Stores.LABELS[kind], there] if there > 0 else "%s: none" % Stores.LABELS[kind], _take_crate.bind(kind), there > 0])
+	_open_menu("Take a crate: %s" % from["name"], items)
+
+func _take_crate(kind: String) -> void:
+	_say(SectorSim.supply.take_crate(SectorSim.get_entity(SectorSim.possessed_entity_id), kind))
+	get_tree().call_group("sound_bank", "play_local", "cloth", -6.0)
+	_close_menu()
+
 func _load_truck(kind: String) -> void:
 	_say(SectorSim.transfer_truck_cargo("logi_truck_1", kind))
 	_close_menu()
@@ -359,14 +384,15 @@ func _process(delta: float) -> void:
 	var on_foot := GameState.current_mode in [GameState.Mode.HQ_ON_FOOT, GameState.Mode.FIELD_PERSONA] and not _card.visible and not _folder.visible
 	if _player != null:
 		_player.menu_open = _menu.visible or _folder.visible
-		_prompt.text = _player.get_interact_prompt() if on_foot and not _sleeping else ""
+		_prompt.text = KeyBindings.shown(_player.get_interact_prompt()) if on_foot and not _sleeping else ""
 		_dot.visible = on_foot and ent["kind"] == "infantry" and _player.weapon.aim < 0.3 and not _sleeping
 	_feedback_timer -= delta
 	_feedback.modulate.a = clampf(_feedback_timer, 0.0, 1.0)
+	_guide.tick(_card.visible or _folder.visible or _menu.visible or _sleeping or _journey.busy)
 	_watch_timer -= delta
 	_watch.visible = _watch_timer > 0.0 and on_foot
 	if _watch.visible:
-		_watch_text.text = _pocket_check(ent)
+		_watch_text.text = KeyBindings.shown(_pocket_check(ent))
 	if SectorSim.relocation_ready() and GameState.current_mode == GameState.Mode.HQ_ON_FOOT and not _card.visible and not _sleeping:
 		_journey.start(SectorSim.relocation["to"])
 	_gun_card.tick(delta, on_foot and ent["kind"] == "artillery")
@@ -394,10 +420,13 @@ func _pocket_check(ent: Dictionary) -> String:
 			if not String(ent["squad"]).is_empty():
 				lines.append("%d men on their feet" % SectorSim.get_squad_members(ent["squad"]).size())
 			lines.append("Grid %s, facing %03.0f°" % [SectorLayout.grid_ref(Vector2(ent["pos"].x, ent["pos"].z)), fposmod(-rad_to_deg(float(ent["yaw_rad"])), 360.0)])
+	if not String(ent.get("carrying", "")).is_empty():
+		lines.append("Carrying a crate: %s" % Stores.LABELS[ent["carrying"]].to_lower())
+	lines.append(WarWords.objective())
 	return "\n".join(lines)
 
 func _say(text: String) -> void:
-	_feedback.text = text
+	_feedback.text = KeyBindings.shown(text)
 	_feedback_timer = 4.0
 
 func _on_radio(entry: Dictionary) -> void:
@@ -504,24 +533,39 @@ func _close_card() -> void:
 	if _card_kind == "end":
 		SectorSim.start_new_sector()
 		_show_orders()
-	elif _card_kind == "sitrep" and SectorSim.theatre != null and not SectorSim.theatre.result.is_empty():
+	elif _war_is_over():
 		_show_war_over()
 
+func _war_is_over() -> bool:
+	return SectorSim.theatre != null and not SectorSim.theatre.result.is_empty()
+
+## Read on arrival in a sector, and again whenever the player takes it out with [O].
 func _show_orders() -> void:
+	if not (GameState.current_mode in [GameState.Mode.HQ_ON_FOOT, GameState.Mode.FIELD_PERSONA]):
+		return
 	_open_card("orders")
 	_card_box.add_child(PaperKit.heading("Operation order", 24))
 	_card_box.add_child(PaperKit.label(GameState.get_formatted_clock(), 13, PaperKit.FADED))
 	_card_box.add_child(PaperKit.rule())
-	_card_box.add_child(PaperKit.label("Take %s, at the east end of the road. Clear it and hold it. Do not let them reach this dugout." % SectorLayout.VILLAGE_NAME, 16))
+	_card_box.add_child(PaperKit.label("Take %s, at the east end of the road. Get three men in, clear it, and hold it for ten minutes. Do not let them reach headquarters." % SectorLayout.VILLAGE_NAME, 16))
+	if SectorSim.objective_phase() != "TAKE":
+		_card_box.add_child(PaperKit.label(WarWords.objective(), 15, PaperKit.RED))
 	var names: PackedStringArray = []
+	var strengths: PackedStringArray = []
 	for id in SectorSim.squad_ids("friendly"):
 		names.append(SectorSim.squads[id]["name"])
-	_card_box.add_child(PaperKit.label("%s hold the line on the ridge, %.0f m east. Two enemy squads face them. Expect them to probe us within minutes." % [" and ".join(names), snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
+		strengths.append(WarWords.squad(id))
+	if SectorSim.squad_reports.is_empty():
+		_card_box.add_child(PaperKit.label("%s hold the line on the ridge, %.0f m east. Two enemy squads face them. Expect them to probe us within minutes." % [" and ".join(names), snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
+	else:
+		_card_box.add_child(PaperKit.label(". ".join(strengths) + ".", 15))
 	if SectorSim.theatre != null:
-		_card_box.add_child(PaperKit.label("This is one of three fronts. The war is won when their capital falls, and lost when ours does.", 15))
-	_card_box.add_child(PaperKit.label("Map table: order squads, sketch trenches, call artillery, run the other fronts.\nRadio desk: answer calls, or take over a squad leader, the truck or the howitzer.\nLogistics board: what goes forward. Personnel desk: letters and the roll.\nBunk: sleep and let time pass.", 14))
-	_card_box.add_child(PaperKit.label("The Forward Depot has %d crates. When it runs dry, the line stops shooting." % GameState.forward_ammo_crates, 14, PaperKit.RED))
-	_card_box.add_child(PaperKit.label("[F] Put it down      [F1] Controls", 13, PaperKit.FADED))
+		_card_box.add_child(PaperKit.label("The war is won when %s, their capital, falls, or when their army has no men and no heart left. It is lost the same way. %s" % [SectorSim.theatre.sectors[TheatreSim.sector_id(TheatreSim.COLS - 1, TheatreSim.CAPITAL_ROW)]["name"], WarWords.ground()], 15))
+		for id in SectorSim.theatre.contested_ids():
+			if id != SectorSim.theatre.active_id:
+				_card_box.add_child(PaperKit.label(WarWords.front(id) + ".", 14))
+	_card_box.add_child(PaperKit.label("The Forward Depot has %d crates of ammunition. When it runs dry, the line stops shooting.%s" % [GameState.forward_ammo_crates, "" if SectorSim.supply.enabled else " No supply runs are ordered."], 14, PaperKit.RED if GameState.forward_ammo_crates < 15 else PaperKit.INK))
+	_card_box.add_child(PaperKit.label("[F] Put it down      [O] Read it again      [F1] Controls", 13, PaperKit.FADED))
 
 ## D6: opens after time away, before anything else can be touched.
 func _show_sitrep(report: Dictionary) -> void:
@@ -537,7 +581,9 @@ func _show_controls() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 14)
-	for row in [["WASD", "Move"], ["Shift", "Sprint"], ["C / Z", "Crouch / prone"], ["Q / E", "Lean"], ["Left mouse", "Fire"], ["Right mouse", "Aim"], ["R", "Reload, load"], ["F", "Use, dig, treat"], ["B", "Bandage"], ["N", "Tourniquet"], ["G", "Smoke"], ["Tab", "Squad orders"], ["T", "Watch and kit"], ["V", "Third person"], ["H", "Return to HQ"], ["F3", "AI plans"], ["Esc", "Step away, menu"], ["Alt", "Look around"]]:
+	var rows: Array = KeyBindings.LIST.map(func(r: Array) -> Array: return [KeyBindings.name_of(r[0]), r[1]])
+	rows.append_array([["Left mouse", "Fire"], ["Right mouse", "Aim"], ["Space", "Fire the howitzer"], ["Esc", "Step away, menu"], ["F3", "AI plans"]])
+	for row in rows:
 		var k := PaperKit.label(row[0], 14, PaperKit.RED)
 		k.autowrap_mode = TextServer.AUTOWRAP_OFF
 		grid.add_child(k)
@@ -564,9 +610,10 @@ func _on_decided(result: String, reason: String) -> void:
 	if not th.result.is_empty():
 		_show_war_over()
 		return
+	_card_box.add_child(PaperKit.label(WarWords.ground(), 15))
 	_card_box.add_child(PaperKit.label("The front has moved. Where should headquarters go?" if result == "victory" else "We have to get out. Where should headquarters go?", 15))
 	for id in th.contested_ids():
-		_card_pick("%s, %s" % [th.sectors[id]["name"], ["the northern front", "the main road", "the southern front"][int(th.sectors[id]["row"])]], func() -> void:
+		_card_pick(WarWords.front(id), func() -> void:
 			_card.visible = false
 			_journey.start(id))
 
@@ -590,8 +637,14 @@ func _show_war_over() -> void:
 	_card_box.add_child(PaperKit.label(GameState.get_formatted_clock(), 13, PaperKit.FADED))
 	_card_box.add_child(PaperKit.rule())
 	_card_box.add_child(PaperKit.label(th.reason, 17))
-	for entry in th.chronicle.slice(-9):
+	for line in WarWords.totals():
+		_card_box.add_child(PaperKit.label(line, 15))
+	_card_box.add_child(PaperKit.rule())
+	for entry in th.chronicle.slice(-7):
 		_card_box.add_child(PaperKit.label("%s  %s" % [entry["clock"], entry["text"]], 13, PaperKit.FADED))
+	_card_pick("Begin a new war", func() -> void:
+		_card.visible = false
+		_folder.open(true))
 	_card_pick("Open the campaign folder", func() -> void:
 		_card.visible = false
 		_folder.open())

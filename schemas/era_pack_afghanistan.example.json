@@ -168,5 +168,35 @@
     "home_towns": ["Cedar Flats", "East Harmon", "Ridgeway", "Twin Oaks", "San Isidro", "Fort Lowell", "Maple Bend", "Coldwater"],
     "trades": ["warehouse worker", "mechanic", "college student", "paramedic", "roofer", "barista", "security guard", "farm worker"]
   },
-  "environment_tags": ["mountain_valley", "dry_riverbed", "outposts"]
+  "environment_tags": ["mountain_valley", "dry_riverbed", "outposts"],
+  "assumptions": {
+    "weapons.m4_carbine.muzzle_velocity_mps": "Source: 880 m/s with M855 ball, https://en.wikipedia.org/wiki/M4_carbine",
+    "weapons.m4_carbine.magazine_rounds": "Source: 30-round magazine, https://en.wikipedia.org/wiki/M4_carbine",
+    "weapons.m249.muzzle_velocity_mps": "Source: 915 m/s, https://en.wikipedia.org/wiki/M249_Squad_Automatic_Weapon",
+    "weapons.m249.magazine_rounds": "Source: 200-round box, US Army FM 3-22.68 chapter 1, https://www.globalsecurity.org/military/library/policy/army/fm/3-22-68/c01.htm",
+    "weapons.akm.muzzle_velocity_mps": "Source: 715 m/s, https://en.wikipedia.org/wiki/AKM",
+    "weapons.akm.magazine_rounds": "Source: 10, 20 or 30-round magazines, https://en.wikipedia.org/wiki/AKM",
+    "weapons.pkm.muzzle_velocity_mps": "Source: 825 m/s, https://en.wikipedia.org/wiki/PK_machine_gun",
+    "weapons.pkm.magazine_rounds": "Source: belts of 100, 200 or 250 rounds, https://en.wikipedia.org/wiki/PK_machine_gun",
+    "launcher.speed_mps": "Source: M203, 76 m/s, https://inetres.com/gp/military/infantry/grenade/M203.html",
+    "launcher.max_range_m": "Source: M203, 350 m effective against an area, https://inetres.com/gp/military/infantry/grenade/M203.html",
+    "comms.base_latency_sec": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "comms.jamming_susceptibility": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "logistics.interdiction_risk": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "logistics.road_bombs": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "trench_modifiers.thermal_signature_weight": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "doctrine_weights": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.carried_rounds": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.cycle_sec": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.reload_sec": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.ai_interval_sec": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.burst": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.dispersion_mrad": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.damage": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "launcher": "Estimate or tuning value. No source recorded.",
+    "artillery.scale": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "air": "Estimate or tuning value, fitted to a sector a few hundred metres deep. No source recorded.",
+    "armor": "Estimate or tuning value. No source recorded.",
+    "look": "Colours matched by eye."
+  }
 }

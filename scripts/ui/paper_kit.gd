@@ -42,7 +42,7 @@ static func sheet(color: Color = PAPER, pad: int = 18) -> StyleBoxFlat:
 
 static func label(text: String, size: int = 14, color: Color = INK, font: Font = null) -> Label:
 	var l := Label.new()
-	l.text = text
+	l.text = KeyBindings.shown(text)
 	l.add_theme_font_override("font", font if font != null else typewriter())
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
@@ -53,10 +53,17 @@ static func label(text: String, size: int = 14, color: Color = INK, font: Font =
 static func heading(text: String, size: int = 20) -> Label:
 	return label(text, size, INK, serif())
 
+## Lets a long choice run onto a second line instead of pushing its sheet wider.
+static func wrapped(b: Button) -> Button:
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return b
+
 ## Pick-list entry: a line of type with its number key, underlined when chosen.
 static func pick(slot: int, text: String, callback: Callable, enabled: bool = true, chosen: bool = false) -> Button:
 	var b := Button.new()
-	b.text = "%d  %s" % [slot, text] if slot > 0 else text
+	# Desk sheets are written again twice a second. Waiting for the release would lose a click whenever that falls in between.
+	b.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	b.text = "%d  %s" % [slot, text] if slot > 0 else KeyBindings.shown(text)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = Control.FOCUS_NONE
 	b.clip_text = false

@@ -143,6 +143,7 @@ func _test_era_page(t: SceneTree) -> void:
 	_done(t, menu)
 
 func _test_long_lists(t: SceneTree) -> void:
+	t.check(PaperKit.pick(1, "x", func() -> void: pass).action_mode == BaseButton.ACTION_MODE_BUTTON_PRESS, "a choice counts on the press, so a sheet rewritten in mid-click can't lose it")
 	var menu := _menu(t)
 	var rows: Array = range(12).map(func(i: int) -> Array: return [i, "Era number %d" % i, ""])
 	var got: Array = []

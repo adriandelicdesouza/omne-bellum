@@ -154,5 +154,30 @@
     "home_towns": ["Verkhova", "Lisne", "Zelenyi Hai", "Port Azurny", "Kamyana", "Stara Rika", "Novyi Brid", "Sosnivka"],
     "trades": ["programmer", "welder", "taxi driver", "electrician", "history teacher", "farmer", "delivery driver", "sound engineer", "builder", "student"]
   },
-  "environment_tags": ["steppe", "urban_ruins", "treeline"]
+  "environment_tags": ["steppe", "urban_ruins", "treeline"],
+  "assumptions": {
+    "weapons.ak74m.muzzle_velocity_mps": "Source: 880-900 m/s for the AK-74 family, https://en.wikipedia.org/wiki/AK-74",
+    "weapons.ak74m.magazine_rounds": "Source: 30-round magazine, https://en.wikipedia.org/wiki/AK-74",
+    "weapons.m4_mod.muzzle_velocity_mps": "Source: 880 m/s with M855 ball, https://en.wikipedia.org/wiki/M4_carbine",
+    "weapons.m4_mod.magazine_rounds": "Source: 30-round magazine, https://en.wikipedia.org/wiki/M4_carbine",
+    "weapons.pkm.muzzle_velocity_mps": "Source: 825 m/s, https://en.wikipedia.org/wiki/PK_machine_gun",
+    "weapons.pkm.magazine_rounds": "Source: belts of 100, 200 or 250 rounds, https://en.wikipedia.org/wiki/PK_machine_gun",
+    "comms.base_latency_sec": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "comms.jamming_susceptibility": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "logistics.interdiction_risk": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "trench_modifiers.thermal_signature_weight": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "doctrine_weights": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.carried_rounds": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.cycle_sec": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.reload_sec": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.ai_interval_sec": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.burst": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.dispersion_mrad": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.damage": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "launcher": "Estimate or tuning value. No source recorded.",
+    "artillery.scale": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "air": "Estimate or tuning value, fitted to a sector a few hundred metres deep. No source recorded.",
+    "armor": "Estimate or tuning value. No source recorded.",
+    "look": "Colours matched by eye."
+  }
 }

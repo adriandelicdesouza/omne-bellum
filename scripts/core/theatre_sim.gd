@@ -23,6 +23,8 @@ const COUNTER_ATTACK_SEC: float = 5760.0 # a side driven out of a whole row come
 const CONVOY_CRATES: int = 20
 const CAPITAL_ROW: int = 1
 const RESERVE_LEVEL: int = 8
+const BROKEN_MORALE: float = 0.2 # assumption: below this an army gives up even with men still in the line
+const PRIORITY_RESERVES: int = 4 # assumption: how many more men wait behind the front that comes first
 # assumption: production and manpower, set so that three quiet fronts are kept supplied and three
 # busy ones are not
 const MINE_ORE: float = 4.0
@@ -31,6 +33,13 @@ const WELL_OIL: float = 4.0
 const FACTORY_CRATES: int = 5
 const START_MANPOWER: float = 150.0
 const RECRUITS_PER_FLOW: float = 0.3
+# assumption: a country gives its last recruits over the third and fourth day, so no war lasts for ever
+const RECRUITS_THIN_SEC: float = 48.0 * 240.0 # 48 h on the clock
+const RECRUITS_END_SEC: float = 96.0 * 240.0
+const SPENT_PER_FLOW: float = 0.8 # assumption: men the depots lose to sickness and other duties once nobody replaces them
+const SAVE_MEN_BELOW: float = 30.0 # assumption: with fewer recruits waiting the enemy stops trying his luck
+const HEART_PER_FLOW: float = 0.004 # assumption: from steady to broken in about a day
+const HEART_PER_SECTOR: float = 0.05 # assumption: what a sector gained or lost does to an army's resolve
 const SECTOR_KINDS: Array = [ # by row, west to east
 	["mine", "town", "town", "town", "mine"],
 	["capital", "railhead", "town", "railhead", "capital"],
@@ -68,6 +77,8 @@ var time: float = 0.0
 var cautious: bool = false # offline catch-up: nobody starts anything (D6)
 var squad_numbers: Dictionary = {}
 var lost_rows: Dictionary = {} # row -> when its last sector fell
+var priority: Dictionary = {"friendly": "", "enemy": ""} # the front each side feeds first
+var tally: Dictionary = {} # what the war has cost and moved so far, for the last report
 var _next_convoy: int = 1
 var _t2_accum: float = 0.0
 var _flow_accum: float = 0.0
@@ -77,6 +88,10 @@ var _news: Array[Dictionary] = []
 
 func _init(owner_sim: Node) -> void:
 	sim = owner_sim
+
+## Adds to the war's running totals. Keys are free: a save from before one existed starts it at 0.
+func count(what: String, n: int = 1) -> void:
+	tally[what] = int(tally.get(what, 0)) + n
 
 static func sector_id(col: int, row: int) -> String:
 	return "c%dr%d" % [col, row]
@@ -113,6 +128,7 @@ func open(new_seed: int, new_biome: String) -> void:
 	SectorLayout.use(layout_of(active_id))
 	GameState.reset_stocks()
 	sim.reset_vertical_slice_state()
+	sim.infantry.rng.seed = campaign_seed * 131 + 1944 # or every war's first battle would go the same way
 	for row in [0, 2]:
 		var rec: Dictionary = sectors[sector_id(2, row)]
 		var snap := _blank_contest()
@@ -188,6 +204,8 @@ func _tick_battles(dt: float) -> void:
 			continue
 		var rec: Dictionary = sectors[id]
 		var out := TacticalSim.tick(rec["state"], dt, ctx)
+		for side in TacticalSim.SIDES:
+			count("%s_losses" % side, int(out["lost"][side]))
 		for ent in out.get("dead", []):
 			soldier_died.emit(ent, rec["name"])
 		_prune_dead(rec["state"])
@@ -233,6 +251,7 @@ func _prune_dead(snap: Dictionary) -> void:
 func _plan() -> void:
 	if cautious:
 		return
+	_choose_enemy_priority()
 	for id in contested_ids():
 		if id == active_id:
 			continue
@@ -245,13 +264,49 @@ func _plan() -> void:
 			var stock: Dictionary = snap["front"] if side == "friendly" else snap["enemy_forward"]
 			var seems := int(t2["estimate"][side])
 			# The enemy looks for a weak spot, and now and then tries his luck without one
-			var wants: bool = orders[id] == "ATTACK" if side == "friendly" else (own >= seems * 1.2 or rng.randf() < 0.03)
+			var wants: bool = orders[id] == "ATTACK" if side == "friendly" else (own >= seems * 1.2 or (not saves_men("enemy") and rng.randf() < 0.03))
 			if wants and own >= 8 and int(stock["small_arms"]) >= 5:
 				TacticalSim.order_attack(snap, side)
 				if side == "friendly":
 					report("%s" % sectors[id]["name"], "We are going in at %s." % sectors[id]["name"], "SITREP")
 				else:
 					report("%s" % sectors[id]["name"], "Enemy attacking at %s." % sectors[id]["name"], "URGENT")
+
+## The front that gets men and convoys before the others. Choosing it again spreads them evenly.
+func set_priority(side: String, id: String) -> void:
+	priority[side] = "" if priority[side] == id else id
+	changed.emit()
+
+func has_priority(side: String, id: String) -> bool:
+	return not id.is_empty() and priority[side] == id
+
+## The enemy feeds the front where he believes he is weakest, judged by his own counts (D12).
+func _choose_enemy_priority() -> void:
+	var worst := 1.0
+	var chosen := ""
+	for id in contested_ids():
+		if id == active_id: # what he makes of the live sector is in his delayed reports
+			var strength := 0
+			for squad_id in sim.squad_ids("enemy"):
+				strength += int(sim.squad_reports.get(squad_id, {}).get("strength", InfantrySim.SQUAD_SIZE))
+			if strength / 12.0 < worst:
+				worst = strength / 12.0
+				chosen = id
+			continue
+		var snap: Dictionary = sectors[id]["state"]
+		var ratio := TacticalSim.fit_men(snap, "enemy").size() / maxf(1.0, float(snap["tier2"]["estimate"]["enemy"]))
+		if ratio < worst:
+			worst = ratio
+			chosen = id
+	priority["enemy"] = chosen
+
+## The contested sectors in the order a side feeds them.
+func _feeding_order(side: String) -> Array[String]:
+	var out := contested_ids()
+	if out.has(priority[side]):
+		out.erase(priority[side])
+		out.push_front(priority[side])
+	return out
 
 func set_order(id: String, order: String) -> void:
 	orders[id] = order
@@ -269,6 +324,7 @@ func capture(id: String, side: String) -> void:
 	var old: Dictionary = sim.capture_state() if id == active_id else rec["state"]
 	rec["owner"] = side
 	orders[id] = "HOLD"
+	count("sectors_won" if side == "friendly" else "sectors_lost")
 	morale[side] = minf(1.0, float(morale[side]) + 0.08)
 	morale[loser] = maxf(0.0, float(morale[loser]) - 0.10)
 	for ent in old["entities"].values():
@@ -448,6 +504,8 @@ func arrive(wanted: String, group: Dictionary) -> String:
 	var orders_kept: Dictionary = sim.supply.policy
 	var running: bool = sim.supply.enabled
 	sim.restore_state(snap)
+	if not snap.get("infantry", {}).has("rng_state"): # never fought in full before
+		sim.infantry.rng.seed = rng.randi()
 	sim.supply.policy = orders_kept # standing orders belong to the commander, not to the ground
 	sim.supply.enabled = running
 	sim.settle_after_move()
@@ -483,22 +541,49 @@ func _flow() -> void:
 		if int(yard["fuel"]) < 40:
 			yard["fuel"] = int(yard["fuel"]) + barrels
 			ind["oil"] = float(ind["oil"]) - barrels * 2.0
-		manpower[side] = float(manpower[side]) + RECRUITS_PER_FLOW
+		manpower[side] = float(manpower[side]) + RECRUITS_PER_FLOW * recruiting()
+		if time >= RECRUITS_END_SEC:
+			manpower[side] = maxf(0.0, float(manpower[side]) - SPENT_PER_FLOW)
 		_send_men(side)
 		_send_convoys(side)
-		morale[side] = move_toward(float(morale[side]), 0.7, 0.002)
+		morale[side] = move_toward(float(morale[side]), will_to_fight(side), HEART_PER_FLOW)
+	for at in [RECRUITS_THIN_SEC, RECRUITS_END_SEC]:
+		if time >= at and time < at + FLOW_SEC:
+			report("Division", "Fewer recruits are coming in, for them as well as for us." if at == RECRUITS_THIN_SEC else "There are no more recruits. The men in the depots are the last, on both sides.", "SITREP")
 	_check_exhaustion()
 	if not cautious:
 		_counter_attacks()
 	changed.emit()
 
+## Where an army's spirits settle. With depots full of men that is 0.7; as the last recruits go to the
+## front it sinks, and an army with nobody left to send loses heart within about a day (D7). Ground
+## counts too: the side that has been driven back gives up first, so sitting still doesn't win a war.
+## assumption: the level, and that 40 waiting recruits are enough for people to feel safe
+func will_to_fight(side: String) -> float:
+	return clampf(lerpf(0.15, 0.7, clampf(float(manpower[side]) / 40.0, 0.0, 1.0)) + HEART_PER_SECTOR * ground_gained(side), 0.0, 1.0)
+
+## Sectors taken from the other side since the war began, less those lost. Contested ones count half.
+func ground_gained(side: String) -> float:
+	var net := 0
+	for rec in sectors.values():
+		net += int(rec["owner"] == side) - int(rec["owner"] == TacticalSim.other(side))
+	return net * 0.5
+
+## An army short of recruits only attacks where it is clearly stronger.
+func saves_men(side: String) -> bool:
+	return float(manpower[side]) < SAVE_MEN_BELOW
+
+## Share of the usual recruits that still come forward.
+func recruiting() -> float:
+	return 1.0 - clampf((time - RECRUITS_THIN_SEC) / (RECRUITS_END_SEC - RECRUITS_THIN_SEC), 0.0, 1.0)
+
 func _reserves_of(id: String) -> Dictionary:
 	return sim.reserves if id == active_id else sectors[id]["state"]["reserves"]
 
 func _send_men(side: String) -> void:
-	for id in contested_ids():
+	for id in _feeding_order(side):
 		var reserves := _reserves_of(id)
-		if int(reserves[side]) < RESERVE_LEVEL and float(manpower[side]) >= 1.0:
+		if int(reserves[side]) < RESERVE_LEVEL + (PRIORITY_RESERVES if has_priority(side, id) else 0) and float(manpower[side]) >= 1.0:
 			manpower[side] = float(manpower[side]) - 1.0
 			reserves[side] = int(reserves[side]) + 1
 
@@ -521,16 +606,21 @@ func inbound(id: String, side: String) -> Dictionary:
 
 func _send_convoys(side: String) -> void:
 	var yard: Dictionary = industry[side]["yard"]
-	for id in contested_ids():
+	for id in _feeding_order(side):
 		var on_the_way := 0
 		for c in convoys:
 			if c["side"] == side and c["to"] == id:
 				on_the_way += 1
-		if on_the_way >= 2:
+		if on_the_way >= (3 if has_priority(side, id) else 2):
 			continue
 		var have := rear_stock(id, side).duplicate()
 		Stores.add(have, inbound(id, side))
-		var load := Stores.plan_load(have, REAR_POLICY, yard, CONVOY_CRATES)
+		var wanted := REAR_POLICY
+		if has_priority(side, id):
+			wanted = {}
+			for kind in REAR_POLICY:
+				wanted[kind] = Vector2i((REAR_POLICY[kind] as Vector2i) * 1.5)
+		var load := Stores.plan_load(have, wanted, yard, CONVOY_CRATES)
 		if Stores.total(load) < 8:
 			continue
 		for kind in load:
@@ -611,14 +701,16 @@ func _convoy_arrives(c: Dictionary) -> void:
 
 ## D7: a side that has no men left to send and no will to go on gives up the war.
 func _check_exhaustion() -> void:
-	for side in TacticalSim.SIDES:
+	var order: Array = TacticalSim.SIDES.duplicate()
+	order.sort_custom(func(a: String, b: String) -> bool: return float(morale[a]) < float(morale[b])) # the weaker heart gives up first
+	for side in order:
 		if float(manpower[side]) >= 1.0 or float(morale[side]) > 0.45:
 			continue
 		var left := 0
 		for id in contested_ids():
 			left += int(_reserves_of(id)[side])
 			left += sim.count_fit(side) if id == active_id else TacticalSim.fit_men(sectors[id]["state"], side).size()
-		if left <= 8:
+		if left <= 8 or float(morale[side]) <= BROKEN_MORALE:
 			_finish("defeat" if side == "friendly" else "victory", "%s army has no men left to send and no will to go on." % ("Our" if side == "friendly" else "The enemy"))
 			return
 
@@ -658,7 +750,7 @@ func all_entity_ids() -> Array[String]:
 
 const SAVED: Array[String] = [
 	"campaign_seed", "biome", "sectors", "front_col", "active_id", "convoys", "industry", "manpower", "morale", "orders",
-	"chronicle", "result", "reason", "time", "lost_rows", "squad_numbers", "_next_convoy", "_t2_accum", "_flow_accum", "_plan_accum", "_news"
+	"chronicle", "result", "reason", "time", "lost_rows", "squad_numbers", "priority", "tally", "_next_convoy", "_t2_accum", "_flow_accum", "_plan_accum", "_news"
 ]
 
 func capture_theatre() -> Dictionary:

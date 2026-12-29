@@ -312,7 +312,7 @@ static func list() -> Array[Dictionary]:
 		for row in _rows(file.get("tables", {}), "meta"):
 			meta[row["key"]] = row["value"]
 		out.append({
-			"slot": slot, "title": meta.get("title", "Unreadable save"), "clock": meta.get("clock", ""), "era": meta.get("era", ""),
+			"slot": slot, "title": meta.get("title", "Unreadable save"), "clock": meta.get("clock", ""), "era": meta.get("era", ""), "result": meta.get("result", ""),
 			"saved_utc": int(meta.get("saved_utc", "0")), "error": file["error"]
 		})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["saved_utc"]) > int(b["saved_utc"]))

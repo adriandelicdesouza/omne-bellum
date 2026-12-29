@@ -16,7 +16,7 @@ var _ambient_timer: float = 4.0
 func _process(frame_delta: float) -> void:
 	# Sound travels on the simulation's clock, so it waits while the Map Table is paused (D4).
 	var delta := frame_delta * GameState.time_speed
-	if delta <= 0.0:
+	if delta <= 0.0 or SectorSim.stands_still():
 		return
 	# With a theatre around it the sector hears its real neighbours; on its own it gets a stand-in rumble
 	_ambient_timer -= delta
@@ -36,6 +36,10 @@ func _process(frame_delta: float) -> void:
 		else:
 			remaining.append(ev)
 	_pending_events = remaining
+
+func _ready() -> void:
+	# Sounds still on their way belong to the ground they were made on, not to the next one
+	SectorSim.sector_changed.connect(func(_id: String) -> void: _pending_events.clear())
 
 func set_listener_position(pos: Vector3) -> void:
 	_listener_position = pos

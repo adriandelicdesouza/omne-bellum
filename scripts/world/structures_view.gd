@@ -411,11 +411,9 @@ func _depot(at: Vector2, capacity: int, rng: RandomNumberGenerator, big: bool) -
 		kit.box(Vector3(-w * 0.35 + i * w * 0.35, 0.07, 0.0), Vector3(w * 0.30, 0.14, 3.6), MeshKit.shade(MeshKit.PLANK, 0.7))
 	kit.instance(self, "Depot", Vector3(at.x, _y(at), at.y))
 	# Ammunition crates, one per crate actually in stock
-	var crate := MeshKit.new()
-	crate.crate(Vector3.ZERO, Vector3(0.82, 0.36, 0.46), 0.0, Color(0.25, 0.25, 0.15, 0.85))
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = crate.commit()
+	mm.mesh = crate_mesh()
 	mm.instance_count = capacity
 	for i in range(capacity):
 		var layer := i % 4
@@ -427,6 +425,12 @@ func _depot(at: Vector2, capacity: int, rng: RandomNumberGenerator, big: bool) -
 	node.multimesh = mm
 	add_child(node)
 	_crate_stacks["backline" if big else "forward"] = mm
+
+## The same box in the dumps and in a man's arms.
+static func crate_mesh() -> Mesh:
+	var crate := MeshKit.new()
+	crate.crate(Vector3.ZERO, Vector3(0.82, 0.36, 0.46), 0.0, Color(0.25, 0.25, 0.15, 0.85))
+	return crate.commit()
 
 func _update_stacks() -> void:
 	_crate_stacks["backline"].visible_instance_count = clampi(GameState.backline_ammo_crates, 0, 60)

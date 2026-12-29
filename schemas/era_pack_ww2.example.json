@@ -56,5 +56,22 @@
       "damage": 70
     }
   },
-  "environment_tags": ["europe_farmland", "hedgerow", "mud_roads"]
+  "environment_tags": ["europe_farmland", "hedgerow", "mud_roads"],
+  "assumptions": {
+    "weapons.bolt_rifle.muzzle_velocity_mps": "Source: Karabiner 98k, 760 m/s, https://en.wikipedia.org/wiki/Karabiner_98k",
+    "weapons.bolt_rifle.magazine_rounds": "Source: Karabiner 98k, 5 rounds, https://en.wikipedia.org/wiki/Karabiner_98k",
+    "weapons.lmg_bipod.muzzle_velocity_mps": "Close to a source, not equal to it: M1918A2 BAR, 855 m/s, https://old.weaponsystems.net/weaponsystem/AA06%20-%20BAR.html",
+    "weapons.lmg_bipod.magazine_rounds": "Source: M1918 BAR, 20 rounds, https://inetres.com/gp/military/infantry/rifle/M1918.html",
+    "comms.base_latency_sec": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "comms.jamming_susceptibility": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "trench_modifiers.thermal_signature_weight": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "doctrine_weights": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.carried_rounds": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.cycle_sec": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.reload_sec": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.ai_interval_sec": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.burst": "Tuning value for this game, chosen by play and simulation. Not a real-world figure.",
+    "weapons.*.dispersion_mrad": "Estimate from general knowledge of this kind of weapon. No source recorded.",
+    "weapons.*.damage": "Tuning value for this game, chosen by play and simulation. Not a real-world figure."
+  }
 }

@@ -33,6 +33,8 @@ You live inside an active, persistent war with **no disembodied god-eye camera**
 ## War Victory & Defeat Conditions
 **Dynamic Theater Control + Exhaustion:** A campaign ends when either side loses its **theater capital/HQ stronghold**, **OR** collapses from **manpower and morale exhaustion** (unable to sustain frontline regiments).
 
+No war lasts for ever. From the third day both sides get fewer recruits, and after the fourth none, while sickness and other duties empty the depots. An army with nobody left to send loses heart within about a day, sooner if it has lost ground. An army short of men only attacks where it is clearly stronger (`TheatreSim.recruiting`, `will_to_fight`). These are tuning values, the same for both sides.
+
 ## Edge-Case Interactions
 - **Persistence ON + Permadeath ON:** HQ and Commander persona enter a safe "hold/bunker" posture while offline. Offline catch-up can damage defenses and drain supplies, creating an urgent sitrep—but **cannot** kill the player's Commander offscreen.
 - **Persistence OFF + Human Layer ON:** Letters and fatigue updates fire on in-game day boundaries during Map/Sleep fast-forward.

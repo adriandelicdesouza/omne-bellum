@@ -102,7 +102,7 @@ func tick(delta: float, shown: bool) -> void:
 	_refresh_in -= delta
 	if _refresh_in <= 0.0:
 		_refresh_in = 0.1
-		_text.text = _card(SectorSim.get_entity(GUN_ID))
+		_text.text = KeyBindings.shown(_card(SectorSim.get_entity(GUN_ID)))
 		_board.queue_redraw()
 
 func _card(gun: Dictionary) -> String:

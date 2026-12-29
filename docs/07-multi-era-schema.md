@@ -69,8 +69,12 @@ Everything marked optional has a fallback, so packs written for an earlier versi
 | `armor` | Optional. One light vehicle a side, tracked or wheeled. |
 | `look` | Optional. Colours of cloth and helmet for each side, and `helmet_shape`: `brim`, `flared`, `modern` or `cap`. |
 | `people` | Optional. First names, home towns and trades for the men on the roll. |
+| `assumptions` | Optional. Which numbers have no cited source, and why each was chosen. `*` stands for any name, and a path covers everything below it. The game ignores it. |
 
 These required fields describe an era but change nothing in the game yet: `comms.supports_field_phone`, `comms.supports_runners`, `logistics.primary_transport`, `logistics.interdiction_threat`, `logistics.recommended_cache_dispersion` and `environment_tags`.
+
+## Where the numbers come from
+Each pack's `assumptions` says of every number where it comes from. Muzzle velocities, magazine sizes and the 40 mm grenade's speed and range name the page they were checked against; most of those pages are reference sites, not original manuals. Everything else is marked as an estimate or a tuning value. `tools/check_schemas.py` refuses a shipped pack with an unmarked number (D8). A more exact entry goes above a general one. When you find a source, name it in that entry, and never cite a page you have not read.
 
 ## Limits
 - Each side has one armoured vehicle in the sector being fought in full. It cannot be crewed by the player, and there are no tanks.

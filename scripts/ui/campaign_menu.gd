@@ -6,6 +6,7 @@ extends Control
 
 signal closed()
 signal controls_wanted()
+signal report_wanted() # the war is over: read its last report again
 signal time_passed(hours: float) # a save was opened with offline persistence on (D6)
 
 const AUTOSAVE_SEC: float = 300.0
@@ -21,6 +22,8 @@ var _setup_open: String = ""
 var _autosave_timer: float = 0.0
 var _said: String = ""
 var _quit_anyway: bool = false
+var _waiting_key: String = "" # action whose next key press is its new key
+var _key_sheet: int = 0
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -54,6 +57,9 @@ func _process(delta: float) -> void:
 static func running() -> bool:
 	return SectorSim.theatre != null
 
+static func war_over() -> bool:
+	return running() and not SectorSim.theatre.result.is_empty()
+
 static func can_save() -> String:
 	if not running():
 		return "There is no campaign to save."
@@ -61,12 +67,16 @@ static func can_save() -> String:
 
 # ------------------------------------------------------------------ opening and closing
 
-func open() -> void:
+func open(new_war: bool = false) -> void:
 	visible = true
 	get_tree().paused = not running()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_said = ""
-	_home()
+	_waiting_key = ""
+	if new_war:
+		_new_page()
+	else:
+		_home()
 
 func close() -> void:
 	visible = false
@@ -77,6 +87,12 @@ func close() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not visible:
+		return
+	if not _waiting_key.is_empty():
+		if event is InputEventKey and event.pressed and not event.echo:
+			_take_key(event)
+		if event is InputEventKey:
+			get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("exit_station"):
 		if _back.is_valid():
@@ -111,9 +127,15 @@ func _footer(text: String) -> void:
 # ------------------------------------------------------------------ pages
 
 func _home() -> void:
-	var on := running()
+	var over := war_over()
+	var on := running() and not over
 	_start_page("Omne Bellum", close if on else Callable())
-	if on:
+	if over:
+		_box.add_child(PaperKit.label("The war is %s." % ("won" if SectorSim.theatre.result == "victory" else "lost"), 14, PaperKit.FADED))
+		_pick(_box, "Read the last report", func() -> void:
+			visible = false
+			report_wanted.emit())
+	elif on:
 		_box.add_child(PaperKit.label("%s, %s. The war doesn't stop while this folder is open." % [_place(), GameState.get_formatted_clock()], 14, PaperKit.FADED))
 		_pick(_box, "Save", _save_page)
 	else:
@@ -128,6 +150,7 @@ func _home() -> void:
 		_pick(_box, "Controls", func() -> void:
 			close()
 			controls_wanted.emit())
+	_pick(_box, "Credits", _credits_page)
 	_pick(_box, "Save and quit" if on else "Quit", _quit)
 	_footer("Back to the war [Esc]")
 
@@ -137,7 +160,7 @@ func _place() -> String:
 
 static func _first_good(saves: Array[Dictionary]) -> Dictionary:
 	for s in saves:
-		if String(s["error"]).is_empty():
+		if String(s["error"]).is_empty() and String(s["result"]).is_empty():
 			return s
 	return {}
 
@@ -146,7 +169,7 @@ static func _describe(s: Dictionary) -> String:
 	if not String(s["error"]).is_empty():
 		return "%s: can't be read" % slot
 	var bias := int(Time.get_time_zone_from_system()["bias"]) * 60
-	return "%s: %s, %s\n   %s. Saved %s" % [slot, s["title"], s["clock"], s["era"], Time.get_datetime_string_from_unix_time(int(s["saved_utc"]) + bias, true).left(16)]
+	return "%s: %s%s, %s\n   %s. Saved %s" % [slot, {"victory": "war won, ", "defeat": "war lost, "}.get(s["result"], ""), s["title"], s["clock"], s["era"], Time.get_datetime_string_from_unix_time(int(s["saved_utc"]) + bias, true).left(16)]
 
 func _load_page() -> void:
 	_start_page("Load", _home)
@@ -192,7 +215,10 @@ func _settings_page() -> void:
 	var rows: Array = [
 		["volume", "Sound", UserSettings.STEPS["volume"].map(func(v: float) -> Array: return [v, "Silent" if v == 0.0 else "%.0f %%" % (v * 100.0)])],
 		["mouse", "Mouse speed", [[0.4, "Very slow"], [0.7, "Slow"], [1.0, "Normal"], [1.4, "Fast"], [2.0, "Very fast"]]],
-		["fullscreen", "Full screen", ON_OFF], ["shake", "Camera shake from blasts", ON_OFF]
+		["invert", "Mouse up looks down", ON_OFF],
+		["fov", "Field of view", UserSettings.STEPS["fov"].map(func(v: float) -> Array: return [v, "%.0f°" % v])],
+		["fullscreen", "Full screen", ON_OFF], ["shake", "Camera shake from blasts", ON_OFF],
+		["guide", "Notes for a first campaign", ON_OFF]
 	]
 	for row in rows:
 		_pick(_box, "%s: %s" % [row[1], _word(row[2], UserSettings.values[row[0]])], func() -> void:
@@ -201,6 +227,43 @@ func _settings_page() -> void:
 				UserSettings.put(row[0], v)
 				UserSettings.apply()
 				_settings_page()))
+	_pick(_box, "Change the keys", _keys_page)
+	_footer("Back [Esc]")
+
+## Every action with its key. Picking one waits for the next key press.
+func _keys_page() -> void:
+	_start_page("Keys", _settings_page)
+	const ROOM: int = 7
+	var sheets := ceili(KeyBindings.LIST.size() / float(ROOM))
+	_key_sheet = posmod(_key_sheet, sheets)
+	for row in KeyBindings.LIST.slice(_key_sheet * ROOM, (_key_sheet + 1) * ROOM):
+		_pick(_box, "%s: %s" % [row[1], "press a key…" if _waiting_key == row[0] else KeyBindings.name_of(row[0])], func() -> void:
+			_waiting_key = row[0]
+			_keys_page(), true, _waiting_key == row[0])
+	_pick(_box, "More keys (sheet %d of %d)" % [_key_sheet + 1, sheets], func() -> void:
+		_key_sheet += 1
+		_keys_page())
+	_pick(_box, "Put every key back", func() -> void:
+		UserSettings.keys.clear()
+		UserSettings.store()
+		KeyBindings.apply(UserSettings.keys)
+		_keys_page())
+	_box.add_child(PaperKit.label("If a key is already in use, the two trade places. The mouse buttons, Esc and the number keys can't be moved.", 13, PaperKit.FADED))
+	_footer("Back [Esc]")
+
+func _take_key(event: InputEventKey) -> void:
+	var action := _waiting_key
+	_waiting_key = ""
+	if event.keycode != KEY_ESCAPE:
+		var code: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+		_said = KeyBindings.move(UserSettings.keys, action, code)
+		if _said.is_empty():
+			UserSettings.store()
+	_keys_page()
+
+func _credits_page() -> void:
+	_start_page("Credits", _home)
+	Credits.fill(_box)
 	_footer("Back [Esc]")
 
 static func _word(choices: Array, value: Variant) -> String:

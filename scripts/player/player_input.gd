@@ -6,6 +6,7 @@ extends RefCounted
 const EXTRA_KEYS: Dictionary = {
 	"freelook": KEY_ALT,
 	"tourniquet": KEY_N,
+	"read_orders": KEY_O,
 }
 
 static func register() -> void:

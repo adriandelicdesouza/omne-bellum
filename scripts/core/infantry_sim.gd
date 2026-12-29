@@ -19,6 +19,9 @@ const CACHE_RUNNER_SEC: float = 40.0
 const REPLACEMENT_SEC: float = 150.0
 const STATUS_REPORT_SEC: float = 15.0
 const SQUAD_SIZE: int = 6
+const SETTLED_SEC: float = 90.0 # assumption: time to scrape a hole and clear a loophole behind cover
+const SETTLED_SHARE: float = 0.25 # assumption: share of what still shows that this hides, set by simulated attacks
+const SETTLED_MOST: float = 0.7 # above this men stand up to fire, as in a trench (GoapAgent)
 const START_MORALE: float = 0.75 # assumption: at this level a man fights exactly as the base numbers say
 
 const NAMES: Array[String] = [
@@ -32,7 +35,8 @@ const BLANK_SOLDIER: Dictionary = {
 	"suppression": 0.0, "fatigue": 0.1, "morale": START_MORALE, "stance": 1, "cover": 0.0, "moving": false,
 	"weapon": "bolt_rifle", "mag": 5, "rounds": 60, "cooldown": 1.0, "last_shot_sec": -999.0, "visible": [],
 	"spot_timer": 0.5, "fire_target": "", "activity": {}, "kills": 0, "order": "HOLD", "yaw_rad": 0.0,
-	"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": 7.0 * 3600.0, "saved": 0, "medals": []
+	"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": 7.0 * 3600.0, "saved": 0, "medals": [], "carrying": "",
+	"still_sec": SETTLED_SEC # men who begin a battle in a position have prepared it
 }
 
 var sim: Node
@@ -90,7 +94,7 @@ func make_soldier(id: String, squad_id: String, faction: String, role: String, l
 		"cooldown": rng.randf_range(0.5, 3.0), "last_shot_sec": -999.0,
 		"visible": [], "spot_timer": rng.randf(), "fire_target": "", "activity": {},
 		"kills": 0, "order": "HOLD", "order_target": pos,
-		"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": GameState.sim_seconds, "saved": 0, "medals": []
+		"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": GameState.sim_seconds, "saved": 0, "medals": [], "carrying": "", "still_sec": SETTLED_SEC
 	}
 
 func ground_pos(p: Vector2) -> Vector3:
@@ -200,12 +204,20 @@ func tick_cover_and_spotting(dt: float) -> void:
 			continue
 		ent["spot_timer"] = 1.0
 		var pos: Vector3 = ent["pos"]
-		ent["cover"] = sim.terrain.cover_at(Vector2(pos.x, pos.z), threat_direction(ent))
+		ent["cover"] = settled_cover(ent, sim.terrain.cover_at(Vector2(pos.x, pos.z), threat_direction(ent)))
 		if ent["moving"] or float(ent["suppression"]) > 0.1:
 			ent["fatigue"] = clampf(float(ent["fatigue"]) + 0.0003, 0.0, 1.0)
 		else:
 			ent["fatigue"] = maxf(float(ent["weary"]), float(ent["fatigue"]) - 0.0004)
 		ent["visible"] = _look(ent, visibility)
+
+## Men who have stayed behind cover for a while have improved it. Called once a second for each man, on
+## both sides alike, so an attacker needs shells, smoke or numbers and not only courage.
+static func settled_cover(ent: Dictionary, cover: float) -> float:
+	ent["still_sec"] = 0.0 if ent["moving"] else minf(SETTLED_SEC, float(ent["still_sec"]) + 1.0)
+	if cover <= 0.0 or float(ent["still_sec"]) < SETTLED_SEC:
+		return cover
+	return maxf(cover, minf(SETTLED_MOST, cover + (1.0 - cover) * SETTLED_SHARE))
 
 func _look(ent: Dictionary, visibility: float) -> Array:
 	var seen: Array = []
@@ -426,6 +438,8 @@ func _go_down(ent: Dictionary, dead: bool, cause: String = "") -> void:
 	ent["fire_target"] = ""
 	ent["activity"] = {}
 	ent["moving"] = false
+	if ent["faction"] == "friendly":
+		sim.supply.hand_back(ent)
 	if dead:
 		_die(ent, cause)
 	else:
