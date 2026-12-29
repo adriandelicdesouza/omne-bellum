@@ -75,6 +75,7 @@ func _build_ground() -> void:
 	add_child(country)
 	country.build()
 	LandLook.dress(MeshKit.material())
+	LandLook.dress(MeshKit.outdoor_material())
 	_let_snow_settle(structures)
 	_let_snow_settle(country)
 
@@ -125,8 +126,9 @@ func _on_weather_changed(wind: float, wetness: float) -> void:
 	terrain_view.set_wetness(wetness)
 	vegetation.set_weather(wind, wetness)
 	country.set_weather(wind, wetness)
-	MeshKit.material().set_shader_parameter("wetness", wetness)
-	LandLook.season(MeshKit.material())
+	for mat in [MeshKit.material(), MeshKit.outdoor_material()]:
+		mat.set_shader_parameter("wetness", wetness)
+		LandLook.season(mat)
 
 static func _let_snow_settle(root: Node) -> void:
 	for node in root.find_children("*", "GeometryInstance3D", true, false):

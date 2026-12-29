@@ -14,11 +14,17 @@ var _note: String = ""
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_map = Control.new()
+	_map.clip_contents = true
 	_map.draw.connect(_draw_map)
 	_map.gui_input.connect(_on_click)
 	add_child(_map)
 	resized.connect(func() -> void: _map.size = size)
 
+const ZOOM_MOST: float = 7.0
+const TOWN_NAMES_FROM: float = 1.9 # closer than this the towns are named as well as the cities
+
+var _zoom: float = 1.0 # a country of hexagons is looked at whole or from close by
+var _corner: Vector2 = Vector2.ZERO # top left of what is seen, as a share of the sheet
 var squad: String = "" # the one chosen on the sector map
 
 ## Fills the map table's order sheet with the choices for the chosen sector.
@@ -31,7 +37,7 @@ func fill(box: VBoxContainer, actions: Array[Callable]) -> void:
 		_chosen = th.active_id
 	var rec: Dictionary = th.sectors[_chosen]
 	_box.add_child(PaperKit.heading(rec["name"], 18))
-	_box.add_child(PaperKit.label("%s. %s" % [TheatreSim.KIND_LABELS[rec["kind"]], {"friendly": "In our hands.", "enemy": "Held by the enemy.", "contested": "On the front line."}[rec["owner"]]], 13))
+	_box.add_child(PaperKit.label("%s. %s" % [th.kind_words(rec), {"friendly": "In our hands.", "enemy": "Held by the enemy.", "contested": "On the front line."}[rec["owner"]]], 13))
 	if rec["owner"] == "contested":
 		if _chosen == th.active_id:
 			_box.add_child(PaperKit.label("Headquarters is here.", 13, PaperKit.BLUE))
@@ -114,6 +120,10 @@ func _cell(col: int, row: int) -> Rect2:
 ## The country keeps its proportions on the sheet.
 func _country_rect(th: TheatreSim) -> Rect2:
 	var room := size * 0.965
+	if th.hex:
+		var land := _world().size
+		var sheet := land * minf(room.x / land.x, room.y / land.y) * _zoom
+		return Rect2((size - sheet / _zoom) * 0.5 * (1.0 if _zoom <= 1.0 else 0.0) - _corner * sheet, sheet)
 	var part := minf(room.x / th.cols, room.y / th.rows)
 	var whole := Vector2(th.cols, th.rows) * part
 	return Rect2((size - whole) * 0.5, whole)
@@ -125,13 +135,61 @@ func _place(rec: Dictionary, spot: Vector2 = Vector2.INF) -> Vector2:
 		return r.get_center()
 	if spot == Vector2.INF:
 		spot = CountryLayout.frame(_world(), rec["col"], rec["row"])["goal"]
+	if SectorSim.theatre.hex:
+		return _on_sheet(_world().home(rec["col"], rec["row"]) + spot)
 	return r.position + (WorldMap.HQ_IN_REGION + spot) / WorldMap.REGION_M * r.size
+
+## A spot in the country, in world metres, on the sheet of a country of hexagons, and the other way round.
+func _on_sheet(p: Vector2) -> Vector2:
+	var whole := _country_rect(SectorSim.theatre)
+	return whole.position + p / _world().size * whole.size
+
+func _in_country(px: Vector2) -> Vector2:
+	var whole := _country_rect(SectorSim.theatre)
+	return (px - whole.position) / whole.size * _world().size
+
+func tile_at(px: Vector2) -> String:
+	var world := _world()
+	var p := _in_country(px)
+	var row := world.row_at(p.y)
+	for r in [row, row - 1, row + 1]:
+		var col := floori((p.x - world.left_of(r)) / WorldMap.REGION_M)
+		if world.has_tile(Vector2i(col, r)) and WorldMap.inside_hex(p - world.centre(col, r)) >= 0.0:
+			return TheatreSim.sector_id(col, r)
+	return ""
+
+## Zooms with the place under the pointer staying where it is.
+func zoom_to(z: float, px: Vector2) -> void:
+	var under := _in_country(px) / _world().size
+	_zoom = clampf(z, 1.0, ZOOM_MOST)
+	_corner = Vector2.ZERO
+	if _zoom > 1.0:
+		var sheet := _country_rect(SectorSim.theatre).size
+		_slide_to(under - px / sheet)
+	_map.queue_redraw()
+
+func _slide_to(corner: Vector2) -> void:
+	var most := Vector2.ONE - size / _country_rect(SectorSim.theatre).size
+	for axis in range(2): # a sheet narrower than the table stays in the middle of it
+		_corner[axis] = clampf(corner[axis], 0.0, most[axis]) if most[axis] > 0.0 else most[axis] * 0.5
+	_map.queue_redraw()
 
 func _world() -> WorldMap:
 	var th := SectorSim.theatre
-	return WorldMap.of(th.campaign_seed, th.biome, th.cols, th.rows)
+	return WorldMap.of(th.campaign_seed, th.biome, th.cols, th.rows, th.hex)
 
 func _on_click(event: InputEvent) -> void:
+	if SectorSim.theatre != null and SectorSim.theatre.hex:
+		if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			zoom_to(_zoom * (1.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8), event.position)
+		elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_MIDDLE and _zoom > 1.0:
+			_slide_to(_corner - event.relative / _country_rect(SectorSim.theatre).size)
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not tile_at(event.position).is_empty():
+			_chosen = tile_at(event.position)
+			_note = ""
+			SectorSim.theatre.changed.emit()
+			picked.emit()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		for rec in SectorSim.theatre.sectors.values():
 			if _cell(rec["col"], rec["row"]).has_point(event.position):
@@ -170,6 +228,9 @@ func _draw_map() -> void:
 	if th == null:
 		return
 	_map.draw_rect(Rect2(Vector2.ZERO, size), PaperKit.PAPER.lightened(0.05))
+	if th.hex:
+		_draw_hexagons(th)
+		return
 	if th.generated:
 		_draw_country_map(th)
 		return
@@ -227,6 +288,85 @@ func _draw_country_map(th: TheatreSim) -> void:
 			_text(hq + Vector2(0.0, 4.0), "HQ", 11, PaperKit.BLUE)
 	_draw_convoys(th)
 
+## A country of hexagons. Only cities and towns have their names on the sheet; the order sheet tells what a
+## field or a crossroads is called once it is picked.
+func _draw_hexagons(th: TheatreSim) -> void:
+	var world := _world()
+	var whole := _country_rect(th)
+	var scale := whole.size.x / world.size.x
+	var sheet := CountrySheet.texture(world)
+	if sheet != null:
+		_map.draw_texture_rect(sheet, whole, false)
+	var shape := WorldMap.corners()
+	for k in range(shape.size()):
+		shape[k] *= scale
+	var seen := Rect2(Vector2.ZERO, size).grow(WorldMap.HEX_SIDE_M * scale)
+	for rec in th.sectors.values():
+		var c := _on_sheet(world.centre(rec["col"], rec["row"]))
+		if not seen.has_point(c):
+			continue
+		var tile := Transform2D(0.0, c) * shape
+		if rec["owner"] != "contested":
+			_map.draw_colored_polygon(tile, Color(PaperKit.BLUE if rec["owner"] == "friendly" else PaperKit.RED, 0.15))
+		_map.draw_polyline(tile.slice(0, 4), Color(PaperKit.INK, 0.26), 1.0, true) # the others belong to its neighbours
+	_draw_long_front(th, scale)
+	for rec in th.sectors.values():
+		var at := _place(rec)
+		if not seen.has_point(at):
+			continue
+		var tone: Color = {"friendly": PaperKit.BLUE, "enemy": PaperKit.RED, "contested": PaperKit.INK}[rec["owner"]]
+		var style := world.style_of(rec["col"], rec["row"])
+		if rec["id"] == _chosen:
+			var ring := Transform2D(0.0, _on_sheet(world.centre(rec["col"], rec["row"]))) * shape
+			ring.append(ring[0])
+			_map.draw_polyline(ring, tone, 3.0, true)
+		if th.orders.get(rec["id"], "HOLD") == "ATTACK" and rec["owner"] == "contested" and rec["id"] != th.active_id:
+			_arrow(at + Vector2(-WorldMap.REGION_M * 0.22 * scale, 0.0))
+		if rec["kind"] == "capital":
+			_map.draw_circle(at, 5.0, PaperKit.INK)
+			_map.draw_circle(at, 2.5, PaperKit.PAPER)
+		if style == WorldMap.Style.CITY or (style == WorldMap.Style.TOWN and _zoom >= TOWN_NAMES_FROM):
+			var px := 12 if style == WorldMap.Style.CITY else 11
+			_label(at + Vector2(0.0, -8.0 - minf(12.0, 500.0 * scale)), rec["name"], px, tone)
+			if _zoom >= TOWN_NAMES_FROM and rec["kind"] != "town":
+				_label(at + Vector2(0.0, 18.0 + minf(12.0, 500.0 * scale)), "Capital" if rec["kind"] == "capital" else TheatreSim.KIND_LABELS[rec["kind"]], 10, PaperKit.INK)
+	_draw_convoys(th)
+	if th.sectors.has(th.active_id): # last, so no name hides it
+		var hq := _place(th.sectors[th.active_id], Vector2.ZERO) - Vector2(8.0, 0.0)
+		_map.draw_rect(Rect2(hq + Vector2(-12.0, -7.0), Vector2(24.0, 14.0)), PaperKit.PAPER)
+		_map.draw_rect(Rect2(hq + Vector2(-12.0, -7.0), Vector2(24.0, 14.0)), PaperKit.BLUE, false, 2.0)
+		_text(hq + Vector2(0.0, 4.0), "HQ", 11, PaperKit.BLUE)
+
+func _arrow(at: Vector2) -> void:
+	_map.draw_line(at + Vector2(-12.0, 0.0), at, PaperKit.BLUE, 2.5, true)
+	_map.draw_polyline(PackedVector2Array([at + Vector2(-6.0, -5.0), at, at + Vector2(-6.0, 5.0)]), PaperKit.BLUE, 2.5, true)
+
+## One line from the north of the country to the south, through every row's battle as last reported.
+func _draw_long_front(th: TheatreSim, scale: float) -> void:
+	var world := _world()
+	var line: Array = []
+	for row in range(th.rows):
+		var col := clampi(th.front_col[row], 0, th.cols - 1)
+		var rec: Dictionary = th.sectors[TheatreSim.sector_id(col, row)]
+		var x := world.centre(col, row).x
+		if rec["owner"] == "contested":
+			x = world.home(col, row).x + float(CountryLayout.frame(world, col, row)["goal"].x) - 220.0 + _front_of(rec) * 240.0
+		else: # nobody fights here any more: it runs along the edge of the last tile
+			x += WorldMap.REGION_M * (0.5 if rec["owner"] == "friendly" else -0.5)
+		for k in [-0.3, 0.3]:
+			line.append(Vector2(x, world.centre(0, row).y + float(k) * WorldMap.HEX_ROW_M))
+	line = TileLayout._bend(line)
+	for side in [[-2.0, PaperKit.BLUE], [2.0, PaperKit.RED]]:
+		var points := PackedVector2Array()
+		for p in line:
+			points.append(_on_sheet(p) + Vector2(side[0], 0.0))
+		_map.draw_polyline(points, side[1], 2.5, true)
+
+func _front_of(rec: Dictionary) -> float:
+	if rec["state"].has("tier2"):
+		return float(rec["state"]["tier2"]["front"])
+	return TacticalSim.front_from_live({"squads": SectorSim.squads}) if rec["id"] == SectorSim.theatre.active_id else 0.0
+
 func _draw_convoys(th: TheatreSim) -> void:
 	for c in th.convoys:
 		if c["side"] == "friendly":
@@ -234,7 +374,8 @@ func _draw_convoys(th: TheatreSim) -> void:
 			var a := _place(th.sectors[path[mini(int(c["leg"]), path.size() - 1)]])
 			var b := _place(th.sectors[path[mini(int(c["leg"]) + 1, path.size() - 1)]])
 			var p := a.lerp(b, float(c["progress"]))
-			_map.draw_rect(Rect2(p - Vector2(7, 4), Vector2(14, 8)), PaperKit.BLUE)
+			var half := Vector2(3.5, 2.5) if th.hex and _zoom < TOWN_NAMES_FROM else Vector2(7, 4)
+			_map.draw_rect(Rect2(p - half, half * 2.0), PaperKit.BLUE)
 
 ## The front line, drawn as a wavy pencil stroke that leans the way the fighting is going.
 func _draw_front(r: Rect2, rec: Dictionary) -> void:

@@ -17,6 +17,7 @@ func build(terrain_view: TerrainView) -> void:
 	foliage_material.shader = load("res://shaders/foliage.gdshader")
 	foliage_material.set_shader_parameter("leaf_tex", _leaf_texture())
 	_build_hedges()
+	_build_walls()
 	_build_trees()
 	_build_grass(terrain_view)
 	LandLook.dress(foliage_material)
@@ -99,7 +100,7 @@ func _crown_mesh(cards: int, radii: Vector3, center: Vector3, card_m: float, see
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_COLOR] = colors
-	var mesh := trunk.commit() if trunk != null else ArrayMesh.new()
+	var mesh := trunk.commit(true) if trunk != null else ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, foliage_material)
 	return mesh
@@ -159,7 +160,7 @@ func _build_hedges() -> void:
 	var near_mesh := _crown_mesh(44, Vector3(1.35, 1.40, 1.15), Vector3(0.0, 1.45, 0.0), 1.25, 31)
 	var bank := MeshKit.new()
 	bank.ball(Vector3(0.0, -0.25, 0.0), Vector3(1.75, 1.05, 1.55), MeshKit.EARTH, 4, 8, 0.0, 95.0)
-	var bank_mesh := bank.commit()
+	var bank_mesh := bank.commit(true)
 	var bushes: Array = []
 	var banks: Array = []
 	var saplings: Array = []
@@ -184,6 +185,31 @@ func _build_hedges() -> void:
 	_scatter(near_mesh, bushes, "Hedge", 1100.0, true, _crown_mesh(11, Vector3(1.35, 1.40, 1.15), Vector3(0.0, 1.45, 0.0), 2.3, 31) if SectorLayout.WORLD != null else null)
 	_scatter(bank_mesh, banks, "Bank", 420.0, false)
 	_add_trees(saplings, 77)
+
+## Dry stone, mud or brick walls around the lots of a town and, in some countries, the fields.
+func _build_walls() -> void:
+	if SectorSim.terrain.walls.is_empty():
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6
+	var color := {"compound": MeshKit.shade(Color(0.47, 0.37, 0.25, 0.97), 0.95), "block": MeshKit.shade(MeshKit.STONE, 0.72)}.get(SectorGenerator.BIOMES[SectorLayout.BIOME]["kind"], MeshKit.shade(MeshKit.STONE, 0.88)) as Color
+	var kit := MeshKit.new()
+	kit.pattern = MeshKit.Pattern.MASONRY
+	kit.box(Vector3(0.0, 0.35, 0.0), Vector3(2.04, 1.7, 0.42), color)
+	kit.box(Vector3(0.0, 1.24, 0.0), Vector3(2.04, 0.12, 0.54), MeshKit.shade(color, 1.1))
+	var pieces: Array = []
+	for w in SectorSim.terrain.walls:
+		var a: Vector2 = w[0]
+		var length := a.distance_to(w[1])
+		var along: Vector2 = ((w[1] as Vector2) - a) / maxf(0.01, length)
+		for i in range(int(length / 2.0)):
+			var p := a + along * (i * 2.0 + 1.0)
+			if rng.randf() < 0.035 or not SectorSim.terrain.hedge_allowed(p):
+				continue
+			var fall := SectorSim.terrain.base_height_at(p.x + along.x, p.y + along.y) - SectorSim.terrain.base_height_at(p.x - along.x, p.y - along.y)
+			var basis := Basis(Vector3.UP, atan2(-along.y, along.x)) * Basis(Vector3.BACK, atan2(fall, 2.0))
+			pieces.append([Transform3D(basis, Vector3(p.x, SectorSim.terrain.base_height_at(p.x, p.y), p.y)), Color.WHITE])
+	_scatter(kit.commit(true), pieces, "Wall", 1400.0)
 
 func _build_trees() -> void:
 	_add_trees(SectorSim.terrain.trees, 9)
@@ -222,6 +248,7 @@ func _build_grass(terrain_view: TerrainView) -> void:
 	grass_material.set_shader_parameter("surface_tex", terrain_view.surface_tex)
 	grass_material.set_shader_parameter("noise_tex", MeshKit.noise())
 	grass_material.set_shader_parameter("patch_m", GRASS_PATCH_M)
+	TerrainView.show_fields(grass_material)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
 	var verts := PackedVector3Array()
