@@ -66,6 +66,7 @@ func _ready() -> void:
 	fp_camera.far = 2600.0
 	tp_camera.far = 2600.0
 	weapon = WeaponView.new()
+	weapon.visible = false # until the first frame of play places it; the opening menu shows this view
 	fp_camera.add_child(weapon)
 	weapon.message.connect(func(text: String) -> void: status_feedback.emit(text))
 	weapon.equip(SectorSim.get_entity("hq_commander"))

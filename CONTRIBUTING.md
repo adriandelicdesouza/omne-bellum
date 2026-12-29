@@ -62,6 +62,16 @@ Versions follow Semantic Versioning (`MAJOR.MINOR.PATCH`, or prereleases like `0
 2. Squash-merge to `main`. Merging a version bump is what marks a release; never bump `config/version` inside feature PRs.
 3. Never move published git tags. Fix release regressions on `main` and cut the next patch version.
 
+## Windows build
+
+`export_presets.cfg` holds one preset, `Windows`. It has no signing data; keep it that way. It leaves out `tests/`, `tools/` and `docs/`, and takes in the era packs, which Godot doesn't pack by itself. Install the export templates that match your Godot version (Editor > Manage Export Templates), then write the build outside the repository:
+
+```powershell
+godot --headless --path . --export-release Windows C:\path\outside\the\repo\OmneBellum.exe
+```
+
+Ship the `.exe` and the `.pck` together. Never commit either.
+
 ## Disk space
 Godot export templates, `.godot/imported/` caches, Blender staging meshes, and parallel agent worktrees can consume tens of gigabytes quickly across machines (Windows desktop, Surface, Linux homeserver):
 - **Check free space first** before exporting builds or generating 3D assets (`Get-PSDrive` on Windows, `df -h .` on Linux). Under **25 GB** free, prune stale build/worktree artifacts first; under **10 GB** free, do not run binary exports locally (let CI build).
