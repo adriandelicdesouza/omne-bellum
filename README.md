@@ -37,9 +37,13 @@ Run all local CI gates before opening a PR:
 powershell -ExecutionPolicy Bypass -File tools/ci_local.ps1
 ```
 
-## Example Data Packs
-- [WW2 Vertical Slice Pack](schemas/era_pack_ww2.example.json)
-- [Ukraine-Style Modern Pack](schemas/era_pack.example.json)
+## Era Packs
+- [World War II (1944)](schemas/era_pack_ww2.example.json)
+- [Cold War Proxy (1970s)](schemas/era_pack_cold_war.example.json)
+- [Mountain Patrols (2000s)](schemas/era_pack_afghanistan.example.json)
+- [Modern Attrition (2020s)](schemas/era_pack.example.json)
+
+Any part of one era can be mixed into another, and your own packs go in a mods folder. See [07 — Multi-Era Data Schema](docs/07-multi-era-schema.md).
 
 ## Local Setup (Windows `D:\developing`)
 ```powershell
@@ -49,13 +53,15 @@ cd omne-bellum
 ```
 Open `project.godot` in **Godot 4.3+** and press **Play**.
 
-### How the slice plays
-You start in the dugout at 07:00. Take the village of Sainte-Aubière and hold it.
+### How it plays
+The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the country and how hard the guns, wounds and seasons should be. Your headquarters stands in one of fifteen sectors. Take the town in front of you and hold it, then move headquarters and go on towards the enemy's capital.
 
-1. **Map Table:** pick a squad, pick an order, click the map. Drag to draw a trench. Call artillery on what has been reported.
-2. **Radio Desk:** answer squads that call for help, or take over a squad leader, the supply truck or the howitzer.
-3. **In the field:** shoot, dig, treat the wounded and give orders on the spot. `H` brings you back to the dugout.
-4. **Bunk:** sleep and let the front fight on. The Forward Depot runs dry in about ten minutes unless crates move.
+1. **Map table:** pick a squad, pick an order, click the map. Drag to draw a trench or another fieldwork. Call artillery on what has been reported. In later eras, send the watcher and the strike drones from the same sheet. The theatre map shows the other fronts.
+2. **Radio desk:** answer squads that call for help, or take over a squad leader, the supply lorry or the howitzer.
+3. **Logistics board:** start the supply runs, set how much of each crate the front should hold, and give convoys an escort. Where bombs are buried in the road, order it swept.
+4. **Personnel desk:** read and answer letters, and see the roll, the losses and past sitreps.
+5. **In the field:** shoot, dig, treat the wounded and give orders on the spot. `H` brings you back to the dugout.
+6. **Bunk:** sleep and let the front fight on. The Forward Depot runs dry in about ten minutes unless crates move.
 
 ### Controls
 | Key | On foot | Truck | Howitzer |
@@ -69,8 +75,8 @@ You start in the dugout at 07:00. Take the village of Sainte-Aubière and hold i
 | Right mouse | Aim | | |
 | `R` | Reload | Load or unload crates at a depot | Load a shell |
 | `F` | Use, dig, treat a casualty, take ammunition | | |
-| `B` / `G` | Bandage / throw smoke | | |
+| `B` / `N` / `G` | Bandage / tourniquet / throw smoke | | |
 | `Tab` | Squad orders, when you are the squad leader | | Fire-plan map (assisted step) |
 | `V` | Third person | | |
 
-Everywhere: `T` watch and kit · `H` return to HQ · `1–9` pick from an open list · `Esc` step away · `F1` controls · `F3` AI plan inspector
+Everywhere: `T` watch and kit · `H` return to HQ · `1–9` pick from an open list · `Esc` step away, or open the folder to save and change settings · `F1` controls · `F3` AI plan inspector

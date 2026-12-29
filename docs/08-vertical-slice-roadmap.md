@@ -37,3 +37,16 @@ All four criteria were run against `scenes/main.tscn` with scripted input and pa
 | **Phase 3** | Beta (Toggles & Depth) | Human Layer, Commander-Bound Permadeath, safe-cap Offline Persistence + sitrep UI, full fortification set |
 | **Phase 4** | 1.0 Launch | Shipped era packs + mix-and-match sandbox + mod-friendly JSON schemas |
 | **Post-Launch** | Expansion | Additional eras, biomes, community modding |
+
+### Build status of Phases 2 to 4 (2026-12-29)
+Every phase has been built and passes the test suites. None of them has had a hands-on play check yet, and sound has only been tested as numbers.
+
+| Phase | Branch | Built |
+| :--- | :--- | :--- |
+| **Phase 2** | `feat/phase2-living-war` | Fifteen sectors in three tiers, seven kinds of crate, factories, convoys, moving headquarters, the logistics board, SQLite saves and autosave |
+| **Phase 3** | `feat/phase3-depth` | Personnel desk with letters, roll, losses and sitreps; three steps of wounds; six fieldworks; permadeath; catch-up after time away; seasons and five countries |
+| **Phase 4** | `feat/phase4-eras` | Four era packs with their own weapons, uniforms, headquarters, aircraft, vehicles and road bombs; mixing seven parts; a mods folder checked against one schema |
+
+**Balance.** Simulated wars of 16 hours on the clock, six per era, with a commander who only grants calls for fire: 1944 held headquarters in 6 of 6, Cold War in 4, Afghanistan in 4 and Ukraine in 6. Six wars are few, so treat this as a rough guide.
+
+**Not built:** tanks, crewing an armoured vehicle, and vehicles in the abstract battles on other fronts.
