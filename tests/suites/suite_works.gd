@@ -50,8 +50,11 @@ func _test_protection(t: SceneTree) -> void:
 	var h: float = _sim.terrain.height_at(299.9, 20.0)
 	t.check(_sim.terrain.sandbags_stop(Vector3(300.0, h + 0.6, 20.0), h), "docs/04: sandbags stop a low round")
 	t.check(not _sim.terrain.sandbags_stop(Vector3(300.0, h + 1.5, 20.0), h), "docs/04: and let one pass overhead")
+	t.check(_sim.place_work("netting", Vector2(340, 10), Vector2(340, 30)).is_empty(), "D8: the 1944 pack has no overhead netting")
+	EraLoader.use("ukraine_modern")
 	_built("netting", Vector2(340, 10), Vector2(340, 30))
 	t.check(_sim.terrain.netted(Vector2(341, 20)) and not _sim.terrain.netted(Vector2(345, 20)), "docs/04: netting hides what is under it")
+	EraLoader.use("ww2_western_front")
 
 func _test_hindrance(t: SceneTree) -> void:
 	_sim.reset_vertical_slice_state()

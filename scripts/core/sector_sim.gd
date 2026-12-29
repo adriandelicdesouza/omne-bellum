@@ -86,6 +86,9 @@ var possessed_entity_id: String = "hq_commander"
 var terrain: SectorTerrain
 var infantry: InfantrySim
 var supply: SupplySim
+var air: AirSim
+var armor: ArmorSim
+var bombs: RoadBombs
 ## The war around this sector. Null when only a single sector is played (tests, slice mode).
 var theatre: TheatreSim = null
 ## Headquarters on the move (docs/02): where to, and how long the packing still takes.
@@ -170,6 +173,9 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 	terrain.clear_works()
 	infantry = InfantrySim.new(self)
 	supply = SupplySim.new(self)
+	air = AirSim.new(self)
+	armor = ArmorSim.new(self)
+	bombs = RoadBombs.new(self)
 	possessed_entity_id = "hq_commander"
 	sector_time = 0.0
 	resting = false
@@ -212,10 +218,10 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 	commander["stance"] = 0
 	entities["hq_commander"] = commander
 	var yard := SectorLayout.TRUCK_YARD
-	entities["logi_truck_1"] = SupplySim.make_truck("logi_truck_1", "Logi Truck 2.5t", yard, terrain.height_at(yard.x, yard.y))
+	entities["logi_truck_1"] = SupplySim.make_truck("logi_truck_1", "Supply lorry", yard, terrain.height_at(yard.x, yard.y))
 	entities["gun_105mm_1"] = {
 		"id": "gun_105mm_1",
-		"display_name": "105mm Howitzer #1",
+		"display_name": "Howitzer",
 		"role": "Artillery Gunner",
 		"kind": "artillery",
 		"faction": "friendly",
@@ -297,6 +303,9 @@ func capture_state() -> Dictionary:
 	snap["layout"] = SectorLayout.ID
 	snap["supply"] = supply.capture()
 	snap["infantry"] = infantry.capture()
+	snap["air"] = air.capture()
+	snap["armor"] = armor.capture()
+	snap["bombs"] = bombs.capture()
 	snap["rear"] = GameState.backline.duplicate()
 	snap["front"] = GameState.forward.duplicate()
 	snap["pit_shells"] = GameState.artillery_shell_crates
@@ -315,6 +324,9 @@ func restore_state(snap: Dictionary) -> void:
 			set(key, _copy(snap[key]))
 	supply.restore(snap.get("supply", {}))
 	infantry.restore(snap.get("infantry", {}))
+	air.restore(snap.get("air", {}))
+	armor.restore(snap.get("armor", {}))
+	bombs.restore(snap.get("bombs", {}))
 	GameState.backline = Stores.from(snap.get("rear", Stores.START_REAR))
 	GameState.forward = Stores.from(snap.get("front", Stores.START_FORWARD))
 	GameState.artillery_shell_crates = int(snap.get("pit_shells", Stores.START_PIT_SHELLS))
@@ -481,6 +493,9 @@ func step_simulation(scaled_delta: float) -> void:
 	if _launcher_accum >= 1.0:
 		LauncherSim.tick(self, _launcher_accum)
 		_launcher_accum = 0.0
+	air.tick(scaled_delta)
+	armor.tick(scaled_delta)
+	bombs.tick(scaled_delta)
 	_tick_pending_intel(scaled_delta)
 	infantry.tick_cover_and_spotting(scaled_delta)
 	infantry.tick_squads(scaled_delta)
@@ -711,7 +726,7 @@ func assign_slots(squad: Dictionary) -> void:
 			if Fieldworks.kind_of(trench) == "sandbags":
 				slot -= facing * 1.1 # behind the wall, not on it
 		else:
-			slot = terrain.find_cover(center + across * (i - (members.size() - 1) * 0.5) * 6.0, facing)
+			slot = terrain.find_cover(center + across * (i - (members.size() - 1) * 0.5) * 6.0 * EraLoader.spread_factor(), facing)
 			for other in taken:
 				if slot.distance_to(other) < 2.0:
 					slot += across * 3.0
@@ -872,6 +887,8 @@ func place_trench_line(a: Vector2, b: Vector2) -> Dictionary:
 ## Why nothing can be built from a to b, in plain words, or "" when it can.
 func work_problem(kind: String, a: Vector2, b: Vector2) -> String:
 	var spec: Dictionary = Fieldworks.KINDS[kind]
+	if not EraLoader.allows_work(kind):
+		return "This army has no %s." % String(spec["label"]).to_lower()
 	if not Fieldworks.is_spot(kind) and a.distance_to(b) < float(spec["min"]):
 		return "Too short. Draw at least %d m." % int(spec["min"])
 	b = a + (b - a).limit_length(float(spec["max"]))
@@ -1075,7 +1092,7 @@ func set_gun_target(target: Vector2, gun_id: String = "gun_105mm_1") -> String:
 		return "Artillery piece unavailable."
 	var reach := target.distance_to(Vector2(gun["pos"].x, gun["pos"].z))
 	if reach < GUN_MIN_RANGE_M or reach > GUN_MAX_RANGE_M:
-		return "Target is outside 105mm range (%.0f m)." % reach
+		return "Target is outside the gun's range (%.0f m)." % reach
 	gun["target"] = target
 	return "Laying on %s, %.0f m." % [SectorLayout.grid_ref(target), reach]
 
@@ -1131,14 +1148,17 @@ func order_fire_mission_at(target: Vector2, gun_id: String = "gun_105mm_1") -> S
 	var gun: Dictionary = entities[gun_id]
 	var rng := target.distance_to(Vector2(gun["pos"].x, gun["pos"].z))
 	if rng < GUN_MIN_RANGE_M or rng > GUN_MAX_RANGE_M:
-		return "Target is outside 105mm range (%.0fm)." % rng
+		return "Target is outside the gun's range (%.0f m)." % rng
 	if not bool(gun.get("breech_loaded", false)) and GameState.artillery_shell_crates <= 0:
-		return "No 105mm shells remaining at gun pit."
+		return "No shells left at the gun pit."
 	_lay_gun_on(gun, target)
 	load_gun_shell(gun_id)
 	var answer := fire_gun(gun_id)
-	_fire_missions.append({"faction": "friendly", "target": target, "rounds": MISSION_ROUNDS - 1, "timer": MISSION_INTERVAL_SEC, "gun": gun_id})
+	_fire_missions.append({"faction": "friendly", "target": target, "rounds": MISSION_ROUNDS - 1, "timer": mission_interval_sec(), "gun": gun_id})
 	return answer
+
+func mission_interval_sec() -> float:
+	return MISSION_INTERVAL_SEC / EraLoader.bracketing_factor()
 
 func _lay_gun_on(gun: Dictionary, target: Vector2) -> void:
 	var off := target - Vector2(gun["pos"].x, gun["pos"].z)
@@ -1168,7 +1188,7 @@ func _tick_fire_missions(scaled_delta: float) -> void:
 			_lay_gun_on(gun, m["target"] + spread * MISSION_SPREAD_M)
 			load_gun_shell(m["gun"])
 			fire_gun(m["gun"])
-			m["timer"] = MISSION_INTERVAL_SEC
+			m["timer"] = mission_interval_sec()
 		else:
 			enemy_mortar_bombs -= 1
 			if enemy_mortar_bombs < 12 and draw_crate("enemy", "shells"):
@@ -1210,20 +1230,20 @@ func load_gun_shell(gun_id: String = "gun_105mm_1") -> String:
 		return "Artillery piece unavailable."
 	var gun: Dictionary = entities[gun_id]
 	if bool(gun.get("breech_loaded", false)):
-		return "105mm breech already loaded."
+		return "The breech is already loaded."
 	if GameState.artillery_shell_crates <= 0:
-		return "No 105mm shells remaining at gun pit."
+		return "No shells left at the gun pit."
 	GameState.artillery_shell_crates -= 1
 	gun["breech_loaded"] = true
 	logistics_updated.emit()
-	return "Loaded 105mm HE shell (%d shells left)." % GameState.artillery_shell_crates
+	return "Loaded a shell (%d left)." % GameState.artillery_shell_crates
 
 func fire_gun(gun_id: String = "gun_105mm_1") -> String:
 	if not entities.has(gun_id):
 		return "Artillery piece unavailable."
 	var gun: Dictionary = entities[gun_id]
 	if not bool(gun.get("breech_loaded", false)):
-		return "Breech empty. Press [R] to load a 105mm shell."
+		return "Breech empty. Press [R] to load a shell."
 
 	gun["breech_loaded"] = false
 	gun["shells_fired"] = int(gun.get("shells_fired", 0)) + 1
@@ -1238,7 +1258,7 @@ func fire_gun(gun_id: String = "gun_105mm_1") -> String:
 		flight_sec = Ballistics.flight_time(rng, int(gun.get("charge", 1)))
 	if not resting:
 		AudioAcoustics.queue_world_sound("105mm_muzzle", gun["pos"], 1.0)
-	_launch({"impact_pos": impact, "flight_remaining": flight_sec, "faction": "friendly", "scale": 1.0, "kind": "105mm", "aim": aim, "gun_pos": gun["pos"]})
+	_launch({"impact_pos": impact, "flight_remaining": flight_sec, "faction": "friendly", "scale": EraLoader.gun_scale(), "kind": "105mm", "aim": aim, "gun_pos": gun["pos"]})
 	if gun_is_manual(gun):
 		return "Shot out. %.0f mils, elevation %.0f, charge %d." % [float(gun["azimuth_deg"]) * Ballistics.MILS_PER_DEG, float(gun["elevation_mil"]), int(gun["charge"])]
 	return "Shot out. Bearing %03.0f°, range %.0f m, %.0f seconds to impact." % [float(gun["azimuth_deg"]), rng, flight_sec]
@@ -1296,6 +1316,7 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 			var exposed := CombatModel.stance_exposure(int(ent["stance"])) * (1.0 - terrain.cover_at(p, toward))
 			infantry.damage(ent, CombatModel.blast_damage(dist, exposed, scale) * (1.0 - terrain.overhead_at(p)))
 	_wear_works(at, scale)
+	armor.on_blast(at, shell)
 
 	if shell["faction"] != "friendly" or shell["kind"] == "grenade":
 		return
@@ -1312,7 +1333,7 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 		var miss := _measure_miss(shell, at)
 		var report := {
 			"kind": "splash", "sender": observer["display_name"], "grid": SectorLayout.grid_ref(at),
-			"text": "105mm splash observed at %s. %s" % [SectorLayout.grid_ref(at), _correction_words(miss)],
+			"text": "Shell splash observed at %s. %s" % [SectorLayout.grid_ref(at), _correction_words(miss)],
 			"crater_index": craters.size() - 1, "deliver_in_sec": maxf(0.0, comms_latency_sec())
 		}
 		if not miss.is_empty():
@@ -1516,6 +1537,8 @@ const TRUCK_WHEELBASE_M: float = 3.6 # assumption: matches the model, not a name
 ## Player at the wheel. Hedges, walls and woods stop a truck. Returns how hard it just hit something.
 func drive_truck(throttle: float, steer: float, dt: float) -> float:
 	var truck: Dictionary = entities["logi_truck_1"]
+	if supply.under_repair(truck, dt):
+		return 0.0
 	var p := Vector2(truck["pos"].x, truck["pos"].z)
 	var speed := float(truck.get("speed", 0.0))
 	var top := TRUCK_ROAD_MPS if terrain.surface_at(p.x, p.y) != SectorTerrain.Surface.FIELD else TRUCK_FIELD_MPS * (1.0 - 0.35 * WeatherModel.rain(GameState.sim_seconds))
@@ -1538,6 +1561,7 @@ func drive_truck(throttle: float, steer: float, dt: float) -> float:
 	truck["yaw_rad"] = yaw
 	truck["pos"] = Vector3(next.x, terrain.height_at(next.x, next.y), next.y)
 	supply.burn_fuel(truck, speed * dt)
+	bombs.driven_over(truck, p, next)
 	return hit
 
 ## The enemy lives on finite crates too: his lorry brings some forward while his rear stock lasts (D11).

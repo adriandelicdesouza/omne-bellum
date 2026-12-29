@@ -110,6 +110,8 @@ static func _shoot(snap: Dictionary, side: String, men: Array, foes: Array, cont
 					ent["kills"] = int(ent["kills"]) + 1
 	if any_attack and not foes.is_empty() and contact > 0.0:
 		_launchers(snap, side, foes, dt, ctx, result)
+	if not foes.is_empty():
+		_strikes(snap, side, foes, dt, ctx, result)
 
 ## Rifle grenades and rockets: about one a squad every forty seconds while an attack is on.
 static func _launchers(snap: Dictionary, side: String, foes: Array, dt: float, ctx: Dictionary, result: Dictionary) -> void:
@@ -127,6 +129,23 @@ static func _launchers(snap: Dictionary, side: String, foes: Array, dt: float, c
 		target["suppression"] = 1.0
 		if target["status"] == "ok":
 			_hurt(snap, target, CombatModel.blast_damage(rng.randf_range(1.0, 9.0), 0.4, float(launcher["scale"])), rng, result)
+
+## Strike drones fly whether or not an attack is on, as far as crates and jamming allow (D8).
+static func _strikes(snap: Dictionary, side: String, foes: Array, dt: float, ctx: Dictionary, result: Dictionary) -> void:
+	var strike: Dictionary = ctx["era"].get("air", {}).get("strike", {})
+	var rng: RandomNumberGenerator = ctx["rng"]
+	# assumption: a front nobody is watching closely sees a third of the live sector's strikes
+	if strike.is_empty() or rng.randf() > dt / (float(strike["interval_sec"]) * 3.0):
+		return
+	if rng.randf() < 1.0 / float(strike["per_crate"]) and not _draw(snap, side, "heavy"):
+		return
+	var jamming := float(ctx["era"].get("comms", {}).get("jamming_susceptibility", 0.0))
+	if rng.randf() > float(strike["success"]) * (1.0 - AirSim.JAM_COST * jamming):
+		return
+	var target: Dictionary = foes[rng.randi() % foes.size()]
+	target["suppression"] = 1.0
+	if target["status"] == "ok":
+		_hurt(snap, target, CombatModel.blast_damage(rng.randf_range(0.5, 5.0), 0.5, float(strike["scale"])), rng, result)
 
 static func _rearm(snap: Dictionary, ent: Dictionary, squad: Dictionary, weapon: Dictionary) -> void:
 	if int(squad["cache_rounds"]) < InfantrySim.CACHE_CRATE_ROUNDS and _draw(snap, ent["faction"], "small_arms"):

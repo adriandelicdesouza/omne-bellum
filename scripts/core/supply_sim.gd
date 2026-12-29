@@ -145,13 +145,22 @@ static func make_truck(id: String, label: String, at: Vector2, ground: float) ->
 func tick(dt: float) -> void:
 	for id in sim.entities.keys():
 		var ent: Dictionary = sim.entities[id]
-		if ent["kind"] != "truck" or ent["controller"] != "AI":
+		if ent["kind"] != "truck" or ent["controller"] != "AI" or under_repair(ent, dt):
 			continue
 		if ent.has("convoy"):
 			_tick_convoy(ent, dt)
 		else:
 			_tick_truck(ent, dt)
 	_tick_meals(dt)
+
+## A lorry that has driven over a bomb stands still until its crew has patched it up.
+func under_repair(truck: Dictionary, dt: float) -> bool:
+	if float(truck.get("stopped_sec", 0.0)) <= 0.0:
+		return false
+	truck["stopped_sec"] = float(truck["stopped_sec"]) - dt
+	truck["speed"] = 0.0
+	truck["order"] = "REPAIRING"
+	return true
 
 func _tick_truck(truck: Dictionary, dt: float) -> void:
 	if float(truck["handoff_grace_sec"]) > 0.0:
@@ -166,7 +175,7 @@ func _tick_truck(truck: Dictionary, dt: float) -> void:
 	elif Stores.total(cargo) > 0:
 		dest = SectorLayout.FORWARD_DEPOT
 		truck["order"] = "HAUL_FORWARD"
-	elif enabled and trip_wanted():
+	elif enabled and trip_wanted() and not sim.bombs.road_closed():
 		dest = SectorLayout.BACKLINE_DEPOT
 		truck["order"] = "FETCH_BACKLINE"
 	var arrived := _drive(truck, dest, 9.0 if truck["order"] != "PARKED" else 1.2, dt)
@@ -177,6 +186,7 @@ func _tick_truck(truck: Dictionary, dt: float) -> void:
 func _drive(truck: Dictionary, goal: Vector2, arrive: float, dt: float) -> bool:
 	truck["order_target"] = SectorLayout.flat3(goal)
 	var p := Vector2(truck["pos"].x, truck["pos"].z)
+	var start := p
 	var top: float = sim.TRUCK_SPEED_MPS * (1.0 if float(truck["fuel"]) > 0.0 else EMPTY_TANK_SPEED)
 	var budget := top * dt
 	var heading := Vector2.ZERO
@@ -196,6 +206,7 @@ func _drive(truck: Dictionary, goal: Vector2, arrive: float, dt: float) -> bool:
 	burn_fuel(truck, driven)
 	truck["pos"] = Vector3(p.x, sim.terrain.height_at(p.x, p.y), p.y)
 	truck["yaw_rad"] = sim.yaw_from_direction(Vector3(heading.x, 0.0, heading.y))
+	sim.bombs.driven_over(truck, start, p)
 	return false
 
 ## Where a truck at p should steer to reach goal by road: join the road, follow it, then turn off.

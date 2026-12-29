@@ -1,14 +1,17 @@
 {
   "era_id": "ww2_western_front",
   "display_name": "World War II (1944)",
+  "summary": "Bolt rifles, field telephones and lorries on muddy roads.",
   "hq_scene": "hq_wooden_dugout",
+  "home_biome": "europe_farmland",
   "comms": {
     "base_latency_sec": 12,
     "supports_field_phone": true,
     "supports_runners": true,
     "supports_live_drone_feed": false,
     "supports_bft_pings": false,
-    "jamming_susceptibility": 0.1
+    "jamming_susceptibility": 0.1,
+    "desk_name": "Field telephone"
   },
   "logistics": {
     "primary_transport": ["cargo_truck_2_5t", "railhead_flatbed"],

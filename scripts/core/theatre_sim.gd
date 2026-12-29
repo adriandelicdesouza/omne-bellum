@@ -180,7 +180,7 @@ func tick(dt: float) -> void:
 
 func _tick_battles(dt: float) -> void:
 	var ctx := {
-		"rng": rng, "era": EraLoader.active_era, "visibility": WeatherModel.visibility(GameState.sim_seconds),
+		"rng": rng, "era": EraLoader.active_era, "visibility": EraLoader.sight(GameState.sim_seconds),
 		"clock": GameState.get_formatted_clock(), "sim_seconds": GameState.sim_seconds, "cautious": cautious, "recruit": _recruit, "policy": sim.supply.policy
 	}
 	for id in contested_ids():
@@ -421,6 +421,7 @@ func pack_headquarters() -> Dictionary:
 			if sim.entities[id]["kind"] == "truck":
 				Stores.add(GameState.backline, sim.entities[id]["cargo"])
 				sim.entities.erase(id)
+		sim.air.land_all()
 		var snap: Dictionary = sim.capture_state()
 		snap["tier2"] = TacticalSim.fresh_tier2(sim.sector_time)
 		snap["tier2"]["front"] = TacticalSim.front_from_live(snap)

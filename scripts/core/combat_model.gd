@@ -14,11 +14,11 @@ const BLAST_REACH_M: float = 32.0 # assumption: outer edge of dangerous 105 mm H
 const DEFAULT_WEAPONS: Dictionary = {
 	"bolt_rifle": {
 		"display_name": "Bolt rifle", "muzzle_velocity_mps": 760.0, "magazine_rounds": 5, "carried_rounds": 60,
-		"cycle_sec": 1.35, "reload_sec": 3.2, "ai_interval_sec": 4.5, "burst": 1, "dispersion_mrad": 4.0, "damage": 78.0
+		"cycle_sec": 1.35, "reload_sec": 3.2, "ai_interval_sec": 4.5, "burst": 1, "dispersion_mrad": 4.0, "damage": 78.0, "model": "bolt_rifle"
 	},
 	"lmg_bipod": {
 		"display_name": "Light machine gun", "muzzle_velocity_mps": 853.0, "magazine_rounds": 20, "carried_rounds": 300,
-		"cycle_sec": 0.12, "reload_sec": 4.2, "ai_interval_sec": 5.0, "burst": 4, "dispersion_mrad": 5.5, "damage": 70.0
+		"cycle_sec": 0.12, "reload_sec": 4.2, "ai_interval_sec": 5.0, "burst": 4, "dispersion_mrad": 5.5, "damage": 70.0, "model": "machine_gun"
 	}
 }
 

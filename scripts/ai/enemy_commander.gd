@@ -55,7 +55,9 @@ func _decide() -> void:
 			if _threat_near(SectorLayout.VILLAGE, 110.0):
 				return # stay and fight for the village
 			if now >= _next_move and strength >= 6:
-				if probes_done == 0 or (probes_done < 3 and strength < 10):
+				# D8: an army that masses attacks early; one that doesn't keeps feeling its way forward
+				var patience := clampi(roundi(3.0 / maxf(0.2, EraLoader.massing_factor())), 2, 9)
+				if probes_done == 0 or (probes_done < patience and strength < (10 if patience <= 3 else 12)):
 					_enter(Phase.PROBE)
 					_order(east_2, "ADVANCE", SectorLayout.MID_SOUTH if probes_done % 2 == 0 else SectorLayout.MID_NORTH + Vector2(0.0, 4.0))
 				else:

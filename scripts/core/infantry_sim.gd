@@ -75,7 +75,7 @@ func fill_defaults(ent: Dictionary) -> void:
 		ent["order_target"] = ent["pos"]
 
 func make_soldier(id: String, squad_id: String, faction: String, role: String, label: String, p: Vector2) -> Dictionary:
-	var weapon_id := "lmg_bipod" if role == "Machine Gunner" else "bolt_rifle"
+	var weapon_id := EraLoader.weapon_for(faction, role)
 	var weapon := CombatModel.weapon(weapon_id, EraLoader.active_era)
 	var pos := ground_pos(p)
 	_name_index += 1
@@ -191,7 +191,7 @@ func _steer(p: Vector2, wanted: Vector2) -> Vector2:
 	return wanted
 
 func tick_cover_and_spotting(dt: float) -> void:
-	var visibility := WeatherModel.visibility(GameState.sim_seconds)
+	var visibility := EraLoader.sight(GameState.sim_seconds)
 	for ent in sim.entities.values():
 		if not is_fit(ent):
 			continue
@@ -560,7 +560,7 @@ func use_dressing(ent: Dictionary) -> bool:
 func tick_squads(dt: float) -> void:
 	_tick_cache_supply(dt)
 	_status_accum += dt
-	if _status_accum >= STATUS_REPORT_SEC:
+	if _status_accum >= EraLoader.status_report_sec():
 		_status_accum = 0.0
 		_tick_aid_station()
 		for squad in sim.squads.values():

@@ -155,8 +155,8 @@ func _works_list() -> void:
 			_tool = Tool.BUILD
 			_building = false
 			_note = ""
-			_rebuild(), _tool == Tool.BUILD and _work == kind)
-		_column.add_child(PaperKit.label(Fieldworks.KINDS[kind]["about"], 12, PaperKit.FADED))
+			_rebuild(), _tool == Tool.BUILD and _work == kind, EraLoader.allows_work(kind))
+		_column.add_child(PaperKit.label(Fieldworks.KINDS[kind]["about"] if EraLoader.allows_work(kind) else "Not used by this army.", 12, PaperKit.FADED))
 	_pick("Back to the orders", func() -> void:
 		_building = false
 		_rebuild())
