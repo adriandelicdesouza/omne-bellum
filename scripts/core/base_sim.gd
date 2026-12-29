@@ -16,11 +16,7 @@ const TRAIN_SEC: float = 300.0
 const TRAIN_ROOM: int = 6
 const TRAIN_ROOM_GROUND: int = 12
 const POST_EVERY_SEC: float = 15.0
-const POLICIES: Array = [
-	["open", 8, "Take every man", "Up to 8 on a lorry, as long as there are beds."],
-	["steady", 4, "A few at a time", "Up to 4 on a lorry."],
-	["closed", 0, "Nobody for now", "The camp stays the size it is."]
-]
+const ASK_ALL: int = -1 # "ask": as many as can be kept. Otherwise the strength the player wants, 0 for nobody
 const MEN_PER_RIFLE_CRATE: int = 6
 const REPAIR_BELOW: float = 0.85
 const REPAIR_PER_CRATE: float = 0.4
@@ -50,7 +46,7 @@ func _init(owner_sim: Node) -> void:
 
 static func fresh(on: bool = false) -> Dictionary:
 	return {
-		"active": on, "buildings": {}, "next_building": 1, "policy": "open", "auto_post": true, "draft_in": 60.0, "drafted": 0, "post_in": POST_EVERY_SEC,
+		"active": on, "buildings": {}, "next_building": 1, "ask": ASK_ALL, "auto_post": true, "draft_in": 60.0, "drafted": 0, "post_in": POST_EVERY_SEC,
 		"rear": {}, "said": {}, "crowded_sec": 0.0
 	}
 
@@ -65,21 +61,40 @@ func capture() -> Dictionary:
 func restore(d: Dictionary) -> void:
 	st = fresh()
 	st.merge(d.duplicate(true), true)
+	if String(st.get("policy", "")) == "closed": # from before the player named a number (D20)
+		st["ask"] = 0
+	st.erase("policy")
 	_restamp()
 
-## The opening of a new war: a dugout, a small dump, and a handful of men.
+var lift: Dictionary = Deployment.USUAL # what the player loaded for the first trip
+
+## The opening of a new war: a dugout, and whatever came on the lorries set down beside it. Nobody has
+## sorted the men yet.
 func open_outpost() -> void:
 	st = fresh(true)
 	_raise(Formations.CAMP, "Camp", "camp", 0)
-	_raise("engineers", "1st Engineers", "engineers", 4)
-	_raise("supply", "1st Supply", "supply", 3)
+	for i in range(Deployment.men(lift)):
+		var man := new_man(SectorLayout.HQ + Vector2(-9.0 - 1.6 * (i % 8), 9.0 + 1.7 * (i / 8)))
+		_enlist(man)
+		man["stage"] = "ready"
+		man["stage_sec"] = 0.0
+		man["display_name"] = "Rifleman %s" % man["person"]
+		sim.entities[man["id"]] = man
 	var at := free_spot("depot", Vector2(30.0, -48.0))
 	var depot := _add("depot", at, 0.0)
 	depot["built"] = true
 	depot["progress"] = 1.0
 	depot["crates_in"] = depot["crates_need"]
 	depot["label"] = "Camp depot"
-	depot["stock"] = Stores.from({"small_arms": 4, "construction": 12, "rations": 4, "medical": 2, "heavy": 1})
+	depot["stock"] = Stores.empty()
+	var came := Deployment.stores(lift)
+	GameState.artillery_shell_crates = int(came["shells"]) * Stores.SHELLS_PER_CRATE
+	came["shells"] = 0
+	GameState.forward = Stores.empty()
+	GameState.backline = Stores.from({"fuel": 10}) # the lorries' own
+	for kind in Stores.KINDS: # what the dump has no room for waits at the road
+		Stores.move(came, depot["stock"], kind, int(Buildings.KINDS["depot"]["store"]) - Stores.total(depot["stock"]))
+	Stores.add(GameState.backline, came)
 	_stamp(depot)
 
 func _raise(id: String, title: String, branch: String, men: int) -> void:
@@ -129,8 +144,17 @@ func on_the_road() -> int:
 func free_beds() -> int:
 	return beds() - men_on_strength(sim.entities) - on_the_road()
 
-func squad_limit() -> int:
+## Units and platoons whose orders get through without waiting for each other.
+func command_reach() -> int:
 	return Buildings.HQ_SQUADS + total(st, "squads")
+
+## What has to be directed: every unit on its own, and every platoon as one.
+func command_load() -> int:
+	var seen: Dictionary = {}
+	for id in line_squads():
+		var number := int(sim.squads[id].get("platoon", 0))
+		seen[number if number > 0 else id] = true
+	return seen.size()
 
 func platoon_limit() -> int:
 	return Buildings.count(buildings, "command")
@@ -149,7 +173,11 @@ func rear_room() -> int:
 
 ## Share of the usual delay that orders and reports still take.
 func comms_factor() -> float:
-	return pow(0.75, mini(2, Buildings.count(buildings, "signals"))) if active else 1.0
+	if not active:
+		return 1.0
+	return pow(0.75, mini(2, Buildings.count(buildings, "signals"))) * (1.0 + STRAIN * maxi(0, command_load() - command_reach()))
+
+const STRAIN: float = 0.3 # assumption: every unit too many makes all orders wait this much longer
 
 func trade(branch: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -439,6 +467,10 @@ func store_total(kind: String) -> int:
 		n += int(d["stock"].get(kind, 0))
 	return n
 
+## Ammunition that is already forward of the rear depot, in whichever dump.
+func near_ammo() -> int:
+	return (store_total("small_arms") - int(GameState.backline["small_arms"])) if active else GameState.forward_ammo_crates
+
 func materials() -> int:
 	return store_total("construction")
 
@@ -455,26 +487,32 @@ func _pay(price: Dictionary) -> bool:
 
 # ------------------------------------------------------------------ recruits
 
-func policy() -> Array:
-	for p in POLICIES:
-		if p[0] == st["policy"]:
-			return p
-	return POLICIES[0]
+## More men the player wants, whether or not they can be kept.
+static func wanted(state: Dictionary, strength: int) -> int:
+	var ask := int(state.get("ask", ASK_ALL))
+	return Deployment.SEATS if ask == ASK_ALL else maxi(0, ask - strength)
+
+## Men that these stores can feed and arm on top of those already here.
+static func keepable(rations: int, small_arms: int, rifles: int, strength: int) -> int:
+	return maxi(0, mini(rations * SupplySim.CRATE_MEALS - strength, small_arms * MEN_PER_RIFLE_CRATE + rifles))
 
 func manpower() -> float:
 	return float(sim.theatre.manpower["friendly"]) if sim.theatre != null else 60.0
 
 ## Why no recruits are coming, or "" when they are.
 func recruit_problem() -> String:
-	if int(policy()[1]) == 0:
-		return "You have closed the camp to recruits."
+	var strength := men_on_strength(sim.entities) + on_the_road()
+	if int(st["ask"]) == 0:
+		return "You have asked for nobody."
+	if wanted(st, strength) <= 0:
+		return "You have the %d men you asked for." % int(st["ask"])
 	if free_beds() <= 0:
 		return "Every bed is taken. Put up tents or barracks."
 	if manpower() < 1.0:
 		return "The country has no more men to send."
-	if store_total("rations") < 2:
+	if store_total("rations") * SupplySim.CRATE_MEALS <= strength:
 		return "There is no food for more men."
-	if store_total("small_arms") < 2:
+	if store_total("small_arms") < 1 and int(st.get("rifles", 0)) < 1:
 		return "There are no rifles for more men."
 	if sim.hq_threat_sec > 0.0:
 		return "The camp is under attack."
@@ -487,7 +525,8 @@ func _tick_recruiting(dt: float) -> void:
 	if float(st["draft_in"]) > 0.0:
 		return
 	st["draft_in"] = DRAFT_SEC
-	var n := mini(mini(int(policy()[1]), free_beds()), int(manpower()))
+	var strength := men_on_strength(sim.entities) + on_the_road()
+	var n := mini(mini(mini(wanted(st, strength), Deployment.SEATS), mini(free_beds(), int(manpower()))), keepable(store_total("rations"), store_total("small_arms"), int(st.get("rifles", 0)), strength))
 	if not recruit_problem().is_empty() or n <= 0:
 		return
 	if sim.theatre != null:
@@ -567,25 +606,36 @@ func formations() -> Array[String]:
 			out.append(squad["id"])
 	return out
 
-func found_problem(branch: String) -> String:
-	var spec: Dictionary = Formations.BRANCHES[branch]
+## Why a unit of this many men with this kit can't be formed. `kit`: job -> how many of them carry it.
+func found_problem(men: int = 1, kit: Dictionary = {}) -> String:
 	var ready := Formations.waiting(sim.entities).size()
-	if ready < int(spec["least"]):
-		return "Needs %d trained %s in camp. %s ready." % [spec["least"], "man" if int(spec["least"]) == 1 else "men", "None is" if ready == 0 else ("One is" if ready == 1 else "%d are" % ready)]
-	if branch != "line":
-		return ""
-	if line_squads().size() >= squad_limit():
-		return "Nobody can lead more than %d squads from here. Build a command post." % squad_limit()
-	for kind in Formations.LINE_KIT:
-		if store_total(kind) < int(Formations.LINE_KIT[kind]):
-			return "There is no crate of %s for them." % String(Stores.LABELS[kind]).to_lower()
+	if ready == 0:
+		return "Nobody trained is waiting in camp."
+	if men < 1:
+		return "Pick at least one man."
+	if men > ready:
+		return "Only %d trained men are in camp." % ready
+	var special := 0
+	for role in kit:
+		special += int(kit[role])
+		if int(kit[role]) > 0 and store_total(Formations.KIT[role]) < int(kit[role]):
+			return "Not enough crates of %s." % String(Stores.LABELS[Formations.KIT[role]]).to_lower()
+	if special > men - 1:
+		return "One man has to lead, so %d can carry something special." % (men - 1)
 	return ""
 
-## Founds a formation from the men waiting in camp. Returns its id, or "" when it can't be done.
-func found(branch: String) -> String:
-	if not found_problem(branch).is_empty():
+## Founds a formation from men waiting in camp, as many as the player says. Ammunition and food come up
+## to it from the dumps like to any other. Returns its id, or "" when it can't be done.
+func found(branch: String, men: int, kit: Dictionary = {}) -> String:
+	if branch != "line":
+		kit = {}
+	if not found_problem(men, kit).is_empty():
 		return ""
-	if branch == "line" and not _pay(Formations.LINE_KIT):
+	var price: Dictionary = {}
+	for role in kit:
+		if int(kit[role]) > 0:
+			price[Formations.KIT[role]] = int(kit[role])
+	if not _pay(price):
 		return ""
 	var title := ""
 	if branch == "line":
@@ -599,18 +649,57 @@ func found(branch: String) -> String:
 	var id := Formations.id_of(title)
 	var squad: Dictionary = sim.make_squad(id, title, "friendly", muster_point())
 	squad["next_number"] = 0
+	Formations.equip_new(squad, men, kit, int(sim.DRESSINGS_PER_CRATE))
 	if branch != "line":
 		squad["branch"] = branch
 	sim.squads[id] = squad
-	for man in Formations.waiting(sim.entities).slice(0, int(Formations.BRANCHES[branch]["men"])):
+	for man in Formations.waiting(sim.entities).slice(0, men):
 		Formations.post(man, sim.entities, squad)
 	if branch == "line":
 		sim.assign_slots(squad)
 	if sim.theatre != null:
 		sim.theatre.count("formations")
-	GameState.post_radio("Adjutant", "%s has been formed, %d men." % [title, sim.get_squad_members(id).size()], "SITREP", SectorLayout.grid_ref(squad["target"]))
+	GameState.post_radio("Adjutant", "%s has been formed, %d %s." % [title, men, "man" if men == 1 else "men"], "SITREP", SectorLayout.grid_ref(squad["target"]))
 	changed.emit()
 	return id
+
+## The strength a unit is to be kept at. Men beyond it stay until the player moves them.
+func set_strength(squad_id: String, men: int) -> void:
+	sim.squads[squad_id]["want"] = maxi(1, men)
+	changed.emit()
+
+## Issues one more of something to a unit, or takes one back into the stores. Returns why not, or "".
+func issue_kit(squad_id: String, role: String, n: int) -> String:
+	var squad: Dictionary = sim.squads[squad_id]
+	var kit := Formations.kit_of(squad).duplicate()
+	var men: Array[Dictionary] = sim.get_squad_members(squad_id)
+	if n > 0:
+		var free: Array[Dictionary] = men.filter(func(m: Dictionary) -> bool: return m["role"] == "Rifleman")
+		if free.is_empty():
+			return "Nobody in %s has his hands free." % squad["name"]
+		if not _pay({Formations.KIT[role]: 1}):
+			return "There is no crate of %s." % String(Stores.LABELS[Formations.KIT[role]]).to_lower()
+		_retrain(free[-1], role)
+		match role: # what comes in the crate with it
+			"Machine Gunner": squad["heavy_rounds"] = int(squad["heavy_rounds"]) + Formations.HEAVY_PER_GUN
+			"Medic": squad["dressings"] = int(squad["dressings"]) + int(sim.DRESSINGS_PER_CRATE)
+	else:
+		if int(kit.get(role, 0)) <= 0:
+			return "They have none."
+		for m in men:
+			if m["role"] == role:
+				_retrain(m, "Rifleman")
+				break
+		GameState.forward[Formations.KIT[role]] += 1
+	kit[role] = maxi(0, int(kit.get(role, 0)) + n)
+	squad["kit"] = kit
+	changed.emit()
+	return ""
+
+func _retrain(man: Dictionary, role: String) -> void:
+	man["role"] = role
+	man["display_name"] = "%s %s" % [String(man["display_name"]).get_slice(" ", 0), role]
+	Formations.arm(man, role)
 
 ## New squads fall in on the east side of the yard, out of each other's way.
 func muster_point() -> Vector2:
@@ -634,10 +723,14 @@ func transfer(man_id: String, squad_id: String) -> String:
 		return "%s is still in training." % man["person"]
 	var from: Dictionary = sim.squads[man["squad"]]
 	sim.supply.hand_back(man)
+	if from["id"] != Formations.CAMP: # a man moved by hand is not to be replaced
+		from["want"] = maxi(1, Formations.full_strength(from) - 1)
 	if squad_id == Formations.CAMP:
 		_to_camp(man)
 	else:
-		Formations.post(man, sim.entities, sim.squads[squad_id])
+		var to: Dictionary = sim.squads[squad_id]
+		Formations.post(man, sim.entities, to)
+		to["want"] = maxi(Formations.full_strength(to), sim.get_squad_members(squad_id).size())
 	for squad in [from, sim.squads[squad_id]]:
 		if Formations.is_line(squad):
 			sim.assign_slots(squad)
@@ -687,8 +780,6 @@ func disband(squad_id: String) -> String:
 func set_platoon(squad_id: String, number: int) -> String:
 	if number > platoon_limit():
 		return "Each platoon needs a command post."
-	if number > 0 and platoon(number).size() >= Formations.PLATOON_SQUADS and not platoon(number).has(squad_id):
-		return "A platoon has at most %d squads." % Formations.PLATOON_SQUADS
 	sim.squads[squad_id]["platoon"] = number
 	changed.emit()
 	return "%s %s." % [sim.squads[squad_id]["name"], "joins %s Platoon" % Formations.ordinal(number) if number > 0 else "is on its own again"]
@@ -987,12 +1078,10 @@ static func tick_afar(snap: Dictionary, dt: float, th: TheatreSim) -> void:
 	state["draft_in"] = float(state["draft_in"]) - dt
 	if float(state["draft_in"]) <= 0.0:
 		state["draft_in"] = DRAFT_SEC
-		var most := 8
-		for p in POLICIES:
-			if p[0] == state["policy"]:
-				most = int(p[1])
-		var n := mini(mini(most, beds_of(state) - men_on_strength(ents)), int(th.manpower["friendly"]))
-		if int(snap["rear"]["rations"]) + int(snap["front"]["rations"]) >= 2 and float(th.morale["friendly"]) >= 0.25:
+		var strength := men_on_strength(ents)
+		var kept := keepable(int(snap["rear"]["rations"]) + int(snap["front"]["rations"]), int(snap["rear"]["small_arms"]) + int(snap["front"]["small_arms"]), int(state.get("rifles", 0)), strength)
+		var n := mini(mini(mini(th.afar_share() - strength, Deployment.SEATS), beds_of(state) - strength), mini(int(th.manpower["friendly"]), kept))
+		if float(th.morale["friendly"]) >= 0.25:
 			for _i in range(maxi(0, n)):
 				th.manpower["friendly"] = float(th.manpower["friendly"]) - 1.0
 				var man: Dictionary = th.sim.base.new_man(Vector2.ZERO)

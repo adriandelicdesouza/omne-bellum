@@ -16,6 +16,8 @@ var _open_item: Variant = null
 var _note: String = ""
 var _man_id: String = "" # the man being moved, on the army's page
 var _to_from: int = 0
+var _sub: String = "" # the sheet under a unit's own: "men" or "kit"
+var _plan: Dictionary = {} # the unit being formed: branch, men, kit
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -27,6 +29,8 @@ func _ready() -> void:
 		if visible:
 			_page = 0 if GameState.human_layer_enabled else 2
 			_man_id = ""
+			_sub = ""
+			_plan = {}
 			_from = 0
 			_open_item = null
 			_note = ""
@@ -37,6 +41,12 @@ func handle_key(event: InputEvent) -> bool:
 		_man_id = ""
 		_rebuild()
 		return true
+	if event.is_action_pressed("exit_station") and not (_sub.is_empty() and _plan.is_empty()):
+		_sub = ""
+		_plan = {}
+		_note = ""
+		_rebuild()
+		return true
 	if event.is_action_pressed("exit_station") and _open_item != null:
 		_put_away()
 		return true
@@ -45,6 +55,8 @@ func handle_key(event: InputEvent) -> bool:
 func _put_away() -> void:
 	_open_item = null
 	_man_id = ""
+	_sub = ""
+	_plan = {}
 	_note = ""
 	_rebuild()
 
@@ -197,13 +209,13 @@ func _army_title(what: String) -> String:
 	var base: BaseSim = SectorSim.base
 	match what:
 		"camp": return "Camp: %d ready, %d of %d beds taken" % [Formations.waiting(SectorSim.entities).size(), BaseSim.men_on_strength(SectorSim.entities), base.beds()]
-		"found": return "Form a new squad or section"
+		"found": return "Form a new unit"
 		"transport": return "Lorries %d of %d, guns %d of %d" % [base.lorries().size(), base.lorry_limit(), base.guns().size(), base.gun_limit()]
 	var squad: Dictionary = SectorSim.squads.get(what, {})
 	if squad.is_empty():
 		return ""
 	var number := int(squad.get("platoon", 0))
-	return "%s: %d of %d men%s" % [squad["name"], SectorSim.get_squad_members(what).size(), Formations.full_strength(squad), ", %s Platoon" % Formations.ordinal(number) if number > 0 else ""]
+	return "%s: %s%s" % [squad["name"], _strength_words(what), ", %s Platoon" % Formations.ordinal(number) if number > 0 else ""]
 
 func _army_sheet(what: String) -> void:
 	match what:
@@ -219,6 +231,12 @@ func _army_sheet(what: String) -> void:
 				_posting_sheet(what)
 	if not _note.is_empty():
 		_right.add_child(PaperKit.label(_note, 14, PaperKit.BLUE))
+
+## "9 men", or "7 men, 9 wanted" when some are missing.
+func _strength_words(id: String) -> String:
+	var n := SectorSim.get_squad_members(id).size()
+	var want := Formations.full_strength(SectorSim.squads[id])
+	return "%d %s%s" % [n, "man" if n == 1 else "men", ", %d wanted" % want if want > n else ""]
 
 func _do(act: Callable) -> void:
 	_note = String(act.call())
@@ -236,30 +254,69 @@ func _camp_sheet() -> void:
 		training += int(man.get("stage", "ready") != "ready")
 	_right.add_child(PaperKit.label("%d in training, with room for %d at a time. %d ready for a posting." % [training, base.training_room(), Formations.waiting(SectorSim.entities).size()], 14))
 	_right.add_child(PaperKit.rule())
-	for p in BaseSim.POLICIES:
-		_pick(_right, p[2], func() -> void: _do(func() -> String:
-			base.st["policy"] = p[0]
-			return ""), true, base.policy() == p)
-		_right.add_child(PaperKit.label(p[3], 12, PaperKit.FADED))
+	var ask := int(base.st["ask"])
+	var here := BaseSim.men_on_strength(SectorSim.entities)
+	var set_ask := func(n: int) -> void: _do(func() -> String:
+		base.st["ask"] = n
+		return "")
+	_right.add_child(PaperKit.label("How many men do you want?", 14))
+	_pick(_right, "As many as can be housed, fed and armed", set_ask.bind(BaseSim.ASK_ALL), true, ask == BaseSim.ASK_ALL)
+	_pick(_right, "No more recruits", set_ask.bind(0), true, ask == 0)
+	_pick(_right, "An army of %d men" % (ask if ask > 0 else here), set_ask.bind(ask if ask > 0 else here), true, ask > 0)
+	_pick(_right, "Five more", set_ask.bind((ask if ask > 0 else here) + 5))
+	_pick(_right, "Five fewer", set_ask.bind(maxi(1, (ask if ask > 0 else here) - 5)), ask > 1)
 	_right.add_child(PaperKit.rule())
 	var auto: bool = base.st["auto_post"]
 	_pick(_right, "Fill gaps from camp: on" if auto else "Fill gaps from camp: off", func() -> void: _do(func() -> String:
 		base.st["auto_post"] = not auto
 		return ""), true, auto)
-	_right.add_child(PaperKit.label("Ready men go to whichever squad is missing most." if auto else "Ready men wait until you post them.", 12, PaperKit.FADED))
+	_right.add_child(PaperKit.label("Ready men go to whichever unit is furthest below the strength you set." if auto else "Ready men wait until you post them.", 12, PaperKit.FADED))
 
 func _found_sheet() -> void:
 	var base: BaseSim = SectorSim.base
+	var ready := Formations.waiting(SectorSim.entities).size()
 	_right.add_child(PaperKit.heading("Form a new unit", 22))
-	_right.add_child(PaperKit.label("%d trained men are waiting in camp. Headquarters can lead %d rifle squads and has %d." % [Formations.waiting(SectorSim.entities).size(), base.squad_limit(), base.line_squads().size()], 14))
+	var load := base.command_load()
+	_right.add_child(PaperKit.label("%d trained men are waiting in camp. You direct %s in the line%s" % [ready, "nothing" if load == 0 else ("one unit or platoon" if load == 1 else "%d units and platoons" % load), "." if load < base.command_reach() else ", which is all %d your posts handle well. With more, every order takes longer." % base.command_reach()], 14))
 	_right.add_child(PaperKit.rule())
-	for branch in Formations.ORDER:
-		var spec: Dictionary = Formations.BRANCHES[branch]
-		var problem := base.found_problem(branch)
-		_pick(_right, "%s, %d men" % [spec["label"], spec["men"]], func() -> void: _do(func() -> String:
-			var id := base.found(branch)
-			return "%s has been formed." % SectorSim.squads[id]["name"] if not id.is_empty() else base.found_problem(branch)), problem.is_empty())
-		_right.add_child(PaperKit.label(spec["about"] if problem.is_empty() else problem, 12, PaperKit.FADED))
+	if _plan.is_empty():
+		for branch in Formations.ORDER:
+			var spec: Dictionary = Formations.BRANCHES[branch]
+			_pick(_right, spec["label"], func() -> void:
+				_plan = {"branch": branch, "men": 1, "kit": {}}
+				_note = ""
+				_rebuild(), ready > 0)
+			_right.add_child(PaperKit.label(spec["about"], 12, PaperKit.FADED))
+		return
+	var branch: String = _plan["branch"]
+	var kit: Dictionary = _plan["kit"]
+	_plan["men"] = clampi(int(_plan["men"]), 1, maxi(1, ready))
+	var men: int = _plan["men"]
+	_right.add_child(PaperKit.label("%s: %d %s" % [Formations.BRANCHES[branch]["label"], men, "man" if men == 1 else "men"], 18))
+	var change := func(n: int) -> void:
+		_plan["men"] = n
+		_rebuild()
+	_pick(_right, "One more", change.bind(men + 1), men < ready)
+	_pick(_right, "One fewer", change.bind(men - 1), men > 1)
+	_pick(_right, "Five more", change.bind(mini(ready, men + 5)), men < ready)
+	_pick(_right, "All %d" % ready, change.bind(ready), men < ready)
+	if branch == "line":
+		var special := 0
+		for role in kit:
+			special += int(kit[role])
+		for role in Formations.KIT:
+			var n := int(kit.get(role, 0))
+			var left := base.store_total(Formations.KIT[role])
+			_pick(_right, "%s: %d (%d in the stores)" % [Formations.KIT_WORDS[role][1], n, left], func() -> void:
+				kit[role] = n + 1 if n < left and special < men - 1 else 0
+				_rebuild(), left > 0 and (men > 1 or n > 0))
+	var problem := base.found_problem(men, kit)
+	_pick(_right, "Form it", func() -> void:
+		var id := base.found(branch, men, kit)
+		_plan = {}
+		_do(func() -> String: return "%s has been formed." % SectorSim.squads[id]["name"] if not id.is_empty() else base.found_problem(men, kit)), problem.is_empty())
+	if not problem.is_empty():
+		_right.add_child(PaperKit.label(problem, 12, PaperKit.RED))
 
 func _transport_sheet() -> void:
 	var base: BaseSim = SectorSim.base
@@ -275,16 +332,66 @@ func _formation_sheet(id: String) -> void:
 	var base: BaseSim = SectorSim.base
 	var squad: Dictionary = SectorSim.squads[id]
 	_right.add_child(PaperKit.heading(squad["name"], 22))
-	_right.add_child(PaperKit.label("Click a man to move him or give him the squad." if Formations.is_line(squad) else String(Formations.BRANCHES.get(Formations.branch(squad), {"about": "Serves its own gun."})["about"]), 13, PaperKit.FADED))
-	for man in SectorSim.get_squad_members(id).slice(0, 6):
+	_right.add_child(PaperKit.label(String(Formations.BRANCHES.get(Formations.branch(squad), {"about": "Serves its own gun."})["about"]) if _sub != "men" else "Click a man to move him or give him the unit.", 13, PaperKit.FADED))
+	if _sub == "men":
+		_men_sheet(id)
+		return
+	if _sub == "kit":
+		_kit_sheet(id)
+		return
+	var men := SectorSim.get_squad_members(id)
+	var want := Formations.full_strength(squad)
+	_right.add_child(PaperKit.label("%s." % _strength_words(id), 15))
+	var open_sub := func(what: String) -> void:
+		_sub = what
+		_to_from = 0
+		_note = ""
+		_rebuild()
+	_pick(_right, "The men", open_sub.bind("men"), not men.is_empty())
+	if Formations.is_line(squad):
+		_pick(_right, "What they carry", open_sub.bind("kit"), not men.is_empty())
+	_pick(_right, "Keep it at %d: one more" % want, func() -> void: _do(func() -> String:
+		base.set_strength(id, want + 1)
+		return "Kept at %d men." % (want + 1)))
+	_pick(_right, "Keep it at %d: one fewer" % want, func() -> void: _do(func() -> String:
+		base.set_strength(id, want - 1)
+		return "Kept at %d men. Nobody leaves until you move him." % (want - 1)), want > 1)
+	_right.add_child(PaperKit.rule())
+	_unit_picks(id)
+
+func _men_sheet(id: String) -> void:
+	const ROOM: int = 8
+	var men := SectorSim.get_squad_members(id)
+	if _to_from >= men.size():
+		_to_from = 0
+	for man in men.slice(_to_from, _to_from + ROOM):
 		_pick(_right, "%s, %s. %s" % [man["person"], String(man["role"]).to_lower(), HumanLayer.tiredness_word(man).capitalize()], func() -> void:
 			_man_id = man["id"]
 			_to_from = 0
 			_note = ""
 			_rebuild())
-	_right.add_child(PaperKit.rule())
+	if men.size() > ROOM:
+		_pick(_right, "More men (%d in all)" % men.size(), func() -> void:
+			_to_from += ROOM
+			_rebuild())
+
+## Machine guns, medical bags and tools: a crate each from the stores, and a man to carry it.
+func _kit_sheet(id: String) -> void:
+	var base: BaseSim = SectorSim.base
+	var kit := Formations.kit_of(SectorSim.squads[id])
+	for role in Formations.KIT:
+		var word: String = Formations.KIT_WORDS[role][0]
+		var n := int(kit.get(role, 0))
+		var left := base.store_total(Formations.KIT[role])
+		_right.add_child(PaperKit.label("%s: %d. In the stores: %s, %d." % [Formations.KIT_WORDS[role][1], n, String(Stores.LABELS[Formations.KIT[role]]).to_lower(), left], 13, PaperKit.FADED))
+		_pick(_right, "Issue a %s" % word, func() -> void: _do(func() -> String: return base.issue_kit(id, role, 1)), left > 0)
+		_pick(_right, "Take a %s back" % word, func() -> void: _do(func() -> String: return base.issue_kit(id, role, -1)), n > 0)
+
+func _unit_picks(id: String) -> void:
+	var base: BaseSim = SectorSim.base
+	var squad: Dictionary = SectorSim.squads[id]
 	var ready := Formations.waiting(SectorSim.entities)
-	_pick(_right, "Take in a man from camp (%d ready)" % ready.size(), func() -> void: _do(func() -> String: return base.transfer(ready[0]["id"], id)), not ready.is_empty() and SectorSim.get_squad_members(id).size() < Formations.full_strength(squad))
+	_pick(_right, "Take in a man from camp (%d ready)" % ready.size(), func() -> void: _do(func() -> String: return base.transfer(ready[0]["id"], id)), not ready.is_empty())
 	if Formations.is_line(squad):
 		var now := int(squad.get("platoon", 0))
 		var next := (now + 1) % (base.platoon_limit() + 1)
@@ -315,18 +422,18 @@ func _posting_sheet(id: String) -> void:
 		_man_id = ""
 		_do(func() -> String: return base.transfer(who, to))
 	if Formations.is_line(SectorSim.squads[id]):
-		_pick(_right, "Give him the squad", func() -> void:
+		_pick(_right, "Give him the unit", func() -> void:
 			var who := _man_id
 			_man_id = ""
 			_do(func() -> String: return base.appoint(who)), man["role"] != "Squad Leader")
 	_pick(_right, "Send him to camp", move.bind(Formations.CAMP))
-	var others: Array[String] = base.formations().filter(func(f: String) -> bool: return f != id and SectorSim.get_squad_members(f).size() < Formations.full_strength(SectorSim.squads[f]))
+	var others: Array[String] = base.formations().filter(func(f: String) -> bool: return f != id)
 	if _to_from >= others.size():
 		_to_from = 0
 	for f in others.slice(_to_from, _to_from + 5):
 		_pick(_right, "Move him to %s" % SectorSim.squads[f]["name"], move.bind(f))
 	if others.size() > 5:
-		_pick(_right, "More squads", func() -> void:
+		_pick(_right, "More units", func() -> void:
 			_to_from += 5
 			_rebuild())
 	_right.add_child(PaperKit.pick(0, "Leave him where he is [Esc]", func() -> void:

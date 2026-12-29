@@ -623,9 +623,9 @@ func _send_replacement(faction: String) -> void:
 	if int(sim.reserves[faction]) <= 0 or (faction == "friendly" and sim.base.active): # our own men come out of camp
 		return
 	var weakest: Dictionary = {}
-	var fewest := SQUAD_SIZE
+	var fewest := 1.0
 	for squad in sim.squads.values():
-		var n: int = sim.get_squad_members(squad["id"]).size()
+		var n: float = sim.get_squad_members(squad["id"]).size() / maxf(1.0, float(squad.get("want", SQUAD_SIZE)))
 		if squad["faction"] == faction and n < fewest:
 			fewest = n
 			weakest = squad

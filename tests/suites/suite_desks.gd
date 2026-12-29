@@ -4,6 +4,8 @@ extends RefCounted
 
 const ALL_KINDS: Array[String] = ["tent", "tent", "tent", "barracks", "barracks", "barracks", "barracks", "hospital", "command", "command", "workshop", "garage", "warehouse", "training", "signals", "watchtower"]
 
+const KIT: Dictionary = {"Machine Gunner": 1, "Medic": 1} # what these tests hand out
+
 var _sim: Node
 var _gs: Node
 
@@ -65,15 +67,19 @@ func _test_new_war(t: SceneTree) -> void:
 	var menu := _show(t, CampaignMenu.new())
 	menu._setup.clear()
 	menu._new_page()
-	t.check(menu._actions.size() <= 9 and _press(menu, "Time to build up"), "a new war asks how long the quiet lasts")
-	t.check(_press(menu._side, "A day's work") and is_equal_approx(menu._setup["quiet_hours"], 8.0), "and takes the answer")
+	t.check(menu._actions.size() <= 9 and _press(menu, "The front"), "a new war asks how tense the front is")
+	t.check(_press(menu._side, "Sleepy") and is_equal_approx(menu._setup["tension"], 6.5), "and takes the answer")
 	t.check(_press(menu, "How real it should be") and menu._actions.size() <= 9, "D16: the rules have a sheet of their own")
 	t.check(_press(menu, "Permanent") or _press(menu, "The dead") or menu._actions.size() == 6, "docs/09: with the six rules on it")
 	_sim.theatre = null
 	menu._new_page()
+	t.check(_press(menu, "First trip") and menu._actions.size() <= 9, "a new war asks what to bring")
+	t.check(_press(menu, "Unload") and _press(menu, "Men") and _press(menu._side, "2 lorries") and Deployment.men(menu._setup["lift"]) == 32, "and the lorries can be loaded anew")
+	menu._setup["lift"] = Deployment.USUAL.duplicate()
+	menu._new_page()
 	_press(menu, "Begin the war")
 	t.check(_sim.base.active and _sim.theatre.opening == "outpost", "a new war starts from a camp, not with an army")
-	t.check(_sim.base.line_squads().size() == 1, "with a single squad in the line")
+	t.check(_sim.base.formations().is_empty() and Formations.waiting(_sim.entities).size() == Deployment.men(Deployment.USUAL), "and with no unit formed for you")
 	_shut(menu)
 	t.auto_accept_quit = true
 	t.paused = false
@@ -126,7 +132,17 @@ func _test_found_at_the_desk(t: SceneTree) -> void:
 	desk._turn_to(PersonnelDeskView.ARMY)
 	t.check(desk._actions.size() <= 9 and _press(desk, "Form a new"), "the personnel desk can form units")
 	t.check(desk._actions.size() <= 9, "D16: on nine keys")
-	t.check(_press(desk, Formations.BRANCHES["line"]["label"]) and base.line_squads().size() == before + 1, "a rifle squad is formed from the men in camp")
+	t.check(_press(desk, Formations.BRANCHES["line"]["label"]) and desk._actions.size() <= 9, "D16: the sheet for one of them too")
+	for _i in range(6):
+		_press(desk, "One more")
+	_press(desk, "Machine gun")
+	t.check(_press(desk, "Form it") and base.line_squads().size() == before + 1, "a unit is formed from the men in camp")
+	var made := base.line_squads()[-1]
+	t.check(_sim.get_squad_members(made).size() == 7 and Formations.kit_of(_sim.squads[made]).get("Machine Gunner", 0) == 1, "of as many men as were asked for, with what they were given (%d, %s)" % [_sim.get_squad_members(made).size(), _sim.squads[made]])
+	desk._put_away()
+	desk._open({"army": made})
+	t.check(_press(desk, "Keep it at 7: one more") and Formations.full_strength(_sim.squads[made]) == 8, "its strength can be changed")
+	t.check(_press(desk, "What they carry") and _press(desk, "Issue a medical bag") and _sim.get_squad_members(made).any(func(m: Dictionary) -> bool: return m["role"] == "Medic"), "and so can what it carries")
 	_shut(desk)
 
 func _test_a_large_army(t: SceneTree) -> void:
@@ -137,7 +153,7 @@ func _test_a_large_army(t: SceneTree) -> void:
 	var formed := 0
 	for i in range(12):
 		for branch in ["line", "engineers", "medical", "supply"]:
-			formed += int(not base.found(branch).is_empty())
+			formed += int(not base.found(branch, 5).is_empty())
 	t.check(base.line_squads().size() >= 6 and formed >= 7, "beds and command posts allow a large army (%d squads in the line, %d units formed)" % [base.line_squads().size(), formed])
 	for i in range(4):
 		base.set_platoon(base.line_squads()[i], 1 + i / 2)
@@ -179,6 +195,7 @@ func _test_any_lorry_and_gun(t: SceneTree) -> void:
 	_stand("gun_position")
 	for kind in Stores.KINDS:
 		_gs.backline[kind] = 40
+	base.found("supply", 2)
 	base.order_lorry()
 	base.order_gun()
 	var trucks := base.lorries()
@@ -226,9 +243,9 @@ func _test_camp_is_drawn(t: SceneTree) -> void:
 func _test_first_steps(t: SceneTree) -> void:
 	_open_war()
 	var guide := Orientation.new()
-	t.check(not guide._is_done("camp") and not guide._is_done("grow"), "the first steps ask for beds and a second squad")
+	t.check(not guide._is_done("form") and not guide._is_done("camp") and not guide._is_done("grow"), "the first steps ask for a unit, beds and recruits")
 	_stand("tent")
-	_men(8)
-	_sim.base.found("line")
-	t.check(guide._is_done("camp") and guide._is_done("grow"), "and see that they were done")
+	_sim.base.receive(3, SectorLayout.TRUCK_YARD)
+	_sim.base.found("line", 6, KIT)
+	t.check(guide._is_done("form") and guide._is_done("camp") and guide._is_done("grow"), "and see that they were done")
 	guide.free()

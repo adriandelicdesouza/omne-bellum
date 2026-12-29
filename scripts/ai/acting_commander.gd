@@ -37,7 +37,7 @@ func suggestion(ent: Dictionary) -> String:
 	var newest := newest_contact()
 	if not newest.is_empty():
 		return "%s, enemy last seen at %s. Keep them from getting closer." % [mine["name"], newest["grid"]]
-	if SectorSim.count_fit("friendly") >= 10 and GameState.forward_ammo_crates >= 10:
+	if (SectorSim.base.active or SectorSim.count_fit("friendly") >= 10) and SectorSim.base.near_ammo() >= 10:
 		return "%s, it's quiet in front of you. Push a few men out toward %s when you're ready." % [mine["name"], SectorLayout.grid_ref(SectorLayout.MID_NORTH)]
 	return ""
 

@@ -65,6 +65,7 @@ static func tick(snap: Dictionary, dt: float, ctx: Dictionary) -> Dictionary:
 		_shoot(snap, side, men[side], men[other(side)], contact, dt, ctx, result)
 	if contact > CONTACT_QUIET:
 		for side in SIDES: # both sides count what they meet, and nobody counts perfectly
+			t2["met"] = true
 			t2["estimate"][side] = roundi((men[other(side)] as Array).size() * rng.randf_range(0.8, 1.2))
 	_shells(snap, dt, attackers, men, rng, result)
 	_supply(snap, dt, ctx.get("policy", SupplySim.DEFAULT_POLICY))
@@ -274,7 +275,7 @@ static func _replace(snap: Dictionary, dt: float, ctx: Dictionary) -> void:
 			for ent in snap["entities"].values():
 				if ent["kind"] == "infantry" and ent["squad"] == squad["id"] and ent["status"] == "ok":
 					n += 1
-			if n < InfantrySim.SQUAD_SIZE:
+			if n < int(squad.get("want", InfantrySim.SQUAD_SIZE)):
 				snap["reserves"][side] = int(snap["reserves"][side]) - 1
 				(ctx["recruit"] as Callable).call(snap, squad)
 				break

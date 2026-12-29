@@ -173,9 +173,10 @@ func _ready() -> void:
 
 ## The opening of the vertical slice: [id, name, side]. A campaign can open with fewer.
 const SLICE_SQUADS: Array = [["alpha", "Alpha", "friendly"], ["bravo", "Bravo", "friendly"], ["east_1", "East-1", "enemy"], ["east_2", "East-2", "enemy"]]
-const OUTPOST_SQUADS: Array = [["alpha", "Alpha", "friendly"], ["east_1", "East-1", "enemy"], ["east_2", "East-2", "enemy"]]
+const NO_SQUADS: Array = [] # a camp with some men in it, and an enemy TheatreSim draws by lot
 
-func reset_vertical_slice_state(with_units: bool = true, opening: Array = SLICE_SQUADS) -> void:
+## `fill` puts in whatever else the sector opens with, when no squads are given.
+func reset_vertical_slice_state(with_units: bool = true, opening: Array = SLICE_SQUADS, fill: Callable = Callable()) -> void:
 	if people == null:
 		people = HumanLayer.new(self)
 		soldier_down.connect(func(id: String, dead: bool) -> void:
@@ -242,9 +243,11 @@ func reset_vertical_slice_state(with_units: bool = true, opening: Array = SLICE_
 		var side: Array = starts[row[2]]
 		var alone := opening.filter(func(r: Array) -> bool: return r[2] == row[2]).size() == 1
 		_add_squad(row[0], row[1], row[2], ((side[0] as Vector2) + side[1]) * 0.5 if alone else side[squad_ids(row[2]).size()])
-	if opening == OUTPOST_SQUADS:
-		base.open_outpost() # before the views look, so that they draw the first crews and the depot
-	sector_reset.emit()
+	if opening.is_empty():
+		if fill.is_valid():
+			fill.call()
+		base.open_outpost()
+	sector_reset.emit() # last, so that the views and the enemy commander find everybody in place
 
 func make_gun(gun_id: String, at: Vector2) -> Dictionary:
 	return {
@@ -265,22 +268,33 @@ func make_gun(gun_id: String, at: Vector2) -> Dictionary:
 		"shells_fired": 0
 	}
 
-func _add_squad(squad_id: String, squad_name: String, faction: String, at: Vector2) -> void:
+func _add_squad(squad_id: String, squad_name: String, faction: String, at: Vector2, men: int = InfantrySim.SQUAD_SIZE) -> void:
 	squads[squad_id] = make_squad(squad_id, squad_name, faction, at)
-	for ent in make_squad_members(squads[squad_id]):
+	for ent in make_squad_members(squads[squad_id], men):
 		entities[ent["id"]] = ent
 	assign_slots(squads[squad_id])
 	for ent in get_squad_members(squad_id):
 		ent["pos"] = ent["order_target"]
 
-## A fresh enemy squad comes up from his rear. It walks to the line like his replacements do.
-func reinforce_enemy(title: Array) -> void:
+## An enemy group that was there before we came, in the place it holds.
+func post_enemy(title: Array, at: Vector2, men: int) -> void:
+	_add_squad(title[0], title[1], "enemy", at, men)
+	squads[title[0]]["home"] = at
+
+## Where an enemy squad belongs when it is not going anywhere.
+func enemy_home(squad_id: String, place: int) -> Vector2:
+	return squads[squad_id].get("home", line_post("enemy", place))
+
+## A fresh enemy squad comes up from his rear. It walks to its place like his replacements do.
+func reinforce_enemy(title: Array, home: Vector2 = Vector2.INF, men: int = InfantrySim.SQUAD_SIZE) -> void:
 	var at := SectorLayout.ENEMY_REPLACEMENTS
 	var place := squad_ids("enemy").size()
-	_add_squad(title[0], title[1], "enemy", at)
+	_add_squad(title[0], title[1], "enemy", at, men)
+	if home != Vector2.INF:
+		squads[title[0]]["home"] = home
 	for ent in get_squad_members(title[0]):
 		soldier_joined.emit(ent["id"])
-	squads[title[0]]["target"] = line_post("enemy", place)
+	squads[title[0]]["target"] = enemy_home(title[0], place)
 	assign_slots(squads[title[0]])
 
 ## A squad of ours arriving from another front.
@@ -318,7 +332,7 @@ func make_squad(squad_id: String, squad_name: String, faction: String, at: Vecto
 		"heavy_rounds": 3, "dressings": 6, "meals": 12
 	}
 
-func make_squad_members(squad: Dictionary) -> Array[Dictionary]:
+func make_squad_members(squad: Dictionary, men: int = InfantrySim.SQUAD_SIZE) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var squad_id: String = squad["id"]
 	var faction: String = squad["faction"]
@@ -327,7 +341,13 @@ func make_squad_members(squad: Dictionary) -> Array[Dictionary]:
 		["scout" if faction == "enemy" else "eng", "Rifleman" if faction == "enemy" else "Engineer"],
 		["rfl", "Rifleman"], ["rfl", "Rifleman"]
 	]
-	for i in range(roles.size()):
+	while roles.size() < men:
+		# assumption: he brings a machine gun for every eight men
+		roles.append(["mg", "Machine Gunner"] if roles.size() % 8 == 1 else ["rfl", "Rifleman"])
+	if men != InfantrySim.SQUAD_SIZE:
+		squad["want"] = men
+		squad["next_number"] = maxi(men, InfantrySim.SQUAD_SIZE)
+	for i in range(men):
 		var id := "%s_%d_%s" % [squad_id, i + 1, roles[i][0]]
 		var role: String = roles[i][1]
 		out.append(infantry.make_soldier(id, squad_id, faction, role, "%s-%d %s" % [squad["name"], i + 1, role], squad["target"]))

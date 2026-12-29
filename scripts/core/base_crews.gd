@@ -29,6 +29,7 @@ func tick(dt: float) -> void:
 	var sim: Node = base.sim
 	var hands: Array[Dictionary] = []
 	var carriers: Array[Dictionary] = []
+	var spare: Array[Dictionary] = []
 	for squad in sim.squads.values():
 		if squad["faction"] != "friendly" or Formations.is_line(squad):
 			continue
@@ -48,7 +49,20 @@ func tick(dt: float) -> void:
 				"medical": _medic(man, i)
 				"mechanics": _at_building(man, i, "workshop")
 				"gunners": _gunner(man, i, squad)
-				"camp": _recruit(man, i)
+				"camp":
+					if String(man.get("stage", "ready")) == "ready" and man.get("job", {}).get("do", "") != "watch":
+						spare.append(man)
+					else:
+						_recruit(man, i)
+	# Before there are engineers or carriers, whoever is in camp lends a hand, slower than men who know how
+	if hands.is_empty() and carriers.is_empty():
+		carriers = spare
+	else:
+		for i in range(spare.size()):
+			if not String(spare[i]["carrying"]).is_empty():
+				carriers.append(spare[i]) # he finishes the trip he is on
+			else:
+				_recruit(spare[i], i)
 	_guards(carriers)
 	_build(hands, carriers, step)
 
