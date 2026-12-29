@@ -12,6 +12,8 @@ func run(t: SceneTree) -> void:
 	_gs = t.root.get_node("GameState")
 	_era.use("ww2_western_front")
 	_test_objective(t)
+	_test_seeds(t)
+	_test_settled(t)
 	_test_crates(t)
 	_test_crate_never_lost(t)
 	_test_priority(t)
@@ -70,6 +72,27 @@ func _test_objective(t: SceneTree) -> void:
 	_sim.resting = true
 	_start()
 	_sim.resting = false
+
+func _test_seeds(t: SceneTree) -> void:
+	var rolls: Array[int] = []
+	for s in [3, 4, 3]:
+		_sim.start_campaign(s, "europe_farmland")
+		rolls.append(_sim.infantry.rng.randi())
+	t.check(rolls[0] != rolls[1], "two wars don't open with the same battle")
+	t.check(rolls[0] == rolls[2], "D10: the same seed gives the same battle again")
+
+func _test_settled(t: SceneTree) -> void:
+	_start()
+	var man: Dictionary = _men("alpha")[0]
+	t.check(is_equal_approx(InfantrySim.settled_cover(man, 0.6), 0.7), "a prepared hedge hides a quarter of what still showed: 0.6 + 0.4 x 0.25")
+	t.check(is_equal_approx(InfantrySim.settled_cover(man, 0.9), 0.9) and InfantrySim.settled_cover(man, 0.0) == 0.0, "a trench gains nothing, nor does open ground")
+	man["moving"] = true
+	InfantrySim.settled_cover(man, 0.6)
+	man["moving"] = false
+	t.check(is_equal_approx(InfantrySim.settled_cover(man, 0.6), 0.6), "a man who has just moved has only the hedge")
+	for _i in range(90):
+		InfantrySim.settled_cover(man, 0.6)
+	t.check(is_equal_approx(InfantrySim.settled_cover(man, 0.6), 0.7), "after 90 s he has settled in")
 
 func _test_crates(t: SceneTree) -> void:
 	_start()

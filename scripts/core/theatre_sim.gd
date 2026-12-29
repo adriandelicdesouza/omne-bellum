@@ -121,6 +121,7 @@ func open(new_seed: int, new_biome: String) -> void:
 	SectorLayout.use(layout_of(active_id))
 	GameState.reset_stocks()
 	sim.reset_vertical_slice_state()
+	sim.infantry.rng.seed = campaign_seed * 131 + 1944 # or every war's first battle would go the same way
 	for row in [0, 2]:
 		var rec: Dictionary = sectors[sector_id(2, row)]
 		var snap := _blank_contest()
@@ -496,6 +497,8 @@ func arrive(wanted: String, group: Dictionary) -> String:
 	var orders_kept: Dictionary = sim.supply.policy
 	var running: bool = sim.supply.enabled
 	sim.restore_state(snap)
+	if not snap.get("infantry", {}).has("rng_state"): # never fought in full before
+		sim.infantry.rng.seed = rng.randi()
 	sim.supply.policy = orders_kept # standing orders belong to the commander, not to the ground
 	sim.supply.enabled = running
 	sim.settle_after_move()
