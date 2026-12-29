@@ -40,21 +40,11 @@ func _ready() -> void:
 	_flash.position = Vector3(0.0, 0.05, -0.9)
 	add_child(_flash)
 
-static func _sleeves() -> ArrayMesh:
-	var kit := MeshKit.new()
-	var sleeve := SoldierView._paint(EraLoader.look("friendly"), "cloth", Color(0.165, 0.155, 0.092, 0.96))
-	var skin := Color(0.46, 0.30, 0.215, 0.7)
-	kit.tube(Vector3(-0.20, -0.34, 0.16), Vector3(-0.045, -0.075, -0.17), 0.058, 0.038, sleeve, 10)
-	kit.ball(Vector3(-0.018, -0.052, -0.205), Vector3(0.042, 0.030, 0.052), skin, 5, 9)
-	kit.tube(Vector3(0.18, -0.36, 0.42), Vector3(0.035, -0.095, 0.21), 0.058, 0.040, sleeve, 10)
-	kit.ball(Vector3(0.010, -0.058, 0.165), Vector3(0.036, 0.042, 0.048), skin, 5, 9)
-	return kit.commit()
-
 func equip(ent: Dictionary) -> void:
 	_weapon_id = ent["weapon"]
 	_shape = CombatModel.weapon(_weapon_id, EraLoader.active_era)["model"]
 	_model.mesh = WeaponMeshes.of(_shape, true)
-	_arms.mesh = _sleeves()
+	_arms.mesh = SoldierView.view_arms(_shape, EraLoader.look("friendly"))
 	_busy = 0.0
 	_busy_kind = ""
 	aim = 0.0

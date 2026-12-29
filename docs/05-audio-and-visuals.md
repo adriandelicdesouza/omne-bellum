@@ -2,6 +2,7 @@
 
 ## Visual Direction: Ravenfield-Poly + Realistic Atmosphere
 - **Geometry:** Clean, readable low-poly silhouettes inspired by *Ravenfield*—keeps draw distances large, destructible trench meshes cheap, and multi-era asset production realistic for a small team/solo dev.
+- **Soldiers:** One skinned body per uniform. `SoldierView` bends each limb to a target, so boots stay planted, hands hold the weapon, and men kneel, crawl, dig, bandage and fall without stored animations. The same arms are drawn in first person.
 - **Color & Lighting:** Grounded, muted military palettes (mud, wet olive, slate, overcast sky, winter dust) with **dynamic weather and a full 24h day/night cycle** (dark tense nights where flares and muzzle flashes pop) plus optional **seasonal drift** over multi-week campaigns.
 - **Field HUD:** **Ultra-minimal & diegetic**—no permanent minimap or arcade clutter. Check compass/pocket watch/map physically, perform physical magazine checks, and read fire intensity through subtle suppression vignettes.
 - **VFX Weight:** Crisp muzzle flashes, tracer arcs, lingering volumetric smoke, dirt plumes, mud kickup, and lingering battlefield debris make simple geometry feel serious and tense.

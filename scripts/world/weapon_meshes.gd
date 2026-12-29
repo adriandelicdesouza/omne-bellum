@@ -1,153 +1,162 @@
 class_name WeaponMeshes
 extends RefCounted
 ## Small arms by the shape an era pack names (D8). The muzzle points along -Z and the bore runs near
-## y = 0.018. SIGHT_M is the height of the line through both sights, where the player's eye goes.
+## y = 0.018. The rifles are downloaded models (see THIRD-PARTY-NOTICES.md) with sights fitted here;
+## the machine guns are built from code. SIGHT_M is the height of the line through both sights, where
+## the player's eye goes.
 
-const SIGHT_M: Dictionary = {"bolt_rifle": 0.060, "machine_gun": 0.0725, "assault_rifle": 0.086, "curved_rifle": 0.066, "belt_gun": 0.084}
-const WOOD := Color(0.105, 0.060, 0.032, 0.62)
+const SIGHT_M: Dictionary = {"bolt_rifle": 0.062, "machine_gun": 0.074, "assault_rifle": 0.121, "curved_rifle": 0.086, "belt_gun": 0.090}
+## Where the hands go: the wrist of the grip, and the underside of the fore-end.
+const GRIP: Vector3 = Vector3(0.0, -0.050, 0.165)
+const SUPPORT: Dictionary = {
+	"bolt_rifle": Vector3(0, -0.020, -0.17), "machine_gun": Vector3(0, -0.035, -0.17), "assault_rifle": Vector3(0, -0.018, -0.17),
+	"curved_rifle": Vector3(0, -0.012, -0.19), "belt_gun": Vector3(0, -0.040, -0.19)
+}
+const WOOD := Color(0.130, 0.070, 0.034, 0.58)
 const POLYMER := Color(0.030, 0.031, 0.033, 0.72)
 
 static func of(model: String, friendly: bool) -> ArrayMesh:
+	var k := MeshKit.new()
 	match model:
-		"machine_gun": return _light_machine_gun(friendly)
-		"assault_rifle": return _assault_rifle()
-		"curved_rifle": return _curved_rifle()
-		"belt_gun": return _belt_gun()
-	return _bolt_rifle(friendly)
+		"machine_gun":
+			if friendly:
+				_magazine_gun(k)
+			else:
+				_jacketed_gun(k)
+		"assault_rifle":
+			BakedModel.of("assault_rifle").add_to(k, "body")
+			_sights(k, SIGHT_M["assault_rifle"], -0.30, 0.150, 0.030)
+		"curved_rifle":
+			BakedModel.of("curved_rifle").add_to(k, "body", {"wood": Color(0.165, 0.080, 0.036, 0.5)})
+			_notch(k, SIGHT_M["curved_rifle"], -0.40, -0.085)
+		"belt_gun": _belt_gun(k)
+		_:
+			BakedModel.of("bolt_rifle").add_to(k, "body", {"wood": WOOD if friendly else Color(0.105, 0.052, 0.030, 0.5)})
+			_sights(k, SIGHT_M["bolt_rifle"], -0.63, 0.060, 0.022)
+	return k.commit()
 
 static func _blued() -> Color:
 	return MeshKit.shade(MeshKit.STEEL, 0.55)
 
 ## Post between two ears at the front, ring at the back.
-static func _sights(k: MeshKit, height: float, front_z: float, rear_z: float) -> void:
-	k.box(Vector3(0, height - 0.014, front_z), Vector3(0.0035, 0.028, 0.008), MeshKit.DARK)
+static func _sights(k: MeshKit, height: float, front_z: float, rear_z: float, foot: float) -> void:
+	k.box(Vector3(0, height - foot * 0.5, front_z), Vector3(0.0035, foot, 0.008), MeshKit.DARK)
 	for side in [-1.0, 1.0]:
-		k.box(Vector3(side * 0.010, height - 0.012, front_z), Vector3(0.002, 0.030, 0.012), MeshKit.DARK)
+		k.box(Vector3(side * 0.010, height - foot * 0.5 + 0.004, front_z), Vector3(0.002, foot + 0.004, 0.012), MeshKit.DARK)
+	k.box(Vector3(0, height - 0.018, rear_z), Vector3(0.012, 0.016, 0.010), MeshKit.DARK)
 	for i in range(14):
 		var a := Vector2.from_angle(TAU * i / 14.0) * 0.0095
 		var b := Vector2.from_angle(TAU * (i + 1) / 14.0) * 0.0095
 		k.tube(Vector3(a.x, height + a.y, rear_z), Vector3(b.x, height + b.y, rear_z), 0.0018, 0.0018, MeshKit.DARK, 5)
 
-static func _bolt_rifle(friendly: bool) -> ArrayMesh:
-	var k := MeshKit.new()
-	var height: float = SIGHT_M["bolt_rifle"]
-	k.box(Vector3(0, -0.072, 0.31), Vector3(0.036, 0.115, 0.22), WOOD, 0.0, 0.1)
-	k.box(Vector3(0, -0.036, 0.15), Vector3(0.032, 0.058, 0.16), WOOD)
-	k.box(Vector3(0, -0.015, -0.18), Vector3(0.044, 0.055, 0.56), WOOD)
-	k.tube(Vector3(0, 0.018, 0.10), Vector3(0, 0.018, -0.12), 0.017, 0.017, _blued(), 16)
-	k.tube(Vector3(0, 0.018, 0.135), Vector3(0, 0.018, 0.10), 0.009, 0.014, _blued(), 14)
-	k.tube(Vector3(0, 0.018, -0.12), Vector3(0, 0.018, -0.66), 0.012, 0.009, _blued(), 10)
-	k.box(Vector3(0, 0.040, 0.07), Vector3(0.012, 0.018, 0.010), MeshKit.DARK)
-	_sights(k, height, -0.63, 0.07)
-	k.tube(Vector3(0.015, 0.012, 0.08), Vector3(0.042, -0.018, 0.085), 0.0045, 0.0045, _blued(), 7)
-	k.ball(Vector3(0.044, -0.021, 0.085), Vector3(0.008, 0.008, 0.008), _blued(), 6, 10)
-	k.box(Vector3(0, -0.068, 0.06), Vector3(0.008, 0.008, 0.09), MeshKit.STEEL)
-	if not friendly:
-		k.box(Vector3(0, -0.060, 0.0), Vector3(0.028, 0.045, 0.09), MeshKit.STEEL)
-	return k.commit()
+## Post in a hood at the front, open notch at the back.
+static func _notch(k: MeshKit, height: float, front_z: float, rear_z: float) -> void:
+	k.box(Vector3(0, height - 0.012, front_z), Vector3(0.0035, 0.024, 0.006), MeshKit.DARK)
+	for side in [-1.0, 1.0]:
+		k.box(Vector3(side * 0.010, height - 0.008, front_z), Vector3(0.002, 0.026, 0.010), MeshKit.DARK)
+		k.box(Vector3(side * 0.0065, height - 0.007, rear_z), Vector3(0.0080, 0.014, 0.005), MeshKit.DARK)
+	k.box(Vector3(0, height - 0.018, rear_z), Vector3(0.021, 0.012, 0.006), MeshKit.DARK)
 
-static func _light_machine_gun(friendly: bool) -> ArrayMesh:
-	var k := MeshKit.new()
+static func _bipod(k: MeshKit, z: float, y: float) -> void:
+	k.tube(Vector3(0, y, z - 0.015), Vector3(0, y, z + 0.015), 0.019, 0.019, _blued(), 12)
+	for side in [-1.0, 1.0]:
+		k.tube(Vector3(side * 0.010, y - 0.012, z), Vector3(side * 0.115, -0.250, z - 0.035), 0.0065, 0.0055, _blued(), 8)
+		k.block(Vector3(side * 0.118, -0.258, z - 0.036), Vector3(0.030, 0.010, 0.045), _blued(), 0.003)
+
+static func _pistol_grip(k: MeshKit, z: float, color: Color) -> void:
+	k.plate([Vector2(z - 0.022, -0.035), Vector2(z + 0.026, -0.035), Vector2(z + 0.052, -0.135), Vector2(z + 0.008, -0.140)], 0.030, color, 0.007)
+	# Trigger guard and trigger
+	k.tube(Vector3(0, -0.040, z - 0.090), Vector3(0, -0.072, z - 0.078), 0.003, 0.003, _blued(), 6)
+	k.tube(Vector3(0, -0.072, z - 0.078), Vector3(0, -0.074, z - 0.016), 0.003, 0.003, _blued(), 6)
+	k.tube(Vector3(0, -0.038, z - 0.048), Vector3(0, -0.062, z - 0.054), 0.003, 0.002, MeshKit.STEEL, 6)
+
+## A light machine gun fed by a box magazine from below, wooden butt and fore-end.
+static func _magazine_gun(k: MeshKit) -> void:
 	var height: float = SIGHT_M["machine_gun"]
-	k.box(Vector3(0, -0.045, 0.34), Vector3(0.045, 0.13, 0.26), Color(0.150, 0.080, 0.040, 0.55), 0.0, 0.1)
-	k.box(Vector3(0, 0.0, 0.05), Vector3(0.060, 0.090, 0.34), MeshKit.STEEL)
-	k.tube(Vector3(0, 0.012, -0.12), Vector3(0, 0.012, -0.55), 0.030 if not friendly else 0.022, 0.026 if not friendly else 0.018, MeshKit.STEEL, 10)
-	k.tube(Vector3(0, 0.012, -0.55), Vector3(0, 0.012, -0.72), 0.013, 0.017, MeshKit.STEEL, 9)
-	k.box(Vector3(0, -0.115, 0.02) if friendly else Vector3(-0.10, -0.01, 0.02), Vector3(0.030, 0.16, 0.09) if friendly else Vector3(0.12, 0.10, 0.12), MeshKit.shade(MeshKit.STEEL, 1.3))
-	k.box(Vector3(0, -0.095, 0.17), Vector3(0.030, 0.10, 0.045), MeshKit.DARK)
-	_bipod(k, -0.52)
-	k.box(Vector3(0, height - 0.0175, -0.64), Vector3(0.004, 0.035, 0.010), MeshKit.DARK)
+	var steel := _blued()
+	k.plate([Vector2(0.175, 0.026), Vector2(0.235, 0.020), Vector2(0.455, 0.004), Vector2(0.462, -0.128), Vector2(0.290, -0.062), Vector2(0.205, -0.044), Vector2(0.175, -0.036)], 0.042, WOOD, 0.010)
+	k.block(Vector3(0, -0.062, 0.465), Vector3(0.040, 0.128, 0.010), MeshKit.STEEL, 0.003)
+	k.plate([Vector2(0.185, 0.046), Vector2(0.185, -0.036), Vector2(-0.120, -0.036), Vector2(-0.120, 0.030), Vector2(-0.080, 0.046)], 0.046, steel, 0.006)
+	for z in [-0.09, 0.045, 0.165]: # rivets and pins
+		k.tube(Vector3(-0.0245, -0.014, z), Vector3(0.0245, -0.014, z), 0.0045, 0.0045, MeshKit.STEEL, 8)
+	k.plate([Vector2(-0.030, -0.034), Vector2(0.045, -0.034), Vector2(0.040, -0.175), Vector2(-0.035, -0.170)], 0.026, MeshKit.shade(MeshKit.STEEL, 0.8), 0.003)
+	for y in [-0.075, -0.115, -0.150]:
+		k.block(Vector3(0, y, 0.004), Vector3(0.029, 0.006, 0.066), steel, 0.001)
+	_pistol_grip(k, 0.145, WOOD)
+	k.plate([Vector2(-0.120, 0.004), Vector2(-0.120, -0.040), Vector2(-0.345, -0.032), Vector2(-0.355, 0.004)], 0.050, WOOD, 0.012)
+	k.tube(Vector3(0, 0.012, -0.115), Vector3(0, 0.012, -0.420), 0.0150, 0.0120, steel, 14)
+	k.tube(Vector3(0, 0.012, -0.420), Vector3(0, 0.012, -0.690), 0.0115, 0.0100, steel, 14)
+	k.tube(Vector3(0, 0.012, -0.690), Vector3(0, 0.012, -0.755), 0.0140, 0.0140, MeshKit.DARK, 12)
+	k.tube(Vector3(0, -0.012, -0.345), Vector3(0, -0.012, -0.560), 0.0085, 0.0085, steel, 10)
+	k.block(Vector3(0, 0.000, -0.560), Vector3(0.022, 0.046, 0.026), steel, 0.004)
+	k.tube(Vector3(-0.022, 0.016, 0.02), Vector3(-0.046, 0.016, 0.02), 0.005, 0.006, MeshKit.STEEL, 9) # cocking handle
+	_bipod(k, -0.610, 0.006)
+	k.block(Vector3(0, 0.030, -0.665), Vector3(0.014, 0.028, 0.022), steel, 0.003)
+	k.block(Vector3(0, 0.050, 0.110), Vector3(0.024, 0.014, 0.050), steel, 0.003)
+	_sights(k, height, -0.665, 0.115, 0.034)
+
+## A belt-fed gun in a slotted steel jacket, with a drum on its left side.
+static func _jacketed_gun(k: MeshKit) -> void:
+	var height: float = SIGHT_M["machine_gun"]
+	var steel := MeshKit.shade(MeshKit.STEEL, 0.75)
+	k.plate([Vector2(0.205, 0.024), Vector2(0.420, 0.036), Vector2(0.455, 0.030), Vector2(0.450, -0.110), Vector2(0.405, -0.095), Vector2(0.330, -0.030), Vector2(0.205, -0.030)], 0.040, Color(0.120, 0.052, 0.030, 0.45), 0.010)
+	k.plate([Vector2(0.215, 0.040), Vector2(0.215, -0.034), Vector2(-0.120, -0.034), Vector2(-0.120, 0.034)], 0.052, steel, 0.007)
+	k.plate([Vector2(0.115, 0.058), Vector2(0.125, 0.036), Vector2(-0.110, 0.036), Vector2(-0.100, 0.058)], 0.062, MeshKit.shade(steel, 1.15), 0.006) # feed cover
+	_pistol_grip(k, 0.145, Color(0.060, 0.030, 0.022, 0.5))
+	k.tube(Vector3(0.026, 0.0, 0.055), Vector3(0.056, 0.0, 0.055), 0.006, 0.006, MeshKit.STEEL, 9)
+	# Jacket: a square tube with a row of cooling slots showing the barrel
+	var from := -0.120
+	var to := -0.610
 	for side in [-1.0, 1.0]:
-		k.box(Vector3(side * 0.0075, height - 0.012, 0.10), Vector3(0.007, 0.030, 0.006), MeshKit.DARK)
-	return k.commit()
+		k.block(Vector3(side * 0.018, 0.036, (from + to) * 0.5), Vector3(0.012, 0.010, from - to), steel, 0.003)
+		k.block(Vector3(side * 0.018, -0.012, (from + to) * 0.5), Vector3(0.012, 0.010, from - to), steel, 0.003)
+		for i in range(8):
+			k.block(Vector3(side * 0.0225, 0.012, from - 0.006 - i * 0.0683), Vector3(0.004, 0.042, 0.022), steel, 0.001)
+	k.block(Vector3(0, 0.0405, (from + to) * 0.5), Vector3(0.030, 0.003, from - to), steel, 0.001)
+	k.block(Vector3(0, -0.0165, (from + to) * 0.5), Vector3(0.030, 0.003, from - to), steel, 0.001)
+	k.tube(Vector3(0, 0.012, from), Vector3(0, 0.012, to), 0.0125, 0.0110, MeshKit.DARK, 12)
+	k.tube(Vector3(0, 0.012, to), Vector3(0, 0.012, to - 0.045), 0.0210, 0.0210, steel, 14)
+	k.tube(Vector3(0, 0.012, to - 0.045), Vector3(0, 0.012, to - 0.125), 0.0125, 0.0215, steel, 14)
+	# Drum and the belt coming out of it
+	k.tube(Vector3(-0.034, -0.040, 0.010), Vector3(-0.125, -0.040, 0.010), 0.066, 0.066, MeshKit.shade(MeshKit.STEEL, 1.3), 20)
+	k.tube(Vector3(-0.125, -0.040, 0.010), Vector3(-0.129, -0.040, 0.010), 0.050, 0.046, steel, 18)
+	k.block(Vector3(-0.080, 0.030, 0.010), Vector3(0.050, 0.010, 0.026), MeshKit.STEEL, 0.002)
+	for i in range(5):
+		k.tube(Vector3(-0.036 - i * 0.013, 0.034 - i * 0.004, 0.034), Vector3(-0.036 - i * 0.013, 0.034 - i * 0.004, -0.030), 0.0050, 0.0030, MeshKit.BRASS, 7)
+	_bipod(k, -0.560, 0.004)
+	_notch(k, height, -0.585, -0.095)
 
-static func _bipod(k: MeshKit, z: float) -> void:
-	for side in [-1.0, 1.0]:
-		k.tube(Vector3(0, -0.01, z), Vector3(side * 0.13, -0.27, z - 0.04), 0.009, 0.008, MeshKit.STEEL, 6)
-
-static func _grip(k: MeshKit, z: float, color: Color) -> void:
-	k.push_at(Vector3(0, -0.085, z), 0.0, -0.32)
-	k.box(Vector3.ZERO, Vector3(0.028, 0.10, 0.042), color)
-	k.pop()
-	k.box(Vector3(0, -0.058, z - 0.07), Vector3(0.008, 0.006, 0.075), MeshKit.STEEL)
-
-## A curved box magazine built from short straight pieces.
-static func _magazine(k: MeshKit, top: Vector3, pieces: int, bend: float, width: float, color: Color) -> void:
-	var at := top
-	var lean := 0.10
-	for _i in range(pieces):
-		k.push_at(at, 0.0, lean)
-		k.box(Vector3(0, -0.028, 0), Vector3(width, 0.062, 0.062), color)
-		k.pop()
-		at += Vector3(0, -cos(lean) * 0.054, -sin(lean) * 0.054)
-		lean += bend
-
-static func _assault_rifle() -> ArrayMesh:
-	var k := MeshKit.new()
-	var height: float = SIGHT_M["assault_rifle"]
-	k.box(Vector3(0, -0.030, 0.30), Vector3(0.036, 0.100, 0.20), POLYMER, 0.0, 0.12)
-	k.tube(Vector3(0, 0.004, 0.22), Vector3(0, 0.004, 0.10), 0.017, 0.017, MeshKit.DARK, 10)
-	k.box(Vector3(0, 0.004, 0.02), Vector3(0.038, 0.066, 0.21), _blued())
-	k.box(Vector3(0, -0.036, -0.03), Vector3(0.030, 0.050, 0.085), _blued())
-	_grip(k, 0.095, POLYMER)
-	_magazine(k, Vector3(0, -0.050, -0.030), 3, 0.09, 0.025, MeshKit.shade(MeshKit.STEEL, 0.9))
-	k.tube(Vector3(0, 0.010, -0.09), Vector3(0, 0.010, -0.36), 0.029, 0.024, POLYMER, 10)
-	k.tube(Vector3(0, 0.012, -0.36), Vector3(0, 0.012, -0.58), 0.009, 0.009, _blued(), 10)
-	k.tube(Vector3(0, 0.012, -0.58), Vector3(0, 0.012, -0.62), 0.012, 0.012, MeshKit.DARK, 9)
-	# Carrying handle with the rear sight in it, and the triangular front sight base
-	k.box(Vector3(0, 0.050, 0.075), Vector3(0.016, 0.040, 0.026), _blued())
-	k.box(Vector3(0, 0.050, -0.055), Vector3(0.016, 0.040, 0.022), _blued())
-	for side in [-1.0, 1.0]:
-		k.box(Vector3(side * 0.0115, 0.074, 0.010), Vector3(0.004, 0.014, 0.155), _blued())
-		k.tube(Vector3(side * 0.008, 0.018, -0.43), Vector3(0, height - 0.022, -0.40), 0.004, 0.004, _blued(), 6)
-	_sights(k, height, -0.40, 0.075)
-	return k.commit()
-
-static func _curved_rifle() -> ArrayMesh:
-	var k := MeshKit.new()
-	var height: float = SIGHT_M["curved_rifle"]
-	var wood := Color(0.150, 0.072, 0.034, 0.5)
-	k.box(Vector3(0, -0.050, 0.29), Vector3(0.036, 0.095, 0.23), wood, 0.0, 0.14)
-	k.box(Vector3(0, 0.000, 0.04), Vector3(0.036, 0.062, 0.26), _blued())
-	k.tube(Vector3(0, 0.030, 0.16), Vector3(0, 0.030, -0.06), 0.017, 0.017, MeshKit.shade(MeshKit.STEEL, 0.75), 10)
-	_grip(k, 0.105, wood)
-	_magazine(k, Vector3(0, -0.036, -0.035), 4, 0.20, 0.026, MeshKit.shade(MeshKit.STEEL, 0.8))
-	k.box(Vector3(0, -0.006, -0.18), Vector3(0.044, 0.048, 0.19), wood)
-	k.box(Vector3(0, 0.036, -0.19), Vector3(0.028, 0.026, 0.15), wood)
-	k.tube(Vector3(0, 0.036, -0.27), Vector3(0, 0.036, -0.36), 0.009, 0.009, _blued(), 9)
-	k.tube(Vector3(0, 0.010, -0.27), Vector3(0, 0.010, -0.58), 0.009, 0.0085, _blued(), 10)
-	k.tube(Vector3(0, 0.010, -0.56), Vector3(0, 0.010, -0.61), 0.012, 0.012, MeshKit.DARK, 9)
-	k.tube(Vector3(0, -0.012, -0.28), Vector3(0, -0.006, -0.55), 0.003, 0.003, MeshKit.STEEL, 5)
-	k.tube(Vector3(0, 0.010, -0.53), Vector3(0, height - 0.026, -0.53), 0.006, 0.005, _blued(), 7)
-	# Tangent rear sight with an open notch
-	k.box(Vector3(0, 0.050, -0.10), Vector3(0.018, 0.010, 0.060), _blued())
-	for side in [-1.0, 1.0]:
-		k.box(Vector3(side * 0.0060, height - 0.006, -0.075), Vector3(0.0075, 0.012, 0.004), MeshKit.DARK)
-		k.box(Vector3(side * 0.010, height - 0.012, -0.53), Vector3(0.002, 0.030, 0.012), MeshKit.DARK)
-	k.box(Vector3(0, height - 0.014, -0.53), Vector3(0.0035, 0.028, 0.008), MeshKit.DARK)
-	return k.commit()
-
-static func _belt_gun() -> ArrayMesh:
-	var k := MeshKit.new()
+## A modern belt-fed gun: polymer butt and fore-end, folding bipod, carrying handle and a hanging belt box.
+static func _belt_gun(k: MeshKit) -> void:
 	var height: float = SIGHT_M["belt_gun"]
-	k.box(Vector3(0, -0.035, 0.36), Vector3(0.042, 0.115, 0.25), POLYMER, 0.0, 0.12)
-	k.box(Vector3(0, 0.0, 0.06), Vector3(0.066, 0.088, 0.38), MeshKit.shade(MeshKit.STEEL, 0.8))
-	k.box(Vector3(0, 0.050, 0.04), Vector3(0.056, 0.018, 0.24), MeshKit.shade(MeshKit.STEEL, 0.65))
-	_grip(k, 0.18, POLYMER)
-	k.tube(Vector3(0, 0.012, -0.12), Vector3(0, 0.012, -0.70), 0.015, 0.012, _blued(), 11)
-	k.tube(Vector3(0, -0.022, -0.12), Vector3(0, -0.022, -0.50), 0.010, 0.010, MeshKit.STEEL, 8)
-	k.box(Vector3(0, -0.015, -0.24), Vector3(0.044, 0.044, 0.20), POLYMER)
-	k.tube(Vector3(0, 0.012, -0.70), Vector3(0, 0.012, -0.76), 0.016, 0.016, MeshKit.DARK, 9)
-	k.tube(Vector3(0.03, 0.075, -0.19), Vector3(0.03, 0.075, -0.07), 0.008, 0.008, POLYMER, 7)
-	k.tube(Vector3(0.0, 0.020, -0.13), Vector3(0.03, 0.075, -0.13), 0.005, 0.005, MeshKit.STEEL, 6)
+	var steel := MeshKit.shade(MeshKit.STEEL, 0.62)
+	k.plate([Vector2(0.235, 0.026), Vector2(0.300, 0.018), Vector2(0.480, 0.022), Vector2(0.485, -0.115), Vector2(0.440, -0.112), Vector2(0.320, -0.040), Vector2(0.235, -0.034)], 0.040, POLYMER, 0.010)
+	k.plate([Vector2(0.240, 0.040), Vector2(0.240, -0.040), Vector2(-0.130, -0.040), Vector2(-0.130, 0.030)], 0.054, steel, 0.006)
+	k.plate([Vector2(0.150, 0.056), Vector2(0.160, 0.038), Vector2(-0.120, 0.032), Vector2(-0.110, 0.066), Vector2(0.000, 0.070)], 0.060, MeshKit.shade(steel, 0.8), 0.008) # feed cover
+	for i in range(7): # rail on the cover
+		k.block(Vector3(0, 0.072, -0.085 + i * 0.022), Vector3(0.022, 0.007, 0.012), MeshKit.DARK, 0.002)
+	k.block(Vector3(0.031, 0.005, -0.030), Vector3(0.004, 0.026, 0.075), MeshKit.DARK, 0.001) # ejection port
+	_pistol_grip(k, 0.165, POLYMER)
+	k.plate([Vector2(-0.130, 0.000), Vector2(-0.130, -0.052), Vector2(-0.330, -0.044), Vector2(-0.345, 0.000)], 0.048, POLYMER, 0.010)
+	for i in range(6):
+		k.block(Vector3(0, -0.024, -0.160 - i * 0.030), Vector3(0.051, 0.030, 0.007), MeshKit.DARK, 0.001)
+	k.tube(Vector3(0, 0.014, -0.125), Vector3(0, 0.014, -0.420), 0.0165, 0.0145, steel, 14)
+	k.tube(Vector3(0, 0.014, -0.420), Vector3(0, 0.014, -0.700), 0.0115, 0.0105, steel, 12)
+	k.tube(Vector3(0, 0.014, -0.700), Vector3(0, 0.014, -0.765), 0.0150, 0.0135, MeshKit.DARK, 12)
+	k.tube(Vector3(0, -0.018, -0.330), Vector3(0, -0.018, -0.520), 0.0095, 0.0095, steel, 10)
+	k.block(Vector3(0, -0.002, -0.520), Vector3(0.022, 0.050, 0.028), steel, 0.004)
+	# Carrying handle, folded to the right so that it clears the sights
+	k.tube(Vector3(0.010, 0.022, -0.180), Vector3(0.046, 0.050, -0.180), 0.005, 0.005, steel, 8)
+	k.tube(Vector3(0.046, 0.050, -0.235), Vector3(0.046, 0.050, -0.125), 0.010, 0.010, POLYMER, 10)
 	# Belt box and the belt climbing into the feed tray
-	k.box(Vector3(-0.055, -0.095, 0.03), Vector3(0.105, 0.110, 0.150), MeshKit.shade(MeshKit.OLIVE, 0.8))
-	for i in range(8):
-		var t := i / 7.0
-		var at := Vector3(lerpf(-0.080, -0.030, t), lerpf(-0.036, 0.034, t), 0.03)
-		k.tube(at + Vector3(0, 0, 0.025), at + Vector3(0, 0, -0.030), 0.0050, 0.0030, MeshKit.BRASS, 6)
-	_bipod(k, -0.55)
-	k.box(Vector3(0, height - 0.030, -0.62), Vector3(0.004, 0.060, 0.010), MeshKit.DARK)
-	for side in [-1.0, 1.0]:
-		k.box(Vector3(side * 0.0075, height - 0.016, 0.12), Vector3(0.007, 0.038, 0.006), MeshKit.DARK)
-	return k.commit()
+	k.block(Vector3(-0.052, -0.105, 0.005), Vector3(0.092, 0.105, 0.150), MeshKit.shade(MeshKit.OLIVE, 0.75), 0.012)
+	k.block(Vector3(-0.052, -0.055, 0.005), Vector3(0.096, 0.010, 0.154), MeshKit.shade(MeshKit.OLIVE, 0.55), 0.003)
+	for i in range(11):
+		var t := i / 10.0
+		var at := Vector3(-0.088 + 0.060 * t, lerpf(-0.052, 0.036, sin(t * PI * 0.5)), 0.005)
+		k.tube(at + Vector3(0, 0, 0.026), at + Vector3(0, 0, -0.014), 0.0045, 0.0045, MeshKit.BRASS, 7)
+		k.tube(at + Vector3(0, 0, -0.014), at + Vector3(0, 0, -0.032), 0.0040, 0.0010, Color(0.42, 0.22, 0.10, 0.4), 7)
+	_bipod(k, -0.560, 0.004)
+	k.block(Vector3(0, 0.036, -0.610), Vector3(0.012, 0.040, 0.020), steel, 0.003)
+	k.block(Vector3(0, 0.066, 0.115), Vector3(0.026, 0.020, 0.030), steel, 0.003)
+	_sights(k, height, -0.610, 0.115, 0.036)

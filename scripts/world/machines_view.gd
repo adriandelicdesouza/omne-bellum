@@ -69,6 +69,7 @@ func _show_flights(delta: float) -> void:
 			match String(c.get_meta("spins", "")):
 				"up": c.rotate_object_local(Vector3.UP, delta * 41.0)
 				"side": c.rotate_object_local(Vector3.UP, delta * 57.0)
+				"nose": c.rotate_object_local(Vector3.BACK, delta * 57.0)
 	for key in _flights.keys():
 		if not live.has(key):
 			_flights[key].queue_free()
@@ -79,17 +80,19 @@ func _make_flight(f: Dictionary) -> Node3D:
 	node.name = "%s_%s" % [f["kind"], f["side"]]
 	if f["kind"] == "lift":
 		_part(node, MachineMeshes.helicopter())
-		_part(node, MachineMeshes.rotor(7.3, 0.53), Vector3(0, 3.38, -0.95), "up")
-		_part(node, MachineMeshes.rotor(1.2, 0.20), Vector3(0.22, 3.0, 7.35), "side").rotation.z = PI * 0.5
+		_part(node, MachineMeshes.baked_part("helicopter", "rotor"), BakedModel.of("helicopter").pivot("rotor"), "up")
+		_part(node, MachineMeshes.rotor(1.05, 0.16, 4), Vector3(0.24, 3.05, 7.30), "side").rotation.z = PI * 0.5
 	elif f["kind"] == "strike" or EraLoader.air("recon").get("kind", "") == "quad":
 		_part(node, MachineMeshes.quad(f["kind"] == "strike"))
-		for x in [-0.19, 0.19]:
-			for z in [-0.17, 0.17]:
-				_part(node, MachineMeshes.rotor(0.105, 0.016), Vector3(x, 0.05, z), "up")
+		for at in MachineMeshes.quad_rotors():
+			_part(node, MachineMeshes.rotor(0.130, 0.018), at, "up")
 	else:
 		var slim := bool(EraLoader.air("recon").get("sees_at_night", false))
 		_part(node, MachineMeshes.plane(slim))
-		_part(node, MachineMeshes.rotor(0.95, 0.12), Vector3(0, 0.45 if slim else 0.95, 2.5 if slim else -2.7), "side").rotation.x = PI * 0.5
+		if slim:
+			_part(node, MachineMeshes.rotor(0.85, 0.11, 3), Vector3(0, 0.52, 2.50), "side").rotation.x = PI * 0.5
+		else:
+			_part(node, MachineMeshes.baked_part("light_plane", "propeller"), BakedModel.of("light_plane").pivot("propeller"), "nose")
 	return node
 
 # ------------------------------------------------------------------ armour
@@ -131,7 +134,7 @@ func _make_armor(side: String) -> Node3D:
 	var tracked := bool(EraLoader.armor().get("tracked", true))
 	var paint := MachineMeshes.paint(side)
 	_part(node, MachineMeshes.hull(tracked, paint))
-	var turret := _part(node, MachineMeshes.turret(tracked, paint), Vector3(0, MachineMeshes.turret_height(tracked), 0.15 if tracked else 0.5))
+	var turret := _part(node, MachineMeshes.turret(tracked, paint), Vector3(0, MachineMeshes.turret_height(tracked), 0.15 if tracked else 0.35))
 	turret.name = "Turret"
 	_weathered(node)
 	return node

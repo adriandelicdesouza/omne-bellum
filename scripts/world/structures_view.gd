@@ -307,7 +307,7 @@ func _made_clutter(rng: RandomNumberGenerator) -> void:
 		kit.sandbags(Vector3(p.x, g, p.y - 1.8), Vector3(p.x, g, p.y + 1.8), 5, rng)
 		kit.sandbags(Vector3(p.x + 0.3, g, p.y - 1.9), Vector3(p.x + 1.9, g, p.y - 1.9), 4, rng)
 	var w := SectorLayout.road_point(mid - 190.0) + Vector2(0.0, 7.0)
-	kit.push_at(Vector3(w.x, _y(w) - 0.72, w.y), rng.randf_range(0.4, 2.4), 0.06, 0.12)
+	kit.push_at(Vector3(w.x, _y(w) - 0.40, w.y), rng.randf_range(0.4, 2.4), 0.06, 0.12)
 	VehicleView.add_truck(kit, true)
 	kit.pop()
 	kit.instance(self, "VillageClutter")
@@ -334,8 +334,8 @@ func _village_clutter(rng: RandomNumberGenerator) -> void:
 		kit.sandbags(Vector3(p.x + 0.3, g, p.y - 1.9), Vector3(p.x + 1.9, g, p.y - 1.9), 4, rng)
 	# Burnt-out lorry in the lane between the lines
 	var w := Vector2(398, 8)
-	# Its wheels are gone, so the chassis (0.63 m up on a whole truck) lies in the mud
-	kit.push_at(Vector3(w.x, _y(w) - 0.72, w.y), 0.9, 0.06, 0.12)
+	# Its wheels are gone, so the chassis (0.3 to 0.5 m up on a whole truck) lies in the mud
+	kit.push_at(Vector3(w.x, _y(w) - 0.40, w.y), 0.9, 0.06, 0.12)
 	VehicleView.add_truck(kit, true)
 	kit.pop()
 	kit.instance(self, "VillageClutter")
