@@ -428,15 +428,25 @@ func _to_world(px: Vector2) -> Vector2:
 func _px_per_m() -> float:
 	return _map.size.x * _zoom / MapSheet.AREA.size.x
 
+## A region of a generated country is far wider than the fight, so the sheet opens on the fight. The
+## wheel goes out to the whole region and in as close as on the older, smaller sheet.
+func _home_zoom() -> float:
+	return maxf(1.0, MapSheet.AREA.size.x / 1700.0) if SectorLayout.WORLD != null else 1.0
+
+func _closer() -> float:
+	return MapSheet.AREA.size.x / 1200.0
+
 func _look_at_all() -> void:
-	_zoom = 1.0
+	_zoom = _home_zoom()
 	_corner = Vector2.ZERO
+	if _zoom > 1.0:
+		_slide_to(MapSheet.to_uv(Vector2(290.0, SectorLayout.VILLAGE.y * 0.5)) - Vector2.ONE * 0.5 / _zoom)
 	_at_camp = false
 
 ## Zooms with this place on the sheet staying where it is under the pointer.
 func _zoom_to(z: float, px: Vector2) -> void:
 	var under := px / (_map.size * _zoom) + _corner
-	_zoom = clampf(z, 1.0, ZOOM_MOST)
+	_zoom = clampf(z, 1.0, ZOOM_MOST * _closer())
 	_slide_to(under - px / (_map.size * _zoom))
 	_at_camp = false
 
@@ -446,8 +456,8 @@ func _slide_to(corner: Vector2) -> void:
 ## Placing a building is close work, so the sheet opens on the camp and goes back out afterwards.
 func _mind_the_view() -> void:
 	var close: bool = _tool == Tool.CAMP or not _page in ["", "squads"]
-	if close and is_equal_approx(_zoom, 1.0):
-		_zoom = ZOOM_CAMP
+	if close and is_equal_approx(_zoom, _home_zoom()):
+		_zoom = ZOOM_CAMP * _closer()
 		_slide_to(MapSheet.to_uv(SectorLayout.HQ + Vector2(-40.0, 0.0)) - Vector2.ONE * 0.5 / _zoom)
 		_at_camp = true
 	elif not close and _at_camp:
@@ -552,6 +562,9 @@ func _draw_map() -> void:
 	var goal := _to_px(SectorLayout.VILLAGE)
 	_map.draw_arc(goal, 62.0 * _px_per_m(), 0.0, TAU, 48, Color(PaperKit.RED, 0.75), 2.0, true)
 	_text(goal + Vector2(0, 62.0 * _px_per_m() + 16), SectorLayout.VILLAGE_NAME, 14, PaperKit.RED)
+	for place in SectorLayout.SITES:
+		if place["kind"] in ["farm", "village"] and place["pos"] != SectorLayout.VILLAGE:
+			_text(_to_px(place["pos"]) + Vector2(0, 26), place["name"], 11, Color(PaperKit.INK, 0.7))
 	_draw_camp()
 	_draw_trenches()
 	for c in SectorSim.craters:
@@ -590,7 +603,7 @@ func _draw_camp() -> void:
 		_map.draw_polyline(shape, Color(ink, 1.0 if done else 0.6), 1.4, true)
 		if not done:
 			_text(_to_px(b["pos"]) + Vector2(0, 4), "%d%%" % int(float(b["progress"]) * 100.0), 11, ink)
-		elif _zoom > 3.0 or _mouse != Vector2.INF and Buildings.distance(b, _mouse) < 6.0:
+		elif _zoom > 3.0 * _closer() or _mouse != Vector2.INF and Buildings.distance(b, _mouse) < 6.0:
 			var low := 0.0
 			for corner in shape:
 				low = maxf(low, corner.y)
@@ -613,16 +626,18 @@ func _outline(kind: String, at: Vector2, yaw: float) -> PackedVector2Array:
 	return out
 
 func _draw_grid() -> void:
-	for i in range(10):
-		var x := _to_px(Vector2(-400.0 + i * 130.0, 0.0)).x
+	var corner := SectorLayout.GRID_CORNER
+	var cell := SectorLayout.GRID_M
+	for i in range(SectorLayout.GRID_COUNT.x):
+		var x := _to_px(Vector2(corner.x + i * cell.x, 0.0)).x
 		if x > 0.0 and x < _map.size.x:
 			_map.draw_line(Vector2(x, 0), Vector2(x, _map.size.y), Color(PaperKit.INK, 0.14), 1.0)
-		_text(Vector2(_to_px(Vector2(-335.0 + i * 130.0, 0.0)).x, 14), String.chr(65 + i), 12, Color(PaperKit.INK, 0.55))
-	for i in range(8):
-		var y := _to_px(Vector2(0.0, -400.0 + i * 100.0)).y
+		_text(Vector2(_to_px(Vector2(corner.x + (i + 0.5) * cell.x, 0.0)).x, 14), String.chr(65 + i), 12, Color(PaperKit.INK, 0.55))
+	for i in range(SectorLayout.GRID_COUNT.y):
+		var y := _to_px(Vector2(0.0, corner.y + i * cell.y)).y
 		if y > 0.0 and y < _map.size.y:
 			_map.draw_line(Vector2(0, y), Vector2(_map.size.x, y), Color(PaperKit.INK, 0.14), 1.0)
-		var mid := _to_px(Vector2(0.0, -350.0 + i * 100.0)).y
+		var mid := _to_px(Vector2(0.0, corner.y + (i + 0.5) * cell.y)).y
 		if mid > 0.0 and mid < _map.size.y:
 			_text(Vector2(9, mid + 4), str(i + 1), 12, Color(PaperKit.INK, 0.55))
 

@@ -26,6 +26,7 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 - [09 — Tech Stack, GOAP AI & AI Asset Pipeline](docs/09-tech-ai-assets.md)
 - [10 — Issue Templates](docs/10-issue-templates.md)
 - [11 — Bases and Formations](docs/11-bases-and-formations.md)
+- [12 — The Generated Country](docs/12-generated-country.md)
 
 ## Development Conventions & CI Gates
 - [CLAUDE.md](CLAUDE.md) — Binding rules & issue workflow
@@ -55,9 +56,9 @@ cd omne-bellum
 Open `project.godot` in **Godot 4.8**, the version it is tested on, and press **Play**. (4.3 is the oldest version the project aims for, but nobody has tried it there.)
 
 ### How it plays
-On a first campaign, short notes walk you through the opening: the map table, the first beds, an order, a second squad, the supply runs, taking over a man in the field, the guns and the attack. They stay until the first town is won, and say how to recover from a failed attack. `O` takes out the operation order again at any time on foot, with the state of all three fronts.
+On a first campaign, short notes walk you through the opening: the map table, the first beds, an order, a second squad, the supply runs, taking over a man in the field, the guns and the attack. They stay until the first town is won, and say how to recover from a failed attack. `O` takes out the operation order again at any time on foot, with the state of the fronts.
 
-The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the country, how long both sides have to build up, and how hard the guns, wounds and seasons should be. You begin with one rifle squad, a few engineers and carriers, a lorry, a howitzer and a dugout. Everything else you build: beds bring recruits, recruits become squads, and buildings let you lead, supply, heal and arm more of them. The enemy grows the same way. Your headquarters stands in one of fifteen sectors. Get three men into the town in front of you, clear it and hold it for ten minutes on the clock, then move headquarters and go on towards the enemy's capital. The war ends when a capital falls, or when an army has no men left to send and no will to go on. The last report then gives the totals, and you can begin again.
+The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the kind and size of the country, how long both sides have to build up, and how hard the guns, wounds and seasons should be. You begin with one rifle squad, a few engineers and carriers, a lorry, a howitzer and a dugout. Everything else you build: beds bring recruits, recruits become squads, and buildings let you lead, supply, heal and arm more of them. The enemy grows the same way. Every war has a country of its own, with rivers, bridges, forests, towns and sometimes a coast, from 20 by 12 km up to 44 by 28 km. Your headquarters stands in one of its regions, each 4 km across. Get three men into the town in front of you, clear it and hold it for ten minutes on the clock, then move headquarters and go on towards the enemy's capital. The war ends when a capital falls, or when an army has no men left to send and no will to go on. The last report then gives the totals, and you can begin again.
 
 1. **Map table:** pick a squad or a platoon, pick an order, click the map. Under Build, choose a building and click where it should stand. Engineers and carriers then put it up. The mouse wheel zooms, holding it down slides the map, and a right click turns the building. Drag to draw a trench or another fieldwork. Call artillery on what has been reported. In later eras, send the watcher and the strike drones from the same sheet. The theatre map shows the other fronts, and lets you choose which one is fed with men and convoys first.
 2. **Radio desk:** answer squads that call for help, or take over a squad leader, a lorry or a howitzer.

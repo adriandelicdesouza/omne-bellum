@@ -8,6 +8,7 @@ extends Node3D
 var terrain_view: TerrainView
 var vegetation: VegetationView
 var structures: StructuresView
+var country: CountryView
 var soldiers: SoldiersView
 var fx: BattleFx
 var works: WorksView
@@ -69,11 +70,16 @@ func _build_ground() -> void:
 	structures.name = "Structures"
 	add_child(structures)
 	structures.build()
+	country = CountryView.new()
+	country.name = "Country"
+	add_child(country)
+	country.build()
 	LandLook.dress(MeshKit.material())
 	_let_snow_settle(structures)
+	_let_snow_settle(country)
 
-## Headquarters has moved: another sector's ground, fields and buildings. Takes about a second, so the
-## HUD does it behind a black screen.
+## Headquarters has moved: another sector's ground, fields and buildings. Takes a second, or about
+## three in a generated country, so the HUD does it behind a black screen.
 func rebuild() -> void:
 	fx.clear()
 	for id in convoy.keys():
@@ -82,7 +88,7 @@ func rebuild() -> void:
 	if _built == SectorLayout.ID:
 		return
 	MapSheet.prepare() # painted on a worker thread while the ground is built here
-	for old in [terrain_view, vegetation, structures]:
+	for old in [terrain_view, vegetation, structures, country]:
 		remove_child(old)
 		old.queue_free()
 	_build_ground()
@@ -118,6 +124,7 @@ func _on_weather_changed(wind: float, wetness: float) -> void:
 	_weather = Vector2(wind, wetness)
 	terrain_view.set_wetness(wetness)
 	vegetation.set_weather(wind, wetness)
+	country.set_weather(wind, wetness)
 	MeshKit.material().set_shader_parameter("wetness", wetness)
 	LandLook.season(MeshKit.material())
 

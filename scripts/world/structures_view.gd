@@ -358,8 +358,8 @@ func _telegraph_line(rng: RandomNumberGenerator) -> void:
 		var dir := (ahead - p).normalized()
 		var side := dir.orthogonal()
 		var at := p + side * 6.0
-		var in_no_mans_land := p.x > 340.0 and p.x < 570.0
-		if SectorSim.terrain.obstacle_at(at.x, at.y) != SectorTerrain.Obstacle.BUILDING and at.distance_to(SectorLayout.HQ) > 24.0:
+		var in_no_mans_land := p.x > SectorLayout.ALPHA_START.x + 17.0 and p.x < SectorLayout.EAST_1_START.x + 8.0
+		if SectorSim.terrain.obstacle_at(at.x, at.y) != SectorTerrain.Obstacle.BUILDING and at.distance_to(SectorLayout.HQ) > 24.0 and SectorSim.terrain.surface_at(at.x, at.y) != SectorTerrain.Surface.WATER:
 			var y := _y(at)
 			var tilt := rng.randf_range(-0.04, 0.04) * (6.0 if in_no_mans_land else 1.0)
 			var top := Vector3(at.x + tilt * 7.0, y + 6.6, at.y)

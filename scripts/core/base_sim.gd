@@ -177,7 +177,7 @@ func site_problem(kind: String, at: Vector2, to: Vector2 = Vector2.INF, yaw: flo
 	for ix in range(5):
 		for iz in range(5):
 			var p := at + (half * Vector2(ix * 0.5 - 1.0, iz * 0.5 - 1.0)).rotated(-yaw)
-			if not Rect2(-640.0, -480.0, 1500.0, 960.0).has_point(p):
+			if not SectorLayout.CAMP_AREA.has_point(p):
 				return "That is off the map."
 			var there: int = sim.terrain.obstacle_at(p.x, p.y)
 			if there == SectorTerrain.Obstacle.BUILDING or there == SectorTerrain.Obstacle.WALL:
@@ -186,6 +186,8 @@ func site_problem(kind: String, at: Vector2, to: Vector2 = Vector2.INF, yaw: flo
 				return "Trees are in the way."
 			if sim.terrain.surface_at(p.x, p.y) == SectorTerrain.Surface.ROAD:
 				return "Keep the road clear."
+			if sim.terrain.surface_at(p.x, p.y) == SectorTerrain.Surface.WATER:
+				return "That is in the water."
 			var h: float = sim.terrain.base_height_at(p.x, p.y)
 			low = minf(low, h)
 			high = maxf(high, h)
@@ -211,6 +213,8 @@ func _road_problem(kind: String, at: Vector2, to: Vector2) -> String:
 		var p := at.move_toward(to, i * 2.0)
 		if sim.terrain.obstacle_at(p.x, p.y) in [SectorTerrain.Obstacle.BUILDING, SectorTerrain.Obstacle.WOOD]:
 			return "Something is standing in the way."
+		if sim.terrain.surface_at(p.x, p.y) == SectorTerrain.Surface.WATER:
+			return "There is water in the way."
 	return _enemy_problem(to)
 
 ## Judged by what has been reported, never by where they really are (D12).

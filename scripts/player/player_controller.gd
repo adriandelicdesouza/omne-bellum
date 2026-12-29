@@ -63,8 +63,8 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	fp_camera.current = true
 	fp_camera.near = 0.04
-	fp_camera.far = 2600.0
-	tp_camera.far = 2600.0
+	fp_camera.far = 9000.0
+	tp_camera.far = 9000.0
 	weapon = WeaponView.new()
 	weapon.visible = false # until the first frame of play places it; the opening menu shows this view
 	fp_camera.add_child(weapon)
@@ -379,6 +379,8 @@ func _physics_process(delta: float) -> void:
 		feet += CLIMB_MPS * delta * held.length()
 	move_and_slide()
 	var p := _keep_out_of_buildings(Vector2(global_position.x, global_position.z))
+	if SectorSim.terrain.depth_at(p) > maxf(SectorTerrain.WADE_M, SectorSim.terrain.depth_at(here)): # too deep to stand
+		p = here
 	var ground := SectorSim.terrain.height_at(p.x, p.y)
 	if rise <= STEP_UP_M or feet > ground:
 		feet = lerpf(feet, ground, 1.0 - exp(-14.0 * delta)) if feet - ground < 0.6 else feet - 5.0 * delta

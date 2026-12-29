@@ -5,7 +5,7 @@ Adrian's direction of 2026-12-29: *the player should not be handed an army and t
 Code: `scripts/core/buildings.gd` (catalogue), `base_sim.gd` (the camp's books), `base_crews.gd` (what men in camp do), `formations.gd` (how men are grouped), `scripts/world/base_view.gd` (how it looks). Checks: `tests/suites/suite_camp.gd` and `suite_desks.gd`.
 
 ## How a war opens
-- On our own front: a dugout, a small dump, one rifle squad (Alpha), four engineers, three carriers, one lorry and one howitzer. The other two fronts start with one rifle squad and three engineers each.
+- On our own front: a dugout, a small dump, one rifle squad (Alpha), four engineers, three carriers, one lorry and one howitzer. The other fronts start with one rifle squad and three engineers each.
 - The enemy starts at the same scale and has to find beds, materials and time before he raises more squads, up to seven in a sector.
 - Nobody attacks during the quiet build-up. The player picks its length for a new war: one, three or eight hours on the clock.
 - Wars saved before this change go on under their old rules, without a camp.

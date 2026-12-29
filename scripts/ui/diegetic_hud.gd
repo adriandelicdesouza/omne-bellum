@@ -547,7 +547,7 @@ func _show_orders() -> void:
 	_card_box.add_child(PaperKit.heading("Operation order", 24))
 	_card_box.add_child(PaperKit.label(GameState.get_formatted_clock(), 13, PaperKit.FADED))
 	_card_box.add_child(PaperKit.rule())
-	_card_box.add_child(PaperKit.label("Take %s, at the east end of the road. Get three men in, clear it, and hold it for ten minutes. Do not let them reach headquarters." % SectorLayout.VILLAGE_NAME, 16))
+	_card_box.add_child(PaperKit.label("Take %s, east along the road. Get three men in, clear it, and hold it for ten minutes. Do not let them reach headquarters." % SectorLayout.VILLAGE_NAME, 16))
 	if SectorSim.objective_phase() != "TAKE":
 		_card_box.add_child(PaperKit.label(WarWords.objective(), 15, PaperKit.RED))
 	var names: PackedStringArray = []
@@ -568,7 +568,7 @@ func _show_orders() -> void:
 		if not sites.is_empty():
 			_card_box.add_child(PaperKit.label("Being built: %s." % ", ".join(sites.slice(0, 4).map(func(b: Dictionary) -> String: return "%s (%s)" % [String(b["label"]).to_lower(), MapTableView.state_of(b)])), 14))
 	if SectorSim.theatre != null:
-		_card_box.add_child(PaperKit.label("The war is won when %s, their capital, falls, or when their army has no men and no heart left. It is lost the same way. %s" % [SectorSim.theatre.sectors[TheatreSim.sector_id(TheatreSim.COLS - 1, TheatreSim.CAPITAL_ROW)]["name"], WarWords.ground()], 15))
+		_card_box.add_child(PaperKit.label("The war is won when %s, their capital, falls, or when their army has no men and no heart left. It is lost the same way. %s" % [SectorSim.theatre.sectors[TheatreSim.sector_id(SectorSim.theatre.cols - 1, SectorSim.theatre.capital_row)]["name"], WarWords.ground()], 15))
 		for id in SectorSim.theatre.contested_ids():
 			if id != SectorSim.theatre.active_id:
 				_card_box.add_child(PaperKit.label(WarWords.front(id) + ".", 14))

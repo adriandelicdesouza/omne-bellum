@@ -3,8 +3,12 @@ extends RefCounted
 ## Paper map of the tactical area, painted once from the terrain, roads, hedges and buildings.
 ## The dugout table and the Map Table screen share it.
 
-const AREA: Rect2 = Rect2(-420.0, -330.0, 1200.0, 660.0) # metres, x and z
-const PIXELS: Vector2i = Vector2i(1800, 990)
+static var AREA: Rect2: # metres, x and z
+	get: return SectorLayout.SHEET
+static var PIXELS: Vector2i:
+	get: return Vector2i(1800, 990) if SectorLayout.WORLD == null else Vector2i(3600, 1980)
+
+const WATER := Color(0.50, 0.60, 0.62)
 
 static var _texture: ImageTexture
 static var _painted_id: String = ""
@@ -40,8 +44,12 @@ static func _px(p: Vector2) -> Vector2:
 
 static func _paint() -> Image:
 	var t := SectorSim.terrain
-	# Base tone, contours and woods at a third of full size, then scaled up smoothly
-	var small := Vector2i(PIXELS.x / 3, PIXELS.y / 3)
+	var whole := SectorLayout.WORLD != null
+	var pixels := PIXELS
+	# Base tone, contours and woods at a fraction of full size, then scaled up smoothly
+	var small := pixels / (4 if whole else 3)
+	var step := 4.0 if whole else 2.0
+	var contour := 5.0 if whole else 2.0
 	var img := Image.create_empty(small.x, small.y, false, Image.FORMAT_RGB8)
 	var noise := FastNoiseLite.new()
 	noise.frequency = 0.03
@@ -51,27 +59,34 @@ static func _paint() -> Image:
 			var p := from_uv(Vector2(x + 0.5, y + 0.5) / Vector2(small))
 			var c := paper * (1.0 + noise.get_noise_2d(x, y) * 0.07)
 			var h := t.base_height_at(p.x, p.y)
-			var hx := t.base_height_at(p.x + 2.0, p.y)
-			var hy := t.base_height_at(p.x, p.y + 2.0)
+			var hx := t.base_height_at(p.x + step, p.y)
+			var hy := t.base_height_at(p.x, p.y + step)
 			c = c * (1.0 + clampf((h - hx) * 0.10 + (h - hy) * 0.06, -0.10, 0.10))
-			if floorf(h / 2.0) != floorf(hx / 2.0) or floorf(h / 2.0) != floorf(hy / 2.0):
+			if floorf(h / contour) != floorf(hx / contour) or floorf(h / contour) != floorf(hy / contour):
 				c = c.lerp(Color(0.55, 0.36, 0.20), 0.45)
 			if t.obstacle_at(p.x, p.y) == SectorTerrain.Obstacle.WOOD:
 				c = c.lerp(Color(0.38, 0.48, 0.28), 0.62)
+			if whole and t.surface_at(p.x, p.y) == SectorTerrain.Surface.WATER:
+				c = WATER * (1.0 + noise.get_noise_2d(x, y) * 0.05)
 			img.set_pixel(x, y, c)
-	img.resize(PIXELS.x, PIXELS.y, Image.INTERPOLATE_CUBIC)
+	img.resize(pixels.x, pixels.y, Image.INTERPOLATE_CUBIC)
 	for h in t.hedges:
 		_line(img, h[0], h[1], 1, Color(0.27, 0.37, 0.18), true)
 	_path(img, SectorLayout.SUNKEN_LANE, 2, Color(0.42, 0.32, 0.20))
+	for line in SectorLayout.SIDE_ROADS:
+		_path(img, SectorLayout._points(line), 2, Color(0.42, 0.31, 0.20))
+		_path(img, SectorLayout._points(line), 1, Color(0.84, 0.74, 0.54))
 	_path(img, SectorLayout.MAIN_ROAD, 4, Color(0.36, 0.25, 0.16))
 	_path(img, SectorLayout.MAIN_ROAD, 2, Color(0.88, 0.76, 0.52))
+	var scale := pixels.x / AREA.size.x
+	var reach := ceili(15.0 * scale)
 	for b in SectorLayout.BUILDINGS:
 		var half: Vector2 = b["s"] * 0.5
 		var yaw := deg_to_rad(float(b["yaw"]))
 		var c: Vector2 = _px(b["c"])
-		for x in range(-22, 23):
-			for y in range(-22, 23):
-				var local := (Vector2(x, y) / 1.5).rotated(yaw)
+		for x in range(-reach, reach):
+			for y in range(-reach, reach):
+				var local := (Vector2(x, y) / scale).rotated(yaw)
 				if absf(local.x) <= half.x and absf(local.y) <= half.y:
 					_dot(img, c + Vector2(x, y), 0, Color(0.30, 0.16, 0.12))
 	return img

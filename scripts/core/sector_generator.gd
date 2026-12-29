@@ -65,21 +65,25 @@ static func make(id: String, title: String, biome: String, sector_seed: int) -> 
 			Vector2(low_x + 14.0, -420.0), Vector2(low_x + 4.0, -210.0), Vector2(low_x - 4.0, -60.0), Vector2(low_x, 60.0),
 			Vector2(low_x - 8.0, 220.0), Vector2(low_x + 8.0, 430.0)
 		],
-		"front_hedges": [
-			[Vector2(hx + 2.0, zh - 170.0), Vector2(hx, zh - 60.0)], [Vector2(hx, zh - 60.0), Vector2(hx - 1.0, zh - 12.0)],
-			[Vector2(hx, zh + 12.0), Vector2(hx + 2.0, zh + 70.0)], [Vector2(hx + 2.0, zh + 70.0), Vector2(hx + 9.0, zh + 175.0)],
-			[Vector2(mid_x - 4.0, zm - 180.0), Vector2(mid_x + 4.0, zm - 38.0)], [Vector2(mid_x + 4.0, zm + 32.0), Vector2(mid_x - 5.0, zm + 178.0)],
-			[Vector2(enemy_x - 2.0, ze - 172.0), Vector2(enemy_x + 2.0, ze - 18.0)], [Vector2(enemy_x + 3.0, ze + 22.0), Vector2(enemy_x + 10.0, ze + 180.0)],
-			[Vector2(hx + 2.0, zh - 170.0), Vector2(mid_x - 4.0, zm - 180.0)], [Vector2(mid_x - 4.0, zm - 180.0), Vector2(enemy_x - 2.0, ze - 172.0)],
-			[Vector2(hx + 9.0, zh + 175.0), Vector2(mid_x - 5.0, zm + 178.0)], [Vector2(mid_x - 5.0, zm + 178.0), Vector2(enemy_x + 10.0, ze + 180.0)],
-			[Vector2(196.0, zh - 150.0), Vector2(hx + 2.0, zh - 170.0)], [Vector2(206.0, zh + 140.0), Vector2(hx + 9.0, zh + 175.0)],
-			[Vector2(262.0, zh - 160.0), Vector2(266.0, zh - 44.0)], [Vector2(262.0, zh + 30.0), Vector2(258.0, zh + 155.0)]
-		]
+		"front_hedges": front_hedges(hx, zh, mid_x, zm, enemy_x, ze)
 	}
 	out["woods"] = _woods(rng, int(b["woods"]), road, out)
 	out["orchard"] = [Vector2(mid_x + 22.0, zm + 74.0), 6, 7, 8.5] if rng.randf() < float(b["grove"]) else []
 	out["buildings"] = _buildings(rng, b, road, goal, mid_x, out)
 	return out
+
+## Boundaries along both lines and across no man's land, with covered approaches on the flanks.
+static func front_hedges(hx: float, zh: float, mid_x: float, zm: float, enemy_x: float, ze: float) -> Array:
+	return [
+		[Vector2(hx + 2.0, zh - 170.0), Vector2(hx, zh - 60.0)], [Vector2(hx, zh - 60.0), Vector2(hx - 1.0, zh - 12.0)],
+		[Vector2(hx, zh + 12.0), Vector2(hx + 2.0, zh + 70.0)], [Vector2(hx + 2.0, zh + 70.0), Vector2(hx + 9.0, zh + 175.0)],
+		[Vector2(mid_x - 4.0, zm - 180.0), Vector2(mid_x + 4.0, zm - 38.0)], [Vector2(mid_x + 4.0, zm + 32.0), Vector2(mid_x - 5.0, zm + 178.0)],
+		[Vector2(enemy_x - 2.0, ze - 172.0), Vector2(enemy_x + 2.0, ze - 18.0)], [Vector2(enemy_x + 3.0, ze + 22.0), Vector2(enemy_x + 10.0, ze + 180.0)],
+		[Vector2(hx + 2.0, zh - 170.0), Vector2(mid_x - 4.0, zm - 180.0)], [Vector2(mid_x - 4.0, zm - 180.0), Vector2(enemy_x - 2.0, ze - 172.0)],
+		[Vector2(hx + 9.0, zh + 175.0), Vector2(mid_x - 5.0, zm + 178.0)], [Vector2(mid_x - 5.0, zm + 178.0), Vector2(enemy_x + 10.0, ze + 180.0)],
+		[Vector2(196.0, zh - 150.0), Vector2(hx + 2.0, zh - 170.0)], [Vector2(206.0, zh + 140.0), Vector2(hx + 9.0, zh + 175.0)],
+		[Vector2(262.0, zh - 160.0), Vector2(266.0, zh - 44.0)], [Vector2(262.0, zh + 30.0), Vector2(258.0, zh + 155.0)]
+	]
 
 static func _road_z(road: Array[Vector2], x: float) -> float:
 	for i in range(road.size() - 1):

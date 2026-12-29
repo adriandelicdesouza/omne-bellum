@@ -57,7 +57,7 @@ float cell_share(sampler2D tex, vec2 p, float value) {
 
 void fragment() {
 	if (displaced) {
-		ivec2 tile = ivec2(floor(wpos.xz / 32.0)) + ivec2(32);
+		ivec2 tile = ivec2(floor(wpos.xz / 32.0)) + ivec2(80); // half of TerrainView.MASK_N
 		if (texelFetch(tile_mask, tile, 0).r > 0.5) {
 			discard;
 		}
@@ -71,6 +71,7 @@ void fragment() {
 	vec2 wob = p + (vec2(n_mid, n_fine) - 0.5) * 2.4;
 	float road = cell_share(surface_tex, wob, 1.0);
 	float yard = cell_share(surface_tex, wob, 2.0);
+	float bed = cell_share(surface_tex, wob, 3.0); // under water
 	float shade = max(cell_share(obstacle_tex, wob, 1.0), cell_share(obstacle_tex, wob, 4.0));
 
 	// Pasture, stubble and worn patches
@@ -82,7 +83,7 @@ void fragment() {
 	vec3 mud = mix(mud_dark, mud_light, n_fine * 0.6 + n_grit * 0.4);
 	mud *= 0.80 + 0.35 * n_mid;
 
-	float bare = clamp(max(max(road, yard * smoothstep(0.30, 0.55, n_fine + yard * 0.25)), earth), 0.0, 1.0);
+	float bare = clamp(max(max(max(road, bed), yard * smoothstep(0.30, 0.55, n_fine + yard * 0.25)), earth), 0.0, 1.0);
 	bare = max(bare, smoothstep(0.70, 0.80, n_mid + n_fine * 0.12) * 0.7);
 	vec3 col = mix(grass, mud, bare);
 

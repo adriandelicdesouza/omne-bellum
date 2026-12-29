@@ -48,7 +48,7 @@ func _is_done(step: String) -> bool:
 		"map": return GameState.current_mode == GameState.Mode.MAP_TABLE
 		"order": return SectorSim.theatre != null and int(SectorSim.theatre.tally.get("orders", 0)) > 0
 		"supply": return SectorSim.supply.enabled
-		"camp": return not SectorSim.base.active or SectorSim.base.buildings.size() > 1 or SectorSim.theatre.active_id != "c2r1"
+		"camp": return not SectorSim.base.active or SectorSim.base.buildings.size() > 1 or SectorSim.theatre.active_id != SectorSim.theatre.start_id()
 		"grow": return not SectorSim.base.active or int(SectorSim.theatre.tally.get("formations", 0)) > 0
 		"swap": return post != "hq_commander"
 		"back": return post == "hq_commander"

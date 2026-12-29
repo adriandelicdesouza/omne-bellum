@@ -139,7 +139,7 @@ func _home() -> void:
 		_box.add_child(PaperKit.label("%s, %s. The war doesn't stop while this folder is open." % [_place(), GameState.get_formatted_clock()], 14, PaperKit.FADED))
 		_pick(_box, "Save", _save_page)
 	else:
-		_box.add_child(PaperKit.label("One war, three fronts, one headquarters.", 14, PaperKit.FADED))
+		_box.add_child(PaperKit.label("One war, many fronts, one headquarters.", 14, PaperKit.FADED))
 		var saves := CampaignStore.list()
 		var newest := _first_good(saves)
 		_pick(_box, "Continue: %s, %s" % [newest["title"], newest["clock"]] if not newest.is_empty() else "Continue: nothing saved yet", func() -> void: _load(newest["slot"]), not newest.is_empty())
@@ -302,6 +302,13 @@ const BIOME_WORDS: Array = [
 	["winter_steppe", "Winter steppe", "Flat snow, treelines and grain silos."]
 ]
 
+const COUNTRY_SIZES: Array = [
+	[Vector2i(5, 3), "Small", "15 regions, 20 by 12 km, and three fronts."],
+	[Vector2i(7, 5), "Broad", "35 regions, 28 by 20 km, and five fronts."],
+	[Vector2i(9, 5), "Vast", "45 regions, 36 by 20 km. A long way to the other capital."],
+	[Vector2i(11, 7), "Endless", "77 regions, 44 by 28 km, and seven fronts. For a very long war."]
+]
+
 ## [key, title, explanation, choices]. The keys are GameState's own names, except era and biome.
 func _setup_rows() -> Array:
 	return [
@@ -310,6 +317,7 @@ func _setup_rows() -> Array:
 		["quiet_hours", "Time to build up", "Both sides begin with a handful of men and a small camp. This is how long before anybody attacks.", [
 			[1.0, "Hardly any", "An hour on the clock."], [3.0, "A morning", "Three hours: enough for beds and a second squad."],
 			[8.0, "A day's work", "Eight hours. He uses them as well."]]],
+		["country", "Size of the country", "Every war gets land of its own: rivers, hills, woods, towns and roads that run on from one region to the next. A region is four kilometres across.", COUNTRY_SIZES],
 		["artillery_difficulty", "Artillery", "How much of the gunner's work is yours.", [
 			[0, "Assisted", "Pick a target; the crew lays the gun."], [1, "Standard", "Cranks and a bearing and range card."],
 			[2, "Manual", "Dial mils on the sight from the spotter's corrections."], [3, "Full simulation", "Charges, wind, height and bracketing."]]],
@@ -376,15 +384,15 @@ func _new_page() -> void:
 		var era := EraLoader.current_id()
 		if EraLoader.pack(era).is_empty(): # loaded from a save whose pack is no longer there
 			era = String(EraLoader.choices()[0][0])
-		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false, "quiet_hours": 3.0}
+		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false, "quiet_hours": 3.0, "country": Vector2i(9, 5)}
 		for key in CampaignStore.TOGGLES:
 			_setup[key] = GameState.get(key)
 	_start_page("New campaign", _home)
 	if running():
 		_box.add_child(PaperKit.label("The present campaign is saved first.", 13, PaperKit.FADED))
-	_setup_lines(["era", "biome", "quiet_hours"], _new_page)
+	_setup_lines(["era", "biome", "country", "quiet_hours"], _new_page)
 	_pick(_box, "How real it should be", _rules_page)
-	_box.add_child(PaperKit.label(", ".join(_setup_rows().slice(3).map(func(r: Array) -> String: return "%s: %s" % [r[1], String(_word(r[3], _setup[r[0]])).to_lower()])) + ".", 12, PaperKit.FADED))
+	_box.add_child(PaperKit.label(", ".join(_setup_rows().slice(4).map(func(r: Array) -> String: return "%s: %s" % [r[1], String(_word(r[3], _setup[r[0]])).to_lower()])) + ".", 12, PaperKit.FADED))
 	_box.add_child(PaperKit.rule())
 	_pick(_box, "Begin the war", _begin)
 	_footer("Back [Esc]")
@@ -418,7 +426,7 @@ func _begin() -> void:
 	EraLoader.use(_setup["era"], _setup["swaps"])
 	for key in CampaignStore.TOGGLES:
 		GameState.set(key, _setup[key])
-	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"], {"opening": "outpost", "quiet_hours": _setup["quiet_hours"]})
+	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"], {"opening": "outpost", "quiet_hours": _setup["quiet_hours"], "country": _setup["country"]})
 
 func _quit() -> void:
 	if can_save().is_empty():
