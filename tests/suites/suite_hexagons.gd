@@ -17,6 +17,7 @@ func run(t: SceneTree) -> void:
 	_test_styles_differ(t)
 	_test_tiles(t)
 	_test_ground(t)
+	_test_far_houses(t)
 	_test_names(t)
 	_test_theatre(t)
 	_test_save(t)
@@ -287,6 +288,35 @@ func _test_save(t: SceneTree) -> void:
 	var old := TheatreSim.new(_sim)
 	old.restore_theatre(kept)
 	t.check(not old.hex, "D20: a war saved before there were hexagons has none")
+
+## A city of 700 houses is drawn as whole blocks from far away, and no house may be missing from them.
+func _test_far_houses(t: SceneTree) -> void:
+	var world := WorldMap.new(3, "europe_farmland", BIG.x, BIG.y, true)
+	SectorLayout.use(_layout(world, _tile(world, WorldMap.Style.CITY)))
+	_sim.terrain = SectorTerrain.shared()
+	var view := StructuresView.new()
+	t.root.add_child(view)
+	view._build_houses()
+	var whole := 0
+	var tied := 0
+	var near_enough := 0
+	var blocks := {}
+	for n in view.get_children():
+		if String(n.name).begins_with("Block_"):
+			blocks[n] = true
+	for n in view.get_children():
+		if blocks.has(n):
+			continue
+		whole += 1
+		var block := n.get_node_or_null(n.visibility_parent) if not n.visibility_parent.is_empty() else null
+		if blocks.has(block):
+			tied += 1
+			near_enough += int(Vector2(n.position.x - block.position.x, n.position.z - block.position.z).length() < 60.0)
+	var landmarks := SectorLayout.BUILDINGS.filter(func(b: Dictionary) -> bool: return b["kind"] in ["church", "fort", "silo"]).size()
+	t.check(whole == SectorLayout.BUILDINGS.size() and whole > 500, "Every house of a city is built (%d)" % whole)
+	t.check(tied == whole - landmarks and near_enough == tied, "Every house but the landmarks gives way to the block it stands in (%d)" % tied)
+	t.check(blocks.size() * 4 < whole, "A far city is drawn as a few blocks instead of house by house (%d)" % blocks.size())
+	view.free()
 
 func _test_long_war(t: SceneTree) -> void:
 	for plan in [[SMALL, 8], [BIG, 1]]:
