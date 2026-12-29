@@ -22,6 +22,7 @@ func run(t: SceneTree) -> void:
 	_test_refusals(t, sim)
 	_test_background(t, sim)
 	_test_slots(t, sim)
+	_test_mixed_era(t, sim)
 	_test_settings(t)
 	gs.artillery_difficulty = 1
 	gs.permadeath_enabled = false
@@ -136,6 +137,26 @@ func _test_slots(t: SceneTree, sim: Node) -> void:
 	t.check(CampaignStore.load_slot(sim, "slot_2").is_empty(), "D20: a slot loads")
 	t.check(not CampaignStore.load_slot(sim, "slot_5").is_empty(), "D20: an empty slot says so")
 	CampaignStore.folder = usual
+
+## A war with parts from several eras loads as it was, even after another era was played in between.
+func _test_mixed_era(t: SceneTree, sim: Node) -> void:
+	var era: Node = t.root.get_node("EraLoader")
+	var usual := CampaignStore.folder
+	CampaignStore.folder = "user://test_saves"
+	era.use("ww2_western_front", {"air": "ukraine_modern", "armor": "cold_war_proxy"})
+	sim.start_campaign(9)
+	for _i in range(20):
+		sim.step_simulation(1.0)
+	var pack: Dictionary = era.active_era.duplicate(true)
+	var where: Vector3 = sim.armor.vehicle_of("friendly")["pos"]
+	t.check(CampaignStore.save_now(sim, "slot_2").is_empty(), "D20: a mixed war saves")
+	era.use("afghanistan_modern")
+	sim.start_campaign(10)
+	t.check(CampaignStore.load_slot(sim, "slot_2").is_empty() and era.active_era == pack, "D20: its mixed pack comes back with it")
+	t.check(sim.armor.vehicle_of("friendly")["pos"] == where, "D20: and its vehicle stands where it stood")
+	CampaignStore.folder = usual
+	era.use("ww2_western_front")
+	sim.start_campaign(12)
 
 func _test_settings(t: SceneTree) -> void:
 	var path := "user://test_saves/settings.cfg"

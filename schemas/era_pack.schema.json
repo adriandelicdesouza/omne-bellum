@@ -305,6 +305,7 @@
           "exclusiveMinimum": 0
         },
         "scatter_m": {
+          "description": "Spread in metres at max_range_m; it shrinks in step with the distance",
           "type": "number",
           "exclusiveMinimum": 0
         },

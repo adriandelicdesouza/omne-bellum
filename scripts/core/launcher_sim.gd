@@ -13,6 +13,8 @@ const DEFAULT: Dictionary = {
 	"scale": 0.3, "interval_sec": 14.0, "scatter_m": 4.0, "rounds_per_crate": 4, "anti_armor": 25.0
 }
 const COVER_WORTH_IT: float = 0.35 # nobody spends one on a man in the open
+# assumption: nor on one man when it may land further off than this; at long range they are for vehicles
+const SCATTER_WORTH_IT_M: float = 4.0
 const ROLE: String = "Rifleman"
 
 static func spec(era: Dictionary) -> Dictionary:
@@ -58,7 +60,7 @@ static func _worth_it(sim: Node, ent: Dictionary, launcher: Dictionary) -> bool:
 	var target: Dictionary = sim.entities.get(ent["fire_target"], {})
 	if target.is_empty() or target["status"] != "ok" or not (ent["visible"] as Array).has(target["id"]) or float(target["cover"]) < COVER_WORTH_IT:
 		return false
-	return _reaches(ent, target, launcher)
+	return _reaches(ent, target, launcher) and scatter(launcher, (ent["pos"] as Vector3).distance_to(target["pos"])) <= SCATTER_WORTH_IT_M
 
 static func _fire(sim: Node, ent: Dictionary, squad: Dictionary, launcher: Dictionary, target: Dictionary) -> void:
 	var rng: RandomNumberGenerator = sim.infantry.rng

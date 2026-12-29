@@ -254,6 +254,19 @@ func _test_armor(t: SceneTree) -> void:
 	_sim.armor.vehicles["enemy"]["replace_in"] = 0.05
 	_sim.armor.tick(0.1)
 	t.check(not _sim.armor.vehicle_of("enemy").is_empty() and int(_sim.enemy_forward["fuel"]) == fuel - 1, "D11: its replacement costs a crate of fuel")
+	# 5.9 m at 300 m is 3.93 m at 200 m. A round counts within 2.8 m, so (2.8 / 5.9)^2 = 22.5 % and
+	# (2.8 / 3.93)^2 = 50.7 % of them hit; the published chances are 22 % and 51 %.
+	var rocket: Dictionary = LauncherSim.spec(_era.active_era)
+	for row in [[300.0, 0.225], [200.0, 0.507]]:
+		t.check(absf(pow(ArmorSim.CHARGE_M / LauncherSim.scatter(rocket, row[0]), 2.0) - row[1]) < 0.005, "D8: a rocket's chance at %d m" % int(row[0]))
+	var gunner := _soldier("friendly")
+	var target := _soldier("enemy")
+	target["cover"] = 0.8
+	gunner["visible"] = [target["id"]]
+	gunner["fire_target"] = target["id"]
+	for row in [[190.0, true], [230.0, false]]: # 3.74 m and 4.52 m of scatter
+		target["pos"] = gunner["pos"] + Vector3(row[0], 0.0, 0.0)
+		t.check(LauncherSim._worth_it(_sim, gunner, rocket) == row[1], "D8: a rocket at one man %d m off: %s" % [int(row[0]), row[1]])
 	_fresh(ERAS[0])
 	_sim.armor.tick(0.1)
 	t.check(_sim.armor.vehicles.is_empty(), "D8: the 1944 squads fight without one")
