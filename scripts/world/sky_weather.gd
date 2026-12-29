@@ -34,7 +34,6 @@ func _ready() -> void:
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	_env.tonemap_exposure = 1.0
 	_env.tonemap_white = 3.5
-	_env.ssao_enabled = true
 	_env.ssao_radius = 1.4
 	_env.ssao_intensity = 2.2
 	_env.glow_enabled = true
@@ -48,12 +47,18 @@ func _ready() -> void:
 	_env.adjustment_saturation = 0.92
 	_env.adjustment_contrast = 1.08
 	_sun.shadow_enabled = true
-	_sun.directional_shadow_max_distance = 170.0
 	_sun.directional_shadow_blend_splits = true
 	_sun.light_angular_distance = 1.2
+	add_to_group("picture_detail")
+	set_detail(PictureDetail.look())
 	_build_rain()
 	_build_snow()
 	_apply()
+
+func set_detail(look: Dictionary) -> void:
+	_env.ssao_enabled = look["ssao"]
+	_sun.directional_shadow_max_distance = look["shadow_m"]
+	_sun.directional_shadow_mode = look["splits"]
 
 func _build_rain() -> void:
 	_rain = GPUParticles3D.new()

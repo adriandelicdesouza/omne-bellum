@@ -37,6 +37,7 @@ func _ready() -> void:
 	get_tree().auto_accept_quit = false
 	UserSettings.load_file()
 	UserSettings.apply()
+	PictureDetail.apply(get_viewport())
 	SectorSim.campaign_started.connect(func() -> void:
 		_autosave_timer = 0.0
 		if visible:
@@ -111,6 +112,14 @@ func _start_page(title: String, back: Callable) -> void:
 	_box.add_child(PaperKit.heading(title, 26))
 	_box.add_child(PaperKit.rule())
 
+## Building a country stops the picture for some seconds, so say so first and let it be drawn.
+func _say_wait(title: String, then: Callable) -> void:
+	_start_page(title, Callable())
+	_box.add_child(PaperKit.label("The country is being laid out. This takes a few seconds.", 14, PaperKit.FADED))
+	for _i in range(2):
+		await get_tree().process_frame
+	then.call()
+
 func _pick(box: VBoxContainer, text: String, callback: Callable, enabled: bool = true, chosen: bool = false) -> void:
 	_actions.append(callback if enabled else Callable())
 	box.add_child(PaperKit.pick(_actions.size(), text, callback, enabled, chosen))
@@ -142,7 +151,7 @@ func _home() -> void:
 		_box.add_child(PaperKit.label("One war, many fronts, one headquarters.", 14, PaperKit.FADED))
 		var saves := CampaignStore.list()
 		var newest := _first_good(saves)
-		_pick(_box, "Continue: %s, %s" % [newest["title"], newest["clock"]] if not newest.is_empty() else "Continue: nothing saved yet", func() -> void: _load(newest["slot"]), not newest.is_empty())
+		_pick(_box, "Continue: %s, %s" % [newest["title"], newest["clock"]] if not newest.is_empty() else "Continue: nothing saved yet", _say_wait.bind("Unpacking the maps", func() -> void: _load(newest["slot"])), not newest.is_empty())
 	_pick(_box, "Load", _load_page)
 	_pick(_box, "New campaign", _new_page)
 	_pick(_box, "Settings", _settings_page)
@@ -179,7 +188,7 @@ func _load_page() -> void:
 	if running() and not saves.is_empty():
 		_box.add_child(PaperKit.label("Loading leaves the present campaign as it was last saved.", 13, PaperKit.FADED))
 	for s in saves:
-		_pick(_box, _describe(s), _load.bind(s["slot"]), String(s["error"]).is_empty())
+		_pick(_box, _describe(s), _say_wait.bind("Unpacking the maps", _load.bind(s["slot"])), String(s["error"]).is_empty())
 	_footer("Back [Esc]")
 
 func _load(slot: String) -> void:
@@ -218,6 +227,7 @@ func _settings_page() -> void:
 		["invert", "Mouse up looks down", ON_OFF],
 		["fov", "Field of view", UserSettings.STEPS["fov"].map(func(v: float) -> Array: return [v, "%.0f°" % v])],
 		["fullscreen", "Full screen", ON_OFF], ["shake", "Camera shake from blasts", ON_OFF],
+		["detail", "Picture detail", [[0.0, "Chosen for this PC (%s)" % PictureDetail.NAMES[PictureDetail.suggested()]], [1.0, "Low, for a smoother picture"], [2.0, "Medium"], [3.0, "High"]]],
 		["guide", "Notes for a first campaign", ON_OFF]
 	]
 	for row in rows:
@@ -226,6 +236,7 @@ func _settings_page() -> void:
 			_choices(row[1], "", row[2], UserSettings.values[row[0]], func(v: Variant) -> void:
 				UserSettings.put(row[0], v)
 				UserSettings.apply()
+				PictureDetail.apply(get_viewport())
 				_settings_page()))
 	_pick(_box, "Change the keys", _keys_page)
 	_footer("Back [Esc]")
@@ -394,7 +405,7 @@ func _new_page() -> void:
 	_pick(_box, "How real it should be", _rules_page)
 	_box.add_child(PaperKit.label(", ".join(_setup_rows().slice(4).map(func(r: Array) -> String: return "%s: %s" % [r[1], String(_word(r[3], _setup[r[0]])).to_lower()])) + ".", 12, PaperKit.FADED))
 	_box.add_child(PaperKit.rule())
-	_pick(_box, "Begin the war", _begin)
+	_pick(_box, "Begin the war", _say_wait.bind("The lorries are on the road", _begin))
 	_footer("Back [Esc]")
 
 const LIFT_WORDS: Dictionary = {
