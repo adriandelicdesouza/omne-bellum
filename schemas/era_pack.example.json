@@ -1,0 +1,30 @@
+{
+  "era_id": "ukraine_modern",
+  "display_name": "Modern Attrition (2020s)",
+  "hq_scene": "hq_basement_bunker",
+  "comms": {
+    "base_latency_sec": 2,
+    "supports_field_phone": false,
+    "supports_runners": false,
+    "supports_live_drone_feed": true,
+    "supports_bft_pings": true,
+    "jamming_susceptibility": 0.6
+  },
+  "logistics": {
+    "primary_transport": ["cargo_van", "pickup_truck", "tracked_carrier"],
+    "interdiction_threat": "fpv_drone_and_artillery",
+    "recommended_cache_dispersion": "high"
+  },
+  "trench_modifiers": {
+    "allows_timber_bunkers": true,
+    "allows_overhead_netting": true,
+    "thermal_signature_weight": 0.8
+  },
+  "doctrine_weights": {
+    "fireteam_dispersion": 0.9,
+    "artillery_bracketing_speed": 1.3,
+    "massed_assault_preference": 0.1
+  },
+  "weapon_pool": ["ak74m", "m4_mod", "rpg7", "fpv_quad", "155mm_howitzer"],
+  "environment_tags": ["steppe", "urban_ruins", "treeline"]
+}

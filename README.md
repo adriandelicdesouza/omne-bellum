@@ -1,0 +1,35 @@
+# Omne Bellum
+
+A single-player, persistent living-war sandbox combining **Foxhole's scale and logistics granularity**, **Squad's slow tactical tension**, a **physical interactive HQ base**, and **seamless AI role-swapping**.
+
+## Core Pillars
+- **Grounded Command:** Run the war as a physical Commander persona inside an interactive HQ (map table, radio desk, logistics board, bunk/letters)—no disembodied god-eye camera.
+- **Seamless AI Handoff:** Swap between HQ Commander, Squad Leader, and any Specialist (infantry, medic, engineer, logistics driver, field artillery). AI competently fills every unpossessed seat.
+- **Slow Tempo & Acoustic Atmosphere:** Logistics paces offensives. Distant, physically accurate audio (~343 m/s delay, terrain/dugout occlusion, off-screen artillery rumble) carries tension between engagements.
+- **One Engine, Every Era:** Data-driven era packs (WW2, Cold War Proxy, Modern/Afghanistan, Ukraine-style) plus mix-and-match environments.
+
+## Visual & Audio Target
+- **Visuals:** *Ravenfield*-style clean low-poly geometry with realistic muted palettes, atmospheric lighting, and heavy smoke/tracer/weather VFX.
+- **Audio:** Speed-of-sound propagation delay, distance low-pass filtering, interior bunker muffling, and filtered radio text + procedural barks.
+
+## Spec Index
+- [Studio Pitch](docs/pitch.md)
+- [01 — Vision, Camera & Toggles](docs/01-vision-and-toggles.md)
+- [02 — Interactive HQ & AI Role Handoff](docs/02-hq-and-role-handoff.md)
+- [03 — 3-Tier Simulation & Persistence](docs/03-simulation-and-persistence.md)
+- [04 — Logistics, Trenching & Artillery](docs/04-logistics-trenching-artillery.md)
+- [05 — Audio & Visual Direction](docs/05-audio-and-visuals.md)
+- [06 — Human Layer (Optional)](docs/06-human-layer.md)
+- [07 — Multi-Era Data Schema](docs/07-multi-era-schema.md)
+- [08 — WW2 Vertical Slice & Roadmap](docs/08-vertical-slice-roadmap.md)
+
+## Example Data Packs
+- [WW2 Vertical Slice Pack](schemas/era_pack_ww2.example.json)
+- [Ukraine-Style Modern Pack](schemas/era_pack.example.json)
+
+## Local Setup (Windows `D:\developing`)
+```powershell
+cd D:\developing
+git clone https://github.com/adriandelicdesouza/omne-bellum.git
+cd omne-bellum
+```

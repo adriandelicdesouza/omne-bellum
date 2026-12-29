@@ -1,0 +1,29 @@
+# 01 — Vision, Camera Contract & Mode Toggles
+
+## Core Fantasy
+You live inside an active, persistent war with **no disembodied god-eye camera**. You control your own pace by changing *altitude*—from planning trench lines at your HQ map table to digging mud in a frontline sector.
+
+## Camera & Time-Speed Contract
+
+| Mode | Camera / Body | Allowed Interactions | Time Speed |
+| :--- | :--- | :--- | :--- |
+| **HQ On Foot** | 1st/3rd-person Commander persona inside a physical HQ base | Walk base, inspect yard/vehicles, talk to staff, interact with stations | **Locked `1x`** |
+| **HQ Station: Map Table** | Angled/top-down view of the physical map, screens, or grease-pencil board | Draw trench plans, set depot policies, move frontlines, assign squad orders, inspect intel | **Pause, `1x`, `2x`, `4x`** |
+| **HQ Station: Radio / Comms** | Seated at field phone / radio rack / drone wall | Handle squad requests, approve/deny fire missions, initiate persona swap | **Pause, `1x`** |
+| **HQ Station: Desk / Bunk** | Seated at desk or resting in cot | Read/write letters, inspect soldier profiles, sleep (advances clock + recovers fatigue) | **`1x` or Fast-Forward (Sleep)** |
+| **Field Persona (SL / Specialist)** | 1st/3rd-person in any possessed soldier, driver, engineer, or artillery crew | Shoot, dig, drive, load/fire artillery, issue local fireteam orders (if SL) | **Locked `1x`** |
+
+### Non-Negotiable Rule
+**Time cannot be accelerated while possessing a field unit or standing loose in the world.** Fast-forward is strictly a *planning or resting* verb (Map Table or Bunk).
+
+## Configurable Toggle Matrix
+
+| Toggle | Default (Off) | Enabled (On) |
+| :--- | :--- | :--- |
+| **Offline Persistence** | Classic save/load; war only ticks in-session. | War advances using real-world elapsed time between sessions (safe-cap 24–72h). Opens with a **Morning Sitrep**. |
+| **Permadeath** | Commander death respawns/replaces HQ persona. | **Commander-Bound:** Swapped frontline soldiers die permanently and snap you back to HQ; dying as your HQ Commander ends the war. |
+| **Human Layer** | Pure tactical/logistics sandbox; bunk is a simple time-skip. | Enables fatigue/sleep, soldier identities, family profiles, procedural letters home, and morale feedback. |
+
+## Edge-Case Interactions
+- **Persistence ON + Permadeath ON:** HQ and Commander persona enter a safe "hold/bunker" posture while offline. Offline catch-up can damage defenses and drain supplies, creating an urgent sitrep—but **cannot** kill the player's Commander offscreen.
+- **Persistence OFF + Human Layer ON:** Letters and fatigue updates fire on in-game day boundaries during Map/Sleep fast-forward.

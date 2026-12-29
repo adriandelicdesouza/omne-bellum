@@ -1,0 +1,30 @@
+{
+  "era_id": "ww2_western_front",
+  "display_name": "World War II (1944)",
+  "hq_scene": "hq_wooden_dugout",
+  "comms": {
+    "base_latency_sec": 12,
+    "supports_field_phone": true,
+    "supports_runners": true,
+    "supports_live_drone_feed": false,
+    "supports_bft_pings": false,
+    "jamming_susceptibility": 0.1
+  },
+  "logistics": {
+    "primary_transport": ["cargo_truck_2_5t", "railhead_flatbed"],
+    "interdiction_threat": "ambush_and_strafing",
+    "recommended_cache_dispersion": "medium"
+  },
+  "trench_modifiers": {
+    "allows_timber_bunkers": true,
+    "allows_overhead_netting": false,
+    "thermal_signature_weight": 0.0
+  },
+  "doctrine_weights": {
+    "fireteam_dispersion": 0.45,
+    "artillery_bracketing_speed": 0.8,
+    "massed_assault_preference": 0.65
+  },
+  "weapon_pool": ["bolt_rifle", "smg_carbine", "lmg_bipod", "mortar_81mm", "field_gun_105mm"],
+  "environment_tags": ["europe_farmland", "hedgerow", "mud_roads"]
+}
