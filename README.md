@@ -14,6 +14,7 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 
 ## Spec Index
 - [Studio Pitch](docs/pitch.md)
+- [00 — Locked Decisions (D1–D22)](docs/00-decisions.md)
 - [01 — Vision, Camera & Toggles](docs/01-vision-and-toggles.md)
 - [02 — Interactive HQ & AI Role Handoff](docs/02-hq-and-role-handoff.md)
 - [03 — 3-Tier Simulation & Persistence](docs/03-simulation-and-persistence.md)
@@ -23,6 +24,18 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 - [07 — Multi-Era Data Schema](docs/07-multi-era-schema.md)
 - [08 — WW2 Vertical Slice & Roadmap](docs/08-vertical-slice-roadmap.md)
 - [09 — Tech Stack, GOAP AI & AI Asset Pipeline](docs/09-tech-ai-assets.md)
+- [10 — Issue Templates](docs/10-issue-templates.md)
+
+## Development Conventions & CI Gates
+- [CLAUDE.md](CLAUDE.md) — Binding rules & issue workflow
+- [AGENTS.md](AGENTS.md) — Agent build rules, invariants & pitfalls
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Branches, PRs, releases & disk hygiene
+- [Agent Dispatch Prompt](docs/AGENT_PROMPT.md) — Copy-paste prompt for agent tasks
+
+Run all local CI gates before opening a PR:
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/ci_local.ps1
+```
 
 ## Example Data Packs
 - [WW2 Vertical Slice Pack](schemas/era_pack_ww2.example.json)
