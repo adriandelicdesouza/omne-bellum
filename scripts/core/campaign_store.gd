@@ -45,7 +45,7 @@ static func capture(sim: Node) -> Dictionary:
 		"toggles": toggles, "era": EraLoader.active_era.duplicate(true), "sim_seconds": GameState.sim_seconds, "radio": GameState.radio_queue.slice(0, 200).duplicate(true),
 		"possessed": sim.possessed_entity_id, "relocation": sim.relocation.duplicate(), "settling_sec": sim.settling_sec,
 		"live": sim.capture_state(), "theatre": {} if sim.theatre == null else sim.theatre.capture_theatre(),
-		"people": sim.people.capture(), "sitreps": sim.sitreps.duplicate(true)
+		"people": sim.people.capture(), "next_man": sim.next_man, "sitreps": sim.sitreps.duplicate(true)
 	}
 	return record
 
@@ -71,6 +71,7 @@ static func apply(sim: Node, record: Dictionary) -> void:
 		for id in sim.theatre.sectors:
 			if sim.theatre.sectors[id]["layout"] == live_id:
 				SectorLayout.use(sim.theatre.layout_of(id))
+	sim.next_man = int(record.get("next_man", 0))
 	sim.restore_state(record["live"])
 	sim.people.restore(record.get("people", {}))
 	sim.sitreps.assign(record.get("sitreps", []))

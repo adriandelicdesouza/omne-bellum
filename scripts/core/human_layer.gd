@@ -170,6 +170,8 @@ func _wear(dt: float) -> void:
 ## A squad sent to rest, once it has reached the rear and nobody is shooting at it.
 func is_off_line(squad_id: String) -> bool:
 	var squad: Dictionary = sim.squads.get(squad_id, {})
+	if not squad.is_empty() and not Formations.is_line(squad): # they sleep in camp every night
+		return true
 	return bool(squad.get("off_line", false)) and sim.squad_center(squad_id).distance_to(squad["target"]) < 45.0
 
 # ------------------------------------------------------------------ losses
