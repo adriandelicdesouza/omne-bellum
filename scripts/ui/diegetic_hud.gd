@@ -31,6 +31,7 @@ var _menu_actions: Array[Callable] = []
 var _card_actions: Array[Callable] = []
 var _board: LogisticsBoardView
 var _journey: JourneyView
+var _folder: CampaignMenu
 var _gun_card: GunCardView
 var _goap_panel: PanelContainer
 var _goap_text: Label
@@ -56,11 +57,25 @@ func _ready() -> void:
 		if _black.color.a < 0.05:
 			_dip())
 	SectorSim.campaign_started.connect(func() -> void:
-		SectorSim.theatre.campaign_decided.connect(func(_r: String, _why: String) -> void: _war_over_elsewhere.call_deferred()))
+		SectorSim.theatre.campaign_decided.connect(func(_r: String, _why: String) -> void: _war_over_elsewhere.call_deferred())
+		_after_opening.call_deferred())
+	_folder.controls_wanted.connect(_show_controls)
 	if _player != null:
 		_player.status_feedback.connect(_say)
+		_player.folder_wanted.connect(_folder.open)
 		_player.body_hit.connect(func(strength: float) -> void: _pain = minf(1.0, _pain + strength))
-	_show_orders()
+	_folder.open()
+
+## A campaign has just been opened or loaded: show where it stands.
+func _after_opening() -> void:
+	_card.visible = false
+	var th := SectorSim.theatre
+	if not th.result.is_empty():
+		_show_war_over()
+	elif not SectorSim.sector_result.is_empty():
+		_on_decided(SectorSim.sector_result, SectorSim.sector_reason)
+	elif th.time <= 0.0:
+		_show_orders()
 
 # ------------------------------------------------------------------ construction
 
@@ -139,6 +154,9 @@ func _build() -> void:
 	_black_label.anchor_top = 0.47
 	_black_label.anchor_bottom = 0.47
 
+	_folder = CampaignMenu.new()
+	add_child(_folder)
+
 	_goap_panel = PanelContainer.new()
 	_goap_panel.anchor_left = 0.50
 	_goap_panel.anchor_right = 0.995
@@ -179,6 +197,8 @@ func _input(event: InputEvent) -> void:
 	if _sleeping or _journey.busy:
 		get_viewport().set_input_as_handled()
 		return
+	if _folder.visible:
+		return # the folder reads its own keys, also while nothing runs yet
 	if _card.visible:
 		if not _card_actions.is_empty():
 			if PaperKit.press_number(event, _card_actions):
@@ -319,8 +339,9 @@ func _dig_in(squad_id: String, here: Vector2) -> void:
 
 func _process(delta: float) -> void:
 	var ent := SectorSim.get_entity(SectorSim.possessed_entity_id)
-	var on_foot := GameState.current_mode in [GameState.Mode.HQ_ON_FOOT, GameState.Mode.FIELD_PERSONA] and not _card.visible
+	var on_foot := GameState.current_mode in [GameState.Mode.HQ_ON_FOOT, GameState.Mode.FIELD_PERSONA] and not _card.visible and not _folder.visible
 	if _player != null:
+		_player.menu_open = _menu.visible or _folder.visible
 		_prompt.text = _player.get_interact_prompt() if on_foot and not _sleeping else ""
 		_dot.visible = on_foot and ent["kind"] == "infantry" and _player.weapon.aim < 0.3 and not _sleeping
 	_feedback_timer -= delta
@@ -489,7 +510,7 @@ func _show_controls() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 14)
-	for row in [["WASD", "Move"], ["Shift", "Sprint"], ["C / Z", "Crouch / prone"], ["Q / E", "Lean"], ["Left mouse", "Fire"], ["Right mouse", "Aim"], ["R", "Reload, load"], ["F", "Use, dig, treat"], ["B", "Bandage"], ["G", "Smoke"], ["Tab", "Squad orders"], ["T", "Watch and kit"], ["V", "Third person"], ["H", "Return to HQ"], ["F3", "AI plans"], ["Esc", "Step away"], ["Alt", "Look around"]]:
+	for row in [["WASD", "Move"], ["Shift", "Sprint"], ["C / Z", "Crouch / prone"], ["Q / E", "Lean"], ["Left mouse", "Fire"], ["Right mouse", "Aim"], ["R", "Reload, load"], ["F", "Use, dig, treat"], ["B", "Bandage"], ["G", "Smoke"], ["Tab", "Squad orders"], ["T", "Watch and kit"], ["V", "Third person"], ["H", "Return to HQ"], ["F3", "AI plans"], ["Esc", "Step away, menu"], ["Alt", "Look around"]]:
 		var k := PaperKit.label(row[0], 14, PaperKit.RED)
 		k.autowrap_mode = TextServer.AUTOWRAP_OFF
 		grid.add_child(k)
@@ -544,7 +565,6 @@ func _show_war_over() -> void:
 	_card_box.add_child(PaperKit.label(th.reason, 17))
 	for entry in th.chronicle.slice(-9):
 		_card_box.add_child(PaperKit.label("%s  %s" % [entry["clock"], entry["text"]], 13, PaperKit.FADED))
-	_card_pick("Start a new campaign", func() -> void:
+	_card_pick("Open the campaign folder", func() -> void:
 		_card.visible = false
-		SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000)
-		_show_orders())
+		_folder.open())

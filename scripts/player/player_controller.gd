@@ -5,6 +5,7 @@ extends CharacterBody3D
 
 signal status_feedback(message: String)
 signal body_hit(strength: float)
+signal folder_wanted() # [Esc] on foot: the campaign menu
 
 # assumption: speeds and handling below are feel, close to the AI's own movement speeds
 const SPEED_WALK: float = 3.4
@@ -74,7 +75,8 @@ func _ready() -> void:
 	_enter_body(SectorSim.possessed_entity_id)
 
 func add_shake(strength: float) -> void:
-	_shake = clampf(_shake + strength, 0.0, 1.4)
+	if UserSettings.values["shake"]:
+		_shake = clampf(_shake + strength, 0.0, 1.4)
 
 func _on_soldier_hit(id: String, amount: float) -> void:
 	if id == SectorSim.possessed_entity_id:
@@ -136,7 +138,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not can_act():
 			GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
 		elif not menu_open:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+			folder_wanted.emit()
 		return
 	if not can_act():
 		return
@@ -179,7 +181,7 @@ func _infantry_input(event: InputEvent) -> void:
 		_interact()
 
 func _look(relative: Vector2) -> void:
-	var sens := MOUSE_SENS * (lerpf(1.0, 0.55, weapon.aim) if _kind() == "infantry" else 1.0)
+	var sens := MOUSE_SENS * float(UserSettings.values["mouse"]) * (lerpf(1.0, 0.55, weapon.aim) if _kind() == "infantry" else 1.0)
 	_pitch = clampf(_pitch - relative.y * sens, deg_to_rad(-82.0), deg_to_rad(82.0))
 	if _kind() == "infantry" and Input.is_action_pressed("freelook"):
 		_look_yaw = clampf(_look_yaw - relative.x * sens, deg_to_rad(-FREELOOK_MAX_DEG), deg_to_rad(FREELOOK_MAX_DEG))
