@@ -3,6 +3,7 @@ shader_type spatial;
 // disappears on roads, yards, trenches and craters.
 render_mode world_vertex_coords, cull_disabled, diffuse_lambert_wrap, specular_disabled, shadows_disabled;
 
+#include "res://shaders/fields.gdshaderinc"
 uniform sampler2D height_tex : filter_linear, repeat_disable;
 uniform sampler2D surface_tex : filter_nearest, repeat_disable;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
@@ -43,6 +44,8 @@ void vertex() {
 		float k = clamp(dot(p - a, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
 		keep *= smoothstep(work_radius[i], work_radius[i] + 0.5, distance(p, a + ab * k));
 	}
+	int crop = crop_byte(to_field(p)) % 8;
+	keep *= crop == 3 ? 0.0 : (crop == 2 ? 0.55 : 1.0);
 	keep *= step(fract(n_fine * 7.3 + n_mid * 3.1), tufts);
 	float tall = (0.55 + 0.9 * n_mid) * keep * (1.0 + 0.5 * growth) * (1.0 - 0.45 * snow);
 	vec3 local = (VERTEX - root) * vec3(1.0, tall, 1.0) * (keep > 0.02 ? 1.0 : 0.0);

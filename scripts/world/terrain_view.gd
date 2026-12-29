@@ -10,7 +10,7 @@ const FAR_FROM_M: float = 700.0 # to the middle of a block; beyond it the ground
 const TILE_M: float = SectorTerrain.WORK_TILE_M
 const TILE_STEP_M: float = 0.5
 const TILE_N: int = 65
-const MASK_N: int = 160 # tiles across the mask, with tile (0, 0) in the middle; the shader has the same middle
+const MASK_N: int = 192 # tiles across the mask, with tile (0, 0) in the middle; the shader has the same middle
 const REBUILD_BUDGET_USEC: int = 3500
 
 var material: ShaderMaterial
@@ -55,9 +55,19 @@ func _build_textures() -> void:
 	material.set_shader_parameter("obstacle_tex", obstacle_tex)
 	material.set_shader_parameter("tile_mask", _mask_tex)
 	material.set_shader_parameter("noise_tex", MeshKit.noise())
+	show_fields(material)
 	LandLook.dress(material)
 	_tile_material = material.duplicate()
 	_tile_material.set_shader_parameter("displaced", false)
+
+## Hands a shader that includes fields.gdshaderinc the parcels of this sector, if it has any.
+static func show_fields(mat: ShaderMaterial) -> void:
+	var fields := SectorSim.terrain.fields
+	mat.set_shader_parameter("parcelled", fields != null)
+	if fields != null:
+		mat.set_shader_parameter("crop_tex", ImageTexture.create_from_image(fields.image))
+		mat.set_shader_parameter("crop_middle", fields.middle)
+		mat.set_shader_parameter("crop_yaw", fields.yaw)
 
 func set_wetness(w: float) -> void:
 	material.set_shader_parameter("wetness", w)

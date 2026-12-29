@@ -2,6 +2,7 @@ shader_type spatial;
 // Farmland, steppe or desert. Heights come from the same grid the simulation uses (SectorTerrain).
 render_mode diffuse_burley, specular_schlick_ggx;
 
+#include "res://shaders/fields.gdshaderinc"
 uniform sampler2D height_tex : filter_linear, repeat_disable;
 uniform sampler2D surface_tex : filter_nearest, repeat_disable;
 uniform sampler2D obstacle_tex : filter_nearest, repeat_disable;
@@ -57,7 +58,7 @@ float cell_share(sampler2D tex, vec2 p, float value) {
 
 void fragment() {
 	if (displaced) {
-		ivec2 tile = ivec2(floor(wpos.xz / 32.0)) + ivec2(80); // half of TerrainView.MASK_N
+		ivec2 tile = ivec2(floor(wpos.xz / 32.0)) + ivec2(96); // half of TerrainView.MASK_N
 		if (texelFetch(tile_mask, tile, 0).r > 0.5) {
 			discard;
 		}
@@ -78,6 +79,30 @@ void fragment() {
 	vec3 pasture = mix(grass_dark, grass_light, n_fine * 0.7 + n_grit * 0.3) * mix(vec3(1.0), vec3(0.72, 1.28, 0.80), growth);
 	vec3 stubble = mix(dry_light, dry_dark, n_fine);
 	vec3 grass = mix(pasture, stubble, smoothstep(0.50, 0.66, n_big + (n_mid - 0.5) * 0.25 + dryness * 0.45 - growth * 0.10));
+	if (parcelled) {
+		vec2 q = to_field(p + (vec2(n_fine, n_grit) - 0.5) * 0.9);
+		int v = crop_byte(q);
+		int crop = v % 8;
+		float shade_of = 0.84 + 0.32 * float(v / 16) / 15.0;
+		float along = (v / 8) % 2 == 1 ? q.x : q.y;
+		float width = fwidth(along);
+		float furrow = sin(along * 7.0) * (1.0 - smoothstep(0.12, 0.40, width));
+		float swath = step(0.5, fract(along / 17.0)) * (1.0 - smoothstep(3.0, 8.0, width));
+		vec3 soil = mix(mud_dark, mud_light, 0.45 + 0.35 * n_fine);
+		if (crop == 1) {
+			grass = mix(pasture, stubble, smoothstep(0.62, 0.80, n_mid + dryness * 0.3) * 0.5) * shade_of;
+		} else if (crop == 2) {
+			grass = mix(dry_light * 1.12, dry_dark, n_fine * 0.55 - furrow * 0.18) * (shade_of + 0.07 * swath);
+		} else if (crop == 3) {
+			grass = soil * (shade_of * 0.96 + furrow * 0.20 + 0.05 * swath);
+		} else if (crop == 4) {
+			grass = mix(grass_light * vec3(0.66, 1.16, 0.62), soil, clamp(0.16 - furrow * 0.30, 0.0, 0.6)) * (shade_of + 0.06 * swath);
+		} else if (crop == 5) {
+			grass = mix(mix(grass_light, dry_light, 0.45), dry_light * 1.1, smoothstep(0.55, 0.9, furrow * 0.5 + n_fine)) * (shade_of + 0.09 * swath);
+		} else if (crop == 6) {
+			grass = mix(pasture * vec3(0.92, 1.05, 0.86), soil, smoothstep(0.46, 0.62, n_mid + (n_fine - 0.5) * 0.4) * 0.65) * shade_of;
+		}
+	}
 	vec3 litter = mix(vec3(0.075, 0.058, 0.032), vec3(0.135, 0.092, 0.040), n_grit);
 	grass = mix(grass, litter, shade * 0.85);
 	vec3 mud = mix(mud_dark, mud_light, n_fine * 0.6 + n_grit * 0.4);
