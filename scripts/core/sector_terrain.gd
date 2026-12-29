@@ -21,8 +21,9 @@ const PARAPET_M: float = 0.4
 const LOS_STEP_M: float = 2.5
 const OBSTACLE_HEIGHT_M: Array[float] = [0.0, 3.2, 7.0, 1.4, 6.0]
 
-## The base grid never changes, so every reset shares one copy.
+## The base grid of a sector never changes, so every reset shares one copy.
 static var _shared: SectorTerrain = null
+static var _shared_id: String = ""
 
 var hedges: Array = []
 var trees: Array[Vector3] = [] # x, scale, z
@@ -32,9 +33,10 @@ var _surface := PackedByteArray()
 var _works: Dictionary = {} # Vector2i tile -> Array of earthworks
 
 static func shared() -> SectorTerrain:
-	if _shared == null:
+	if _shared == null or _shared_id != SectorLayout.ID:
 		_shared = SectorTerrain.new()
 		_shared._build()
+		_shared_id = SectorLayout.ID
 	return _shared
 
 # ------------------------------------------------------------------ queries
@@ -229,24 +231,28 @@ func _build() -> void:
 
 func _build_hills() -> void:
 	var noise := FastNoiseLite.new()
-	noise.seed = 1944
+	noise.seed = SectorLayout.NOISE_SEED
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	noise.frequency = 1.0 / 430.0
 	noise.fractal_octaves = 3
 	noise.fractal_gain = 0.38
-	var origin := noise.get_noise_2d(0.0, 0.0) * 8.0
-	# Shape of the fight, west to east: friendly ridge, low ground with the sunken lane, village rise.
+	var hills := SectorLayout.HILLS_M
+	var origin := noise.get_noise_2d(0.0, 0.0) * hills
 	var ridge := PackedFloat32Array()
 	ridge.resize(GRID_N)
 	for ix in range(GRID_N):
 		var x := SectorLayout.MIN_X + ix * GRID_M
-		ridge[ix] = 6.0 * exp(-pow((x - 312.0) / 62.0, 2.0)) - 3.0 * exp(-pow((x - 430.0) / 70.0, 2.0)) + 2.5 * exp(-pow((x - 650.0) / 95.0, 2.0))
+		var rise := 0.0
+		for r in SectorLayout.RIDGES:
+			rise += float(r[1]) * exp(-pow((x - float(r[0])) / float(r[2]), 2.0))
+		ridge[ix] = rise
 	for iz in range(GRID_N):
 		var z := SectorLayout.MIN_Z + iz * GRID_M
 		var fade := 1.0 - smoothstep(320.0, 620.0, absf(z))
+		var valley := SectorLayout.VALLEY_M * smoothstep(300.0, 900.0, absf(z))
 		var row := iz * GRID_N
 		for ix in range(GRID_N):
-			_heights[row + ix] = noise.get_noise_2d(SectorLayout.MIN_X + ix * GRID_M, z) * 8.0 - origin + ridge[ix] * fade
+			_heights[row + ix] = noise.get_noise_2d(SectorLayout.MIN_X + ix * GRID_M, z) * hills - origin + ridge[ix] * fade + valley
 
 ## Levels ground around a site. Without an explicit height it settles at the site's own ground level.
 func _stamp_pad(center: Vector2, inner: float, outer: float, level: float = INF) -> void:
@@ -327,7 +333,7 @@ func _stamp_buildings() -> void:
 
 func _stamp_woods() -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 44
+	rng.seed = SectorLayout.TREE_SEED
 	for w in SectorLayout.WOODS:
 		var c: Vector2 = w[0]
 		var r: float = w[1]
@@ -335,6 +341,8 @@ func _stamp_woods() -> void:
 			var p := c + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * r
 			_add_tree(p, rng.randf_range(0.85, 1.35))
 		_stamp_disc(_obstacles, c, r * 0.9, Obstacle.WOOD)
+	if SectorLayout.ORCHARD.is_empty():
+		return
 	var o: Vector2 = SectorLayout.ORCHARD[0]
 	for ix in range(int(SectorLayout.ORCHARD[1])):
 		for iz in range(int(SectorLayout.ORCHARD[2])):
@@ -350,7 +358,7 @@ func _stamp_hedges() -> void:
 		hedges.append([pair[0], pair[1]])
 	# Small irregular bocage fields everywhere else.
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 1066
+	rng.seed = SectorLayout.HEDGE_SEED
 	var spacing := 142.0
 	var count := int(SectorLayout.SIZE_M / spacing) + 1
 	var nodes: Dictionary = {}
@@ -362,12 +370,13 @@ func _stamp_hedges() -> void:
 			)
 	for key in nodes:
 		for step in [Vector2i(1, 0), Vector2i(0, 1)]:
-			if not nodes.has(key + step) or rng.randf() > 0.7:
+			if not nodes.has(key + step) or rng.randf() > SectorLayout.FIELD_CHANCE:
 				continue
 			var a: Vector2 = nodes[key]
 			var b: Vector2 = nodes[key + step]
 			if not _in_front_area(a) and not _in_front_area(b) and not _in_front_area((a + b) * 0.5):
 				hedges.append([a, b])
+	var kind := Obstacle.WALL if SectorLayout.BOUNDARY == "wall" else Obstacle.HEDGE
 	for h in hedges:
 		var a: Vector2 = h[0]
 		var b: Vector2 = h[1]
@@ -378,7 +387,7 @@ func _stamp_hedges() -> void:
 				for off in [Vector2.ZERO, Vector2(OBS_M, 0.0), Vector2(0.0, OBS_M)]:
 					var c := _obs_index(p.x + off.x - 1.0, p.y + off.y - 1.0)
 					if c >= 0 and _obstacles[c] == Obstacle.NONE:
-						_obstacles[c] = Obstacle.HEDGE
+						_obstacles[c] = kind
 
 ## Hedges leave gaps for roads, yards and houses.
 func hedge_allowed(p: Vector2) -> bool:

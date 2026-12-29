@@ -27,3 +27,7 @@ func load_era_pack(path: String) -> bool:
 func get_comms_latency_sec() -> float:
 	var comms: Dictionary = active_era.get("comms", {})
 	return float(comms.get("base_latency_sec", 8.0))
+
+## Chance that a convoy is hit on its last stretch. assumption: 8 % when a pack gives no figure.
+func interdiction_risk() -> float:
+	return float(active_era.get("logistics", {}).get("interdiction_risk", 0.08))

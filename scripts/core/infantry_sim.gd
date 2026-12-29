@@ -19,12 +19,20 @@ const CACHE_RUNNER_SEC: float = 40.0
 const REPLACEMENT_SEC: float = 150.0
 const STATUS_REPORT_SEC: float = 15.0
 const SQUAD_SIZE: int = 6
+const START_MORALE: float = 0.75 # assumption: at this level a man fights exactly as the base numbers say
 
 const NAMES: Array[String] = [
 	"Hale", "Whitlock", "Danvers", "Moss", "Pryor", "Tully", "Aldous", "Reeve", "Garrick", "Fenn",
 	"Ostler", "Brandt", "Colby", "Ives", "Marlow", "Stroud", "Kemble", "Voss", "Harker", "Lyle",
 	"Penrose", "Quill", "Sayer", "Thorne", "Unwin", "Wick", "Yardley", "Arden", "Boyle", "Crane"
 ]
+
+const BLANK_SOLDIER: Dictionary = {
+	"controller": "AI", "handoff_grace_sec": 0.0, "status": "ok", "health": 100.0, "bleed_sec": 0.0, "bandages": 2,
+	"suppression": 0.0, "fatigue": 0.1, "morale": START_MORALE, "stance": 1, "cover": 0.0, "moving": false,
+	"weapon": "bolt_rifle", "mag": 5, "rounds": 60, "cooldown": 1.0, "last_shot_sec": -999.0, "visible": [],
+	"spot_timer": 0.5, "fire_target": "", "activity": {}, "kills": 0, "order": "HOLD", "yaw_rad": 0.0
+}
 
 var sim: Node
 var rng := RandomNumberGenerator.new()
@@ -39,7 +47,27 @@ func _init(owner_sim: Node) -> void:
 	sim = owner_sim
 	rng.seed = 1944
 
+func capture() -> Dictionary:
+	return {
+		"rng_state": rng.state, "name_index": _name_index, "pending_cache": _pending_cache.duplicate(true),
+		"supply_accum": _supply_accum, "status_accum": _status_accum, "replacement_accum": _replacement_accum.duplicate()
+	}
+
+func restore(d: Dictionary) -> void:
+	rng.state = d.get("rng_state", rng.state)
+	_name_index = d.get("name_index", 0)
+	_pending_cache.assign(d.get("pending_cache", []))
+	_supply_accum = d.get("supply_accum", 0.0)
+	_status_accum = d.get("status_accum", STATUS_REPORT_SEC)
+	_replacement_accum = d.get("replacement_accum", {"friendly": 0.0, "enemy": 0.0}).duplicate()
+
 # ------------------------------------------------------------------ records
+
+## Fields added after a save was written get the value a fresh soldier has (D20).
+func fill_defaults(ent: Dictionary) -> void:
+	ent.merge(BLANK_SOLDIER.duplicate(true), false)
+	if not ent.has("order_target"):
+		ent["order_target"] = ent["pos"]
 
 func make_soldier(id: String, squad_id: String, faction: String, role: String, label: String, p: Vector2) -> Dictionary:
 	var weapon_id := "lmg_bipod" if role == "Machine Gunner" else "bolt_rifle"
@@ -52,7 +80,7 @@ func make_soldier(id: String, squad_id: String, faction: String, role: String, l
 		"pos": pos, "yaw_rad": -PI * 0.5 if faction == "friendly" else PI * 0.5,
 		"controller": "AI", "handoff_grace_sec": 0.0,
 		"status": "ok", "health": 100.0, "bleed_sec": 0.0, "bandages": 2,
-		"suppression": 0.0, "fatigue": 0.1, "stance": 1, "cover": 0.0, "moving": false,
+		"suppression": 0.0, "fatigue": 0.1, "morale": START_MORALE, "stance": 1, "cover": 0.0, "moving": false,
 		"weapon": weapon_id, "mag": int(weapon["magazine_rounds"]), "rounds": int(weapon["carried_rounds"]),
 		"cooldown": rng.randf_range(0.5, 3.0), "last_shot_sec": -999.0,
 		"visible": [], "spot_timer": rng.randf(), "fire_target": "", "activity": {},
@@ -221,7 +249,7 @@ func _ai_shoot(ent: Dictionary, target: Dictionary) -> void:
 	ent["rounds"] = int(ent["rounds"]) - burst
 	# Low on ammunition, men slow down and pick their shots (D11).
 	var low := float(ent["rounds"]) < 0.3 * float(weapon["carried_rounds"])
-	ent["cooldown"] = float(weapon["ai_interval_sec"]) * rng.randf_range(0.7, 1.4) * (1.0 + float(ent["suppression"])) * (1.7 if low else 1.0)
+	ent["cooldown"] = float(weapon["ai_interval_sec"]) * rng.randf_range(0.7, 1.4) * (1.0 + float(ent["suppression"])) * (1.7 if low else 1.0) / morale_factor(ent)
 	ent["last_shot_sec"] = sim.sector_time
 	var from := eye_pos(ent)
 	var to := eye_pos(target)
@@ -407,11 +435,21 @@ func _tick_activity(ent: Dictionary, dt: float) -> void:
 		"treat":
 			var other: Dictionary = sim.entities.get(act["target"], {})
 			if not other.is_empty() and other["status"] == "down":
+				# Without a dressing from the squad's stock a medic can only stop the worst of it
+				var dressed := use_dressing(ent)
 				other["status"] = "ok"
-				other["health"] = 45.0
+				other["health"] = 45.0 if dressed else 25.0
 				other["suppression"] = 0.3
 		"rearm":
 			rearm_from_cache(ent)
+
+## Morale runs from 0 to 1. Shaken men recover from fire more slowly and shoot less often.
+func shift_morale(ent: Dictionary, amount: float) -> void:
+	ent["morale"] = clampf(float(ent.get("morale", START_MORALE)) + amount, 0.0, 1.0)
+
+## 1.0 at ordinary morale, down to 0.7 for a man who has lost heart and up to 1.1 for a confident one.
+static func morale_factor(ent: Dictionary) -> float:
+	return 0.7 + 0.4 * float(ent.get("morale", START_MORALE))
 
 ## Tires a soldier (positive) or lets him recover (negative).
 func exert(ent: Dictionary, amount: float) -> void:
@@ -426,6 +464,18 @@ func rearm_from_cache(ent: Dictionary) -> int:
 	ent["rounds"] = int(ent["rounds"]) + take
 	squad["cache_rounds"] = int(squad["cache_rounds"]) - take
 	return take
+
+## One dressing out of the squad's bag, refilled from the forward stock when it runs low.
+func use_dressing(ent: Dictionary) -> bool:
+	var squad: Dictionary = sim.squads.get(ent.get("squad", ""), {})
+	if squad.is_empty():
+		return true
+	if int(squad["dressings"]) <= 2 and sim.draw_crate(squad["faction"], "medical"):
+		squad["dressings"] = int(squad["dressings"]) + sim.DRESSINGS_PER_CRATE
+	if int(squad["dressings"]) <= 0:
+		return false
+	squad["dressings"] = int(squad["dressings"]) - 1
+	return true
 
 # ------------------------------------------------------------------ supply, reports, replacements
 

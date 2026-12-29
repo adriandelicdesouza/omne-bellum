@@ -24,11 +24,13 @@ signal player_fell(id: String, text: String)
 signal support_requested(request: Dictionary)
 signal squad_order_changed(squad_id: String)
 signal sector_decided(result: String, reason: String)
+signal vehicle_joined(id: String)
+signal vehicle_left(id: String)
+## Another sector of the theatre has become the live one; the 3D world has to be laid out again.
+signal sector_changed(id: String)
+signal campaign_started()
 
 const HANDOFF_GRACE_SEC: float = 5.0 # D3: 5-second Hold/Resume grace window on exit
-const BACKLINE_DEPOT_POS: Vector3 = Vector3(SectorLayout.BACKLINE_DEPOT.x, 0.0, SectorLayout.BACKLINE_DEPOT.y)
-const FORWARD_DEPOT_POS: Vector3 = Vector3(SectorLayout.FORWARD_DEPOT.x, 0.0, SectorLayout.FORWARD_DEPOT.y)
-const TRUCK_YARD_POS: Vector3 = Vector3(SectorLayout.TRUCK_YARD.x, 0.0, SectorLayout.TRUCK_YARD.y)
 # assumption: distances, times and stocks below without a D-number are gameplay tuning values
 const DEPOT_INTERACT_RADIUS_M: float = 14.0
 const SHELL_BLAST_SUPPRESS_RADIUS_M: float = 22.0
@@ -60,12 +62,22 @@ const CONTACT_MEMORY_CLOCK_SEC: float = 3600.0 * 1.5
 const CAPTURE_SEC: float = 40.0
 const START_RESERVES: Dictionary = {"friendly": 10, "enemy": 12}
 const START_MORTAR_BOMBS: int = 36
-const ENEMY_START_CRATES: Vector2i = Vector2i(60, 12) # rear and forward, the same as the player's
 const ENEMY_CONVOY_SEC: float = 240.0 # assumption: round trip of the enemy's own supply lorry
 const ENEMY_CONVOY_CRATES: int = 10
 const GUN_SLEW_DEG_SEC: float = 9.0 # assumption: speed of a crew working the hand wheels
 const GUN_SLEW_RANGE_MPS: float = 60.0
 const CORRECTION_REACH_M: float = 250.0
+const MORTAR_BOMBS_PER_CRATE: int = 6 # assumption
+const DRESSINGS_PER_CRATE: int = 12 # assumption
+const TRENCH_M_PER_CRATE: float = 12.0 # assumption: revetting timber and sandbags in one crate
+const BARE_DIG_SPEED: float = 0.35 # assumption: digging on without timber or sandbags
+const CRATER_DEPTH_SHARE: float = 0.95 / 2.4 # depth of a crater against its radius
+const PACK_UP_SEC: float = 80.0 # assumption: 20 minutes on the clock to strike the sets and load a lorry
+const SETTLE_SEC: float = 120.0
+const PACKING_LATENCY: float = 2.5
+const SETTLING_LATENCY: float = 1.6
+const GARBLED_ORDER_M: float = 28.0 # assumption: how far off a grid reference can be while on the move
+const MAX_CRATERS: int = 500 # the oldest are forgotten so that a long war stays quick to simulate
 
 ## Persistent entity records keyed by stable EntityID (D10)
 var entities: Dictionary = {}
@@ -73,15 +85,31 @@ var squads: Dictionary = {}
 var possessed_entity_id: String = "hq_commander"
 var terrain: SectorTerrain
 var infantry: InfantrySim
+var supply: SupplySim
+## The war around this sector. Null when only a single sector is played (tests, slice mode).
+var theatre: TheatreSim = null
+## Headquarters on the move (docs/02): where to, and how long the packing still takes.
+var relocation: Dictionary = {}
+var settling_sec: float = 0.0
+var in_transit: bool = false # between two sectors: only the theatre runs
+var BACKLINE_DEPOT_POS: Vector3:
+	get: return SectorLayout.flat3(SectorLayout.BACKLINE_DEPOT)
+var FORWARD_DEPOT_POS: Vector3:
+	get: return SectorLayout.flat3(SectorLayout.FORWARD_DEPOT)
 var sector_time: float = 0.0
 ## True while sleeping. Nobody is watching, so shots and blasts are simulated but not announced.
 var resting: bool = false
 
-## Standing-order logistics policy (D11)
-var standing_order_enabled: bool = false
-var forward_target_ammo: int = 40
+## Standing-order logistics policy (D11), kept by SupplySim
+var standing_order_enabled: bool:
+	get: return supply.enabled
+	set(value): supply.enabled = value
+var forward_target_ammo: int:
+	get: return supply.policy["small_arms"].y
+	set(value): supply.policy["small_arms"] = Vector2i(mini(supply.policy["small_arms"].x, value), value)
 var _attrition_accum_sec: float = 0.0
 var _acting_cmd_accum_sec: float = 0.0
+var _launcher_accum: float = 0.0
 
 ## Trench blueprints & excavation progress (D17)
 var trenches: Dictionary = {}
@@ -94,9 +122,17 @@ var _fire_missions: Array[Dictionary] = []
 ## Reported misses of the last shells, in metres long and right of the target, for the plotting board.
 var fall_of_shot: Array[Dictionary] = []
 var enemy_mortar_bombs: int = START_MORTAR_BOMBS
-var enemy_rear_crates: int = ENEMY_START_CRATES.x
-var enemy_forward_crates: int = ENEMY_START_CRATES.y
+var enemy_rear: Dictionary = Stores.START_REAR.duplicate()
+var enemy_forward: Dictionary = Stores.START_FORWARD.duplicate()
+var enemy_rear_crates: int:
+	get: return enemy_rear["small_arms"]
+	set(value): enemy_rear["small_arms"] = value
+var enemy_forward_crates: int:
+	get: return enemy_forward["small_arms"]
+	set(value): enemy_forward["small_arms"] = value
 var _enemy_convoy_accum: float = 0.0
+## The enemy commander's plan. His brain lives in the AI layer, but what he has decided is war state.
+var enemy_plan: Dictionary = {}
 
 ## Symmetric fog-of-war (D12): each side knows only what its own men reported, after comms latency.
 var perceived_contacts: Dictionary = {}
@@ -121,15 +157,14 @@ var sector_reason: String = ""
 func _ready() -> void:
 	reset_vertical_slice_state()
 
-func reset_vertical_slice_state() -> void:
+func reset_vertical_slice_state(with_units: bool = true) -> void:
 	terrain = SectorTerrain.shared()
 	terrain.clear_works()
 	infantry = InfantrySim.new(self)
+	supply = SupplySim.new(self)
 	possessed_entity_id = "hq_commander"
 	sector_time = 0.0
 	resting = false
-	standing_order_enabled = false
-	forward_target_ammo = 40
 	_attrition_accum_sec = 0.0
 	_acting_cmd_accum_sec = 0.0
 	trenches.clear()
@@ -139,8 +174,8 @@ func reset_vertical_slice_state() -> void:
 	_fire_missions.clear()
 	fall_of_shot.clear()
 	enemy_mortar_bombs = START_MORTAR_BOMBS
-	enemy_rear_crates = ENEMY_START_CRATES.x
-	enemy_forward_crates = ENEMY_START_CRATES.y
+	enemy_rear = Stores.START_REAR.duplicate()
+	enemy_forward = Stores.START_FORWARD.duplicate()
 	_enemy_convoy_accum = 0.0
 	_pending_intel.clear()
 	_pending_reports.clear()
@@ -157,6 +192,10 @@ func reset_vertical_slice_state() -> void:
 	sector_reason = ""
 	entities = {}
 	squads = {}
+	enemy_plan = {}
+	_next_request_id = 1
+	if not with_units:
+		return
 
 	var commander := infantry.make_soldier("hq_commander", "", "friendly", "Commander", "HQ Commander", Vector2(1.5, 1.6))
 	commander["controller"] = "PLAYER"
@@ -164,21 +203,8 @@ func reset_vertical_slice_state() -> void:
 	commander["yaw_rad"] = 0.0
 	commander["stance"] = 0
 	entities["hq_commander"] = commander
-	entities["logi_truck_1"] = {
-		"id": "logi_truck_1",
-		"display_name": "Logi Truck 2.5t",
-		"role": "Logistics Driver",
-		"kind": "truck",
-		"faction": "friendly",
-		"pos": Vector3(TRUCK_YARD_POS.x, terrain.height_at(TRUCK_YARD_POS.x, TRUCK_YARD_POS.z), TRUCK_YARD_POS.z),
-		"yaw_rad": -PI * 0.5,
-		"controller": "AI",
-		"handoff_grace_sec": 0.0,
-		"cargo_crates": 0,
-		"cargo_capacity": 10,
-		"order": "PARKED",
-		"order_target": TRUCK_YARD_POS
-	}
+	var yard := SectorLayout.TRUCK_YARD
+	entities["logi_truck_1"] = SupplySim.make_truck("logi_truck_1", "Logi Truck 2.5t", yard, terrain.height_at(yard.x, yard.y))
 	entities["gun_105mm_1"] = {
 		"id": "gun_105mm_1",
 		"display_name": "105mm Howitzer #1",
@@ -203,11 +229,25 @@ func reset_vertical_slice_state() -> void:
 	sector_reset.emit()
 
 func _add_squad(squad_id: String, squad_name: String, faction: String, at: Vector2) -> void:
-	squads[squad_id] = {
+	squads[squad_id] = make_squad(squad_id, squad_name, faction, at)
+	for ent in make_squad_members(squads[squad_id]):
+		entities[ent["id"]] = ent
+	assign_slots(squads[squad_id])
+	for ent in get_squad_members(squad_id):
+		ent["pos"] = ent["order_target"]
+
+func make_squad(squad_id: String, squad_name: String, faction: String, at: Vector2) -> Dictionary:
+	return {
 		"id": squad_id, "name": squad_name, "faction": faction, "order": "HOLD", "target": at,
 		"facing": Vector2.RIGHT if faction == "friendly" else Vector2.LEFT,
-		"cache_rounds": 260, "smoke": 2, "next_number": InfantrySim.SQUAD_SIZE, "ammo_warned": false
+		"cache_rounds": 260, "smoke": 2, "next_number": InfantrySim.SQUAD_SIZE, "ammo_warned": false,
+		"heavy_rounds": 3, "dressings": 6, "meals": 12
 	}
+
+func make_squad_members(squad: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var squad_id: String = squad["id"]
+	var faction: String = squad["faction"]
 	var roles := [
 		["sl", "Squad Leader"], ["mg", "Machine Gunner"], ["medic", "Medic"],
 		["scout" if faction == "enemy" else "eng", "Rifleman" if faction == "enemy" else "Engineer"],
@@ -216,10 +256,181 @@ func _add_squad(squad_id: String, squad_name: String, faction: String, at: Vecto
 	for i in range(roles.size()):
 		var id := "%s_%d_%s" % [squad_id, i + 1, roles[i][0]]
 		var role: String = roles[i][1]
-		entities[id] = infantry.make_soldier(id, squad_id, faction, role, "%s-%d %s" % [squad_name, i + 1, role], at)
-	assign_slots(squads[squad_id])
-	for ent in get_squad_members(squad_id):
-		ent["pos"] = ent["order_target"]
+		out.append(infantry.make_soldier(id, squad_id, faction, role, "%s-%d %s" % [squad["name"], i + 1, role], squad["target"]))
+	return out
+
+## Ids of a side's squads in this sector, in the order they were raised.
+func squad_ids(faction: String) -> Array[String]:
+	var out: Array[String] = []
+	for squad in squads.values():
+		if squad["faction"] == faction:
+			out.append(squad["id"])
+	return out
+
+# ------------------------------------------------------------------ whole-sector snapshots
+
+## Everything that makes up one sector's situation. A snapshot of these is what a sector is while the
+## player is elsewhere, and what a save file holds (D10, D20). Missing entries keep their fresh value.
+const SNAPSHOT_KEYS: Array[String] = [
+	"entities", "squads", "sector_time", "trenches", "craters", "smokes", "_inflight_shells", "_fire_missions",
+	"fall_of_shot", "enemy_mortar_bombs", "enemy_rear", "enemy_forward", "_enemy_convoy_accum", "perceived_contacts",
+	"enemy_perceived_contacts", "squad_reports", "_pending_intel", "_pending_reports", "_pending_orders",
+	"support_requests", "_next_request_id", "reserves", "losses", "village_hold_sec", "hq_threat_sec",
+	"sector_result", "sector_reason", "_attrition_accum_sec", "_acting_cmd_accum_sec", "enemy_plan"
+]
+
+static func _copy(value: Variant) -> Variant:
+	return value.duplicate(true) if value is Dictionary or value is Array else value
+
+func capture_state() -> Dictionary:
+	var snap: Dictionary = {}
+	for key in SNAPSHOT_KEYS:
+		snap[key] = _copy(get(key))
+	snap["layout"] = SectorLayout.ID
+	snap["supply"] = supply.capture()
+	snap["infantry"] = infantry.capture()
+	snap["rear"] = GameState.backline.duplicate()
+	snap["front"] = GameState.forward.duplicate()
+	snap["pit_shells"] = GameState.artillery_shell_crates
+	return snap
+
+## Makes a snapshot the live sector. The caller has already chosen the layout with SectorLayout.use().
+func restore_state(snap: Dictionary) -> void:
+	reset_vertical_slice_state(false)
+	for key in SNAPSHOT_KEYS:
+		if not snap.has(key):
+			continue
+		var mine: Variant = get(key)
+		if mine is Array:
+			mine.assign(_copy(snap[key])) # keeps the array's declared element type
+		else:
+			set(key, _copy(snap[key]))
+	supply.restore(snap.get("supply", {}))
+	infantry.restore(snap.get("infantry", {}))
+	GameState.backline = Stores.from(snap.get("rear", Stores.START_REAR))
+	GameState.forward = Stores.from(snap.get("front", Stores.START_FORWARD))
+	GameState.artillery_shell_crates = int(snap.get("pit_shells", Stores.START_PIT_SHELLS))
+	for bp in trenches.values():
+		terrain.add_trench(bp)
+	for c in craters:
+		terrain.add_crater(Vector2(c["pos"].x, c["pos"].z), float(c["radius_m"]), float(c["radius_m"]) * CRATER_DEPTH_SHARE)
+	for ent in entities.values():
+		if ent["kind"] == "infantry":
+			infantry.fill_defaults(ent)
+	sector_reset.emit()
+
+# ------------------------------------------------------------------ campaign and headquarters
+
+## Opens a new war. Toggles are read from GameState, which the campaign menu has already set (D5).
+func start_campaign(campaign_seed: int, biome: String = "europe_farmland") -> void:
+	GameState.sim_seconds = 7.0 * 3600.0
+	GameState.radio_queue.clear()
+	relocation = {}
+	settling_sec = 0.0
+	in_transit = false
+	theatre = TheatreSim.new(self)
+	theatre.open(campaign_seed, biome)
+	GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
+	sector_changed.emit(theatre.active_id)
+	possession_changed.emit("", "hq_commander")
+	campaign_started.emit()
+
+## Orders headquarters to pack up. Until the lorry is loaded, and for a while after arrival, messages
+## take longer and orders get garbled (docs/02).
+func order_relocation(to_id: String) -> String:
+	if theatre == null or not relocation.is_empty():
+		return "Headquarters is already packing."
+	if to_id == theatre.active_id or theatre.sectors.get(to_id, {}).get("owner", "") != "contested":
+		return "Headquarters can only move to another part of the front."
+	relocation = {"to": to_id, "remaining": PACK_UP_SEC}
+	GameState.post_radio("Command", "Headquarters is packing up for %s." % theatre.sectors[to_id]["name"], "ORDER", SectorLayout.grid_ref(SectorLayout.HQ))
+	return "Packing up. The lorry leaves in %.0f minutes." % (PACK_UP_SEC * GameState.CLOCK_SEC_PER_SECTOR_SEC / 60.0)
+
+func cancel_relocation() -> void:
+	relocation = {}
+
+func relocation_ready() -> bool:
+	return not relocation.is_empty() and float(relocation["remaining"]) <= 0.0 and possessed_entity_id == "hq_commander"
+
+## First half of a move: the live sector goes back to being a Tier 2 battle.
+func leave_sector() -> Dictionary:
+	if possessed_entity_id != "hq_commander":
+		entities[possessed_entity_id]["controller"] = "AI"
+		possessed_entity_id = "hq_commander"
+	in_transit = true
+	var group := theatre.pack_headquarters()
+	entities = group.duplicate() # the player keeps his body; everyone else is on the theatre's books
+	squads = {}
+	return group
+
+## The war while headquarters is on the road. Call in slices, so the screen never freezes.
+func travel_step(clock_hours: float) -> void:
+	resting = true
+	var seconds := clock_hours * 3600.0 / GameState.CLOCK_SEC_PER_SECTOR_SEC
+	while seconds > 0.0:
+		var step := minf(REST_STEP_SEC, seconds)
+		seconds -= step
+		GameState.sim_seconds += step * GameState.CLOCK_SEC_PER_SECTOR_SEC
+		theatre.tick(step)
+	resting = false
+
+## Second half: the destination becomes the live sector.
+func enter_sector(to_id: String, group: Dictionary) -> String:
+	var id := theatre.arrive(to_id, group)
+	in_transit = false
+	relocation = {}
+	settling_sec = SETTLE_SEC
+	sector_changed.emit(id)
+	possession_changed.emit("", "hq_commander")
+	return id
+
+## Puts the headquarters group in its place and every man on his slot after a sector becomes live.
+func settle_after_move() -> void:
+	possessed_entity_id = "hq_commander"
+	sector_result = ""
+	sector_reason = ""
+	village_hold_sec = 0.0
+	hq_threat_sec = 0.0
+	var commander: Dictionary = entities.get("hq_commander", {})
+	if not commander.is_empty():
+		commander["pos"] = infantry.ground_pos(Vector2(1.5, 1.6))
+		commander["order_target"] = commander["pos"]
+		commander["yaw_rad"] = 0.0
+		commander["controller"] = "PLAYER"
+	for spot in [["logi_truck_1", SectorLayout.TRUCK_YARD], ["gun_105mm_1", SectorLayout.GUN_PIT]]:
+		if entities.has(spot[0]):
+			entities[spot[0]]["pos"] = Vector3(spot[1].x, terrain.height_at(spot[1].x, spot[1].y), spot[1].y)
+	if entities.has("gun_105mm_1"):
+		entities["gun_105mm_1"]["target"] = Vector2.INF
+		_lay_gun(entities["gun_105mm_1"], GUN_REGISTRATION_AZIMUTH_DEG, GUN_REGISTRATION_RANGE_M)
+	if entities.has("logi_truck_1"):
+		entities["logi_truck_1"]["yaw_rad"] = -PI * 0.5
+	for squad in squads.values():
+		assign_slots(squad)
+	var scatter := RandomNumberGenerator.new()
+	scatter.seed = squads.size() * 7919 + entities.size()
+	for ent in entities.values():
+		if ent["kind"] != "infantry" or ent["id"] == "hq_commander":
+			continue
+		ent["last_shot_sec"] = -999.0
+		if ent["status"] == "ok":
+			ent["pos"] = ent["order_target"]
+		else: # those who fell in the abstract battle lie between the lines
+			ent["pos"] = infantry.ground_pos(Vector2(
+				scatter.randf_range(SectorLayout.ALPHA_START.x + 20.0, SectorLayout.EAST_1_START.x - 20.0),
+				SectorLayout.road_point(SectorLayout.road_project(SectorLayout.MID_NORTH)).y + scatter.randf_range(-90.0, 90.0)))
+
+## How long a message to or from headquarters takes right now.
+func comms_latency_sec() -> float:
+	var base := EraLoader.get_comms_latency_sec()
+	if not relocation.is_empty():
+		return base * PACKING_LATENCY
+	return base * (SETTLING_LATENCY if settling_sec > 0.0 else 1.0)
+
+func _tick_headquarters(dt: float) -> void:
+	settling_sec = maxf(0.0, settling_sec - dt)
+	if not relocation.is_empty():
+		relocation["remaining"] = float(relocation["remaining"]) - dt
 
 ## Starts the sector again from the opening situation, stocks included.
 func start_new_sector() -> void:
@@ -230,7 +441,7 @@ func start_new_sector() -> void:
 
 func _process(delta: float) -> void:
 	var scaled_delta := delta * GameState.time_speed
-	if scaled_delta <= 0.0 or not sector_result.is_empty():
+	if scaled_delta <= 0.0 or in_transit or not sector_result.is_empty():
 		return
 	step_simulation(scaled_delta)
 
@@ -239,7 +450,7 @@ func step_simulation(scaled_delta: float) -> void:
 	sector_time += scaled_delta
 	_tick_handoff_grace_and_suppression(scaled_delta)
 	_tick_acting_ai_commander(scaled_delta)
-	_tick_ai_logistics_truck(scaled_delta)
+	supply.tick(scaled_delta)
 	_tick_pending_orders(scaled_delta)
 	_tick_gun_crew(scaled_delta)
 	sim_stepped.emit(scaled_delta)
@@ -250,6 +461,10 @@ func step_simulation(scaled_delta: float) -> void:
 	_tick_inflight_shells(scaled_delta)
 	infantry.tick_projectiles(scaled_delta)
 	infantry.tick_fire(scaled_delta)
+	_launcher_accum += scaled_delta
+	if _launcher_accum >= 1.0:
+		LauncherSim.tick(self, _launcher_accum)
+		_launcher_accum = 0.0
 	_tick_pending_intel(scaled_delta)
 	infantry.tick_cover_and_spotting(scaled_delta)
 	infantry.tick_squads(scaled_delta)
@@ -257,6 +472,9 @@ func step_simulation(scaled_delta: float) -> void:
 	_tick_enemy_supply(scaled_delta)
 	_tick_frontline_attrition(scaled_delta)
 	_tick_objective(scaled_delta)
+	_tick_headquarters(scaled_delta)
+	if theatre != null:
+		theatre.tick(scaled_delta)
 
 ## Sleep / rest fast-forward (D4). Advances the campaign clock and the whole sector together in
 ## Tier 2 sized steps. Refused outside the Map Table or Bunk.
@@ -376,8 +594,11 @@ func issue_squad_order(squad_id: String, order: String, target: Vector2, by_voic
 	if by_voice:
 		_apply_order(squad_id, order, target)
 		return
-	_pending_orders.append({"squad": squad_id, "order": order, "target": target, "deliver_in_sec": EraLoader.get_comms_latency_sec()})
-	if squads[squad_id]["faction"] == "friendly":
+	var ours: bool = squads[squad_id]["faction"] == "friendly"
+	if ours and not relocation.is_empty():
+		target += Vector2.from_angle(infantry.rng.randf() * TAU) * infantry.rng.randf() * GARBLED_ORDER_M
+	_pending_orders.append({"squad": squad_id, "order": order, "target": target, "deliver_in_sec": comms_latency_sec() if ours else EraLoader.get_comms_latency_sec()})
+	if ours:
 		GameState.post_radio("Command", "%s, %s at %s." % [squads[squad_id]["name"], ORDER_WORDS.get(order, order.to_lower()), SectorLayout.grid_ref(target)], "ORDER", SectorLayout.grid_ref(target))
 
 const ORDER_WORDS: Dictionary = {"HOLD": "hold", "ADVANCE": "attack", "FALLBACK": "pull back and hold", "EXCAVATE": "dig in", "FOLLOW": "follow me"}
@@ -404,7 +625,7 @@ func update_follow(squad: Dictionary) -> void:
 func in_quiet(ent: Dictionary) -> bool:
 	if not (ent["visible"] as Array).is_empty():
 		return false
-	return absf(float(ent["pos"].x)) < 280.0 or squads.get(ent["squad"], {}).get("order", "") == "FOLLOW"
+	return absf(float(ent["pos"].x)) < SectorLayout.FORWARD_DEPOT.x + 48.0 or squads.get(ent["squad"], {}).get("order", "") == "FOLLOW"
 
 ## Shouted by the squad leader on the spot: everyone fires on a place for a while.
 func order_suppress(squad_id: String, point: Vector2, seconds: float = 25.0) -> void:
@@ -481,7 +702,7 @@ func assign_slots(squad: Dictionary) -> void:
 
 ## Called when a soldier sees an enemy. His side's HQ learns about it only after comms latency.
 func report_contact(spotter: Dictionary, seen: Dictionary) -> void:
-	_queue_intel_observation(seen["id"], seen["display_name"], seen["pos"], spotter["display_name"], EraLoader.get_comms_latency_sec(), spotter["faction"])
+	_queue_intel_observation(seen["id"], seen["display_name"], seen["pos"], spotter["display_name"], comms_latency_sec() if spotter["faction"] == "friendly" else EraLoader.get_comms_latency_sec(), spotter["faction"])
 
 func _queue_intel_observation(enemy_id: String, enemy_name: String, pos: Vector3, spotter: String, latency_sec: float, for_faction: String = "friendly") -> void:
 	for existing in _pending_intel:
@@ -531,7 +752,7 @@ func queue_squad_status(squad: Dictionary) -> void:
 		supp += float(ent["suppression"])
 		rounds += int(ent["rounds"])
 	_pending_reports.append({
-		"kind": "status", "deliver_in_sec": maxf(0.0, EraLoader.get_comms_latency_sec()),
+		"kind": "status", "deliver_in_sec": maxf(0.0, comms_latency_sec() if squad["faction"] == "friendly" else EraLoader.get_comms_latency_sec()),
 		"status": {
 			"squad": squad["id"], "pos": squad_center(squad["id"]), "strength": members.size(),
 			"suppression": supp / maxf(1.0, members.size()), "rounds": rounds,
@@ -588,57 +809,30 @@ func get_reported_crater_count() -> int:
 
 # ------------------------------------------------------------------ supply
 
-## Manual or AI truck crate transfer at Backline or Forward Depot (D11).
-func transfer_truck_cargo(entity_id: String = "logi_truck_1") -> String:
-	if not entities.has(entity_id):
-		return "No logistics truck found."
-	var truck: Dictionary = entities[entity_id]
-	var cargo: int = int(truck.get("cargo_crates", 0))
-	var cap: int = int(truck.get("cargo_capacity", 10))
-	var d_back := depot_distance(BACKLINE_DEPOT_POS)
-	var d_fwd := depot_distance(FORWARD_DEPOT_POS)
-
-	if d_back <= DEPOT_INTERACT_RADIUS_M:
-		var space := cap - cargo
-		if space <= 0:
-			return "Truck bed full (%d/%d crates)." % [cargo, cap]
-		var take := mini(space, GameState.backline_ammo_crates)
-		if take <= 0:
-			return "Backline Depot has no ammo crates remaining."
-		GameState.backline_ammo_crates -= take
-		truck["cargo_crates"] = cargo + take
-		logistics_updated.emit()
-		return "Loaded %d ammo crates (%d/%d on truck)." % [take, int(truck["cargo_crates"]), cap]
-
-	if d_fwd <= DEPOT_INTERACT_RADIUS_M:
-		if cargo <= 0:
-			return "Truck bed empty. Load crates at the Backline Depot, west along the road."
-		GameState.forward_ammo_crates += cargo
-		truck["cargo_crates"] = 0
-		var grid := SectorLayout.grid_ref(SectorLayout.FORWARD_DEPOT)
-		GameState.post_radio("Forward Depot", "Delivered %d ammo crates. Forward stock now %d crates." % [cargo, GameState.forward_ammo_crates], "LOGI", grid)
-		logistics_updated.emit()
-		return "Unloaded %d crates at Forward Depot (stock: %d)." % [cargo, GameState.forward_ammo_crates]
-
-	return "Too far from depots (Backline %.0fm | Forward %.0fm)." % [d_back, d_fwd]
+## Manual truck crate transfer at a depot (D11). `only` names one kind of crate to load; empty means
+## whatever the front lacks most.
+func transfer_truck_cargo(entity_id: String = "logi_truck_1", only: String = "small_arms") -> String:
+	return supply.transfer(entity_id, only)
 
 func depot_distance(depot: Vector3, entity_id: String = "logi_truck_1") -> float:
-	var pos: Vector3 = entities[entity_id]["pos"]
-	return Vector2(pos.x - depot.x, pos.z - depot.z).length()
+	return supply.distance(Vector2(depot.x, depot.z), entity_id)
 
-## One crate from a side's forward stock into a squad cache. The enemy runs on his own finite stock.
-func take_supply_crate(squad: Dictionary) -> bool:
-	if squad["faction"] == "enemy":
-		if enemy_forward_crates <= 0:
-			return false
-		enemy_forward_crates -= 1
-		return true
-	if GameState.forward_ammo_crates > 0:
-		GameState.forward_ammo_crates -= 1
-		squad["ammo_warned"] = false
+## One crate from a side's forward stock. Both sides live on finite stocks.
+func draw_crate(faction: String, kind: String) -> bool:
+	var stock: Dictionary = GameState.forward if faction == "friendly" else enemy_forward
+	if int(stock[kind]) <= 0:
+		return false
+	stock[kind] = int(stock[kind]) - 1
+	if faction == "friendly":
 		logistics_updated.emit()
+	return true
+
+## One crate of ammunition from a side's forward stock into a squad cache.
+func take_supply_crate(squad: Dictionary) -> bool:
+	if draw_crate(squad["faction"], "small_arms"):
+		squad["ammo_warned"] = false
 		return true
-	if not bool(squad["ammo_warned"]):
+	if squad["faction"] == "friendly" and not bool(squad["ammo_warned"]):
 		squad["ammo_warned"] = true
 		GameState.post_radio(squad["name"], "Forward Depot is dry. We need a truck up here.", "LOGI", SectorLayout.grid_ref(squad["target"]))
 	return false
@@ -665,7 +859,7 @@ func _add_trench(trench_id: String, label: String, a: Vector2, b: Vector2) -> Di
 	var bp := {
 		"id": trench_id, "label": label, "a": a, "b": b,
 		"center": Vector3(mid.x, 0.0, mid.y), "length_m": a.distance_to(b),
-		"progress": 0.0, "excavated": false
+		"progress": 0.0, "excavated": false, "crates_owed": ceili(a.distance_to(b) / TRENCH_M_PER_CRATE)
 	}
 	trenches[trench_id] = bp
 	terrain.add_trench(bp)
@@ -714,7 +908,10 @@ func _tick_trench_excavation(scaled_delta: float) -> void:
 			men[bp["id"]] = int(men.get(bp["id"], 0)) + 1
 	for tid in men:
 		var bp: Dictionary = trenches[tid]
-		bp["progress"] = clampf(float(bp["progress"]) + DIG_MPS_PER_MAN * float(men[tid]) * scaled_delta / float(bp["length_m"]), 0.0, 1.0)
+		while int(bp["crates_owed"]) > 0 and draw_crate("friendly", "construction"):
+			bp["crates_owed"] = int(bp["crates_owed"]) - 1
+		var pace := DIG_MPS_PER_MAN * float(men[tid]) * (1.0 if int(bp["crates_owed"]) == 0 else BARE_DIG_SPEED)
+		bp["progress"] = clampf(float(bp["progress"]) + pace * scaled_delta / float(bp["length_m"]), 0.0, 1.0)
 		if float(bp["progress"]) >= 1.0:
 			bp["excavated"] = true
 			var grid := SectorLayout.grid_ref(Vector2(bp["center"].x, bp["center"].z))
@@ -869,6 +1066,8 @@ func _tick_fire_missions(scaled_delta: float) -> void:
 			m["timer"] = MISSION_INTERVAL_SEC
 		else:
 			enemy_mortar_bombs -= 1
+			if enemy_mortar_bombs < 12 and draw_crate("enemy", "shells"):
+				enemy_mortar_bombs += MORTAR_BOMBS_PER_CRATE
 			var hit: Vector2 = m["target"] + spread * MORTAR_SPREAD_M
 			_launch({"impact_pos": Vector3(hit.x, 0.0, hit.y), "flight_remaining": MORTAR_FLIGHT_SEC, "faction": "enemy", "scale": MORTAR_SCALE, "kind": "81mm"})
 			m["timer"] = infantry.rng.randf_range(2.5, 4.5)
@@ -962,13 +1161,16 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 	var impact_pos: Vector3 = shell["impact_pos"]
 	var at := Vector2(impact_pos.x, impact_pos.z)
 	var scale: float = shell["scale"]
-	var crater := {
-		"pos": impact_pos, "radius_m": 2.4 * scale, "sim_time": GameState.sim_seconds,
-		"reported": false, "faction": shell["faction"]
-	}
-	craters.append(crater)
-	terrain.add_crater(at, 2.4 * scale, 0.95 * scale)
-	crater_added.emit(crater)
+	if shell["kind"] != "grenade": # too small to leave a hole worth keeping
+		var crater := {
+			"pos": impact_pos, "radius_m": 2.4 * scale, "sim_time": GameState.sim_seconds,
+			"reported": false, "faction": shell["faction"]
+		}
+		craters.append(crater)
+		if craters.size() > MAX_CRATERS:
+			_forget_oldest_crater()
+		terrain.add_crater(at, 2.4 * scale, 0.95 * scale)
+		crater_added.emit(crater)
 	var ground := Vector3(at.x, terrain.base_height_at(at.x, at.y), at.y)
 	if not resting:
 		explosion.emit({"pos": ground, "scale": scale, "kind": shell["kind"]})
@@ -976,7 +1178,7 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 		AudioAcoustics.queue_world_sound("%s_impact" % shell["kind"], ground, scale)
 
 	for ent in entities.values():
-		if ent.get("kind") != "infantry" or ent["status"] == "dead" or infantry.in_dugout(ent):
+		if ent["kind"] != "infantry" or ent["status"] == "dead" or infantry.in_dugout(ent):
 			continue
 		var p := Vector2(ent["pos"].x, ent["pos"].z)
 		var dist := p.distance_to(at)
@@ -989,7 +1191,7 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 			var exposed := CombatModel.stance_exposure(int(ent["stance"])) * (1.0 - terrain.cover_at(p, toward))
 			infantry.damage(ent, CombatModel.blast_damage(dist, exposed, scale))
 
-	if shell["faction"] != "friendly":
+	if shell["faction"] != "friendly" or shell["kind"] == "grenade":
 		return
 	# Comms-delayed correction from the nearest man who can observe the splash (D12)
 	var observer: Dictionary = {}
@@ -1005,7 +1207,7 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 		var report := {
 			"kind": "splash", "sender": observer["display_name"], "grid": SectorLayout.grid_ref(at),
 			"text": "105mm splash observed at %s. %s" % [SectorLayout.grid_ref(at), _correction_words(miss)],
-			"crater_index": craters.size() - 1, "deliver_in_sec": maxf(0.0, EraLoader.get_comms_latency_sec())
+			"crater_index": craters.size() - 1, "deliver_in_sec": maxf(0.0, comms_latency_sec())
 		}
 		if not miss.is_empty():
 			report["miss"] = miss
@@ -1043,6 +1245,13 @@ func _correction_words(miss: Dictionary) -> String:
 		words.append("%s %.0f" % ["right" if right > 0.0 else "left", absf(right)])
 	var said := ", ".join(words)
 	return said[0].to_upper() + said.substr(1) + "."
+
+## Reports still on their way name craters by position in the list, so they move down one.
+func _forget_oldest_crater() -> void:
+	craters.pop_front()
+	for rep in _pending_reports:
+		if rep.has("crater_index"):
+			rep["crater_index"] = maxi(0, int(rep["crater_index"]) - 1)
 
 # ------------------------------------------------------------------ announcements, requests, smoke
 
@@ -1159,6 +1368,9 @@ func _count_near(faction: String, at: Vector2, radius: float) -> int:
 func _decide(result: String, reason: String) -> void:
 	sector_result = result
 	sector_reason = reason
+	if theatre != null and not (result == "defeat" and entities.get("hq_commander", {}).get("status", "ok") != "ok"):
+		theatre.capture(theatre.active_id, "friendly" if result == "victory" else "enemy")
+	# From here on the live sector is only the picture behind the sitrep; its men have moved on
 	sector_decided.emit(result, reason)
 
 # ------------------------------------------------------------------ background ticks
@@ -1170,7 +1382,7 @@ func _tick_handoff_grace_and_suppression(scaled_delta: float) -> void:
 			ent["handoff_grace_sec"] = maxf(0.0, grace - scaled_delta)
 		var supp := float(ent.get("suppression", 0.0))
 		if supp > 0.0:
-			ent["suppression"] = maxf(0.0, supp - scaled_delta * 0.12)
+			ent["suppression"] = maxf(0.0, supp - scaled_delta * 0.12 * (InfantrySim.morale_factor(ent) if ent["kind"] == "infantry" else 1.0))
 
 func _tick_acting_ai_commander(scaled_delta: float) -> void:
 	# D3: When player leaves HQ, Acting AI Commander maintains routine supply within policy
@@ -1189,49 +1401,6 @@ func _tick_acting_ai_commander(scaled_delta: float) -> void:
 			answer_support_request(int(req["id"]), true)
 			break
 
-func _tick_ai_logistics_truck(scaled_delta: float) -> void:
-	if not entities.has("logi_truck_1"):
-		return
-	var truck: Dictionary = entities["logi_truck_1"]
-	if truck.get("controller") != "AI":
-		return
-	if float(truck.get("handoff_grace_sec", 0.0)) > 0.0:
-		truck["order"] = "HOLD_GRACE"
-		return
-
-	var cargo := int(truck.get("cargo_crates", 0))
-	var needs_haul := standing_order_enabled and GameState.forward_ammo_crates < forward_target_ammo
-	var dest := TRUCK_YARD_POS
-	if cargo > 0:
-		dest = FORWARD_DEPOT_POS
-		truck["order"] = "HAUL_FORWARD"
-	elif needs_haul and GameState.backline_ammo_crates > 0:
-		dest = BACKLINE_DEPOT_POS
-		truck["order"] = "FETCH_BACKLINE"
-	else:
-		truck["order"] = "PARKED"
-	truck["order_target"] = dest
-
-	var arrive := 9.0 if truck["order"] != "PARKED" else 1.2
-	var p := Vector2(truck["pos"].x, truck["pos"].z)
-	var goal := Vector2(dest.x, dest.z)
-	var budget := TRUCK_SPEED_MPS * scaled_delta
-	var heading := Vector2.ZERO
-	while budget > 0.001 and p.distance_to(goal) > arrive:
-		var aim := _road_waypoint(p, goal)
-		var stride := minf(minf(budget, 2.0), p.distance_to(aim))
-		if stride < 0.001:
-			break
-		heading = (aim - p).normalized()
-		p += heading * stride
-		budget -= stride
-	if heading != Vector2.ZERO:
-		truck["pos"] = Vector3(p.x, terrain.height_at(p.x, p.y), p.y)
-		truck["speed"] = TRUCK_SPEED_MPS
-		truck["yaw_rad"] = yaw_from_direction(Vector3(heading.x, 0.0, heading.y))
-	elif truck["order"] == "FETCH_BACKLINE" or truck["order"] == "HAUL_FORWARD":
-		transfer_truck_cargo("logi_truck_1")
-
 const TRUCK_ROAD_MPS: float = 12.5 # assumption: about 45 km/h on a rutted farm road
 const TRUCK_FIELD_MPS: float = 5.5 # assumption: about 20 km/h over wet pasture
 const TRUCK_WHEELBASE_M: float = 3.6 # assumption: matches the model, not a named vehicle
@@ -1242,6 +1411,8 @@ func drive_truck(throttle: float, steer: float, dt: float) -> float:
 	var p := Vector2(truck["pos"].x, truck["pos"].z)
 	var speed := float(truck.get("speed", 0.0))
 	var top := TRUCK_ROAD_MPS if terrain.surface_at(p.x, p.y) != SectorTerrain.Surface.FIELD else TRUCK_FIELD_MPS * (1.0 - 0.35 * WeatherModel.rain(GameState.sim_seconds))
+	if float(truck["fuel"]) <= 0.0:
+		top *= SupplySim.EMPTY_TANK_SPEED
 	var wanted := throttle * (top if throttle >= 0.0 else 3.0)
 	var braking := signf(throttle) != signf(speed) and absf(speed) > 0.3
 	speed = move_toward(speed, wanted, dt * (6.5 if braking else (2.6 if absf(throttle) > 0.05 else 1.6)))
@@ -1258,15 +1429,8 @@ func drive_truck(throttle: float, steer: float, dt: float) -> float:
 	truck["speed"] = speed
 	truck["yaw_rad"] = yaw
 	truck["pos"] = Vector3(next.x, terrain.height_at(next.x, next.y), next.y)
+	supply.burn_fuel(truck, speed * dt)
 	return hit
-
-## Where a truck at p should steer to reach goal by road: join the road, follow it, then turn off.
-func _road_waypoint(p: Vector2, goal: Vector2) -> Vector2:
-	var s := SectorLayout.road_project(p)
-	var s_goal := SectorLayout.road_project(goal)
-	if absf(s_goal - s) < 16.0:
-		return goal
-	return SectorLayout.road_point(s + signf(s_goal - s) * 14.0)
 
 ## The enemy lives on finite crates too: his lorry brings some forward while his rear stock lasts (D11).
 func _tick_enemy_supply(scaled_delta: float) -> void:
@@ -1274,9 +1438,12 @@ func _tick_enemy_supply(scaled_delta: float) -> void:
 	if _enemy_convoy_accum < ENEMY_CONVOY_SEC:
 		return
 	_enemy_convoy_accum -= ENEMY_CONVOY_SEC
-	var load := mini(ENEMY_CONVOY_CRATES, enemy_rear_crates)
-	enemy_rear_crates -= load
-	enemy_forward_crates += load
+	Stores.move(enemy_rear, enemy_forward, "small_arms", ENEMY_CONVOY_CRATES)
+	var others := SupplySim.DEFAULT_POLICY.duplicate()
+	others.erase("small_arms")
+	var load := Stores.plan_load(enemy_forward, others, enemy_rear, 5)
+	for kind in load:
+		Stores.move(enemy_rear, enemy_forward, kind, int(load[kind]))
 
 func _tick_frontline_attrition(scaled_delta: float) -> void:
 	# Ongoing skirmish ammo consumption scales cleanly during Map Table / Bunk fast-forward (D4, D11).

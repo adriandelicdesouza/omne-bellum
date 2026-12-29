@@ -18,9 +18,9 @@ func _process(frame_delta: float) -> void:
 	var delta := frame_delta * GameState.time_speed
 	if delta <= 0.0:
 		return
-	# Ambient distant frontline artillery/firefight rumble for vertical slice mood
+	# With a theatre around it the sector hears its real neighbours; on its own it gets a stand-in rumble
 	_ambient_timer -= delta
-	if _ambient_timer <= 0.0:
+	if _ambient_timer <= 0.0 and SectorSim.theatre == null:
 		_ambient_timer = randf_range(7.0, 18.0)
 		var fake_front_pos := Vector3(randf_range(450.0, 1400.0), 0.0, randf_range(-600.0, 600.0))
 		queue_world_sound("distant_artillery", fake_front_pos, 1.0)

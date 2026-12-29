@@ -8,6 +8,7 @@ const REQUEST_COOLDOWN_SEC: float = 110.0
 var enabled: bool = true
 var brains: Dictionary = {}
 var enemy_commander := EnemyCommander.new()
+var acting_commander := ActingCommander.new()
 var _request_ready_at: Dictionary = {}
 var _follow_accum: float = 0.0
 
@@ -18,6 +19,7 @@ func _ready() -> void:
 func reset() -> void:
 	brains.clear()
 	enemy_commander = EnemyCommander.new()
+	acting_commander = ActingCommander.new()
 	_request_ready_at.clear()
 
 func brain(id: String) -> GoapAgent:
@@ -31,6 +33,7 @@ func tick(dt: float) -> void:
 	if not enabled:
 		return
 	enemy_commander.tick(dt)
+	acting_commander.tick()
 	_follow_accum += dt
 	if _follow_accum > 1.0:
 		_follow_accum = 0.0

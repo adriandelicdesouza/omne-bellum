@@ -12,7 +12,9 @@ enum Mode {
 	MAP_TABLE,
 	RADIO_DESK,
 	BUNK,
-	FIELD_PERSONA
+	FIELD_PERSONA,
+	LOGISTICS_BOARD,
+	PERSONNEL_DESK
 }
 
 ## Campaign clock seconds per sector-simulation second (1 real min = 15 in-game min at 1x).
@@ -33,10 +35,16 @@ var time_speed: float = 1.0
 var is_inside_hq: bool = true
 var sim_seconds: float = 7.0 * 3600.0 # Start at 07:00, just after sunrise on a wet autumn morning
 
-## Simple depot counters for Vertical Slice
-var backline_ammo_crates: int = 60
-var forward_ammo_crates: int = 12
-var artillery_shell_crates: int = 18
+## Stocks of the live sector, by kind of crate (see Stores). The two ammunition counters are shorthand.
+var backline: Dictionary = Stores.START_REAR.duplicate()
+var forward: Dictionary = Stores.START_FORWARD.duplicate()
+var artillery_shell_crates: int = Stores.START_PIT_SHELLS # single rounds lying ready at the gun pit
+var backline_ammo_crates: int:
+	get: return backline["small_arms"]
+	set(value): backline["small_arms"] = value
+var forward_ammo_crates: int:
+	get: return forward["small_arms"]
+	set(value): forward["small_arms"] = value
 
 var radio_queue: Array[Dictionary] = [
 	{
@@ -89,9 +97,9 @@ func set_inside_hq(inside: bool) -> void:
 	AudioAcoustics.set_interior_occlusion(inside)
 
 func reset_stocks() -> void:
-	backline_ammo_crates = 60
-	forward_ammo_crates = 12
-	artillery_shell_crates = 18
+	backline = Stores.START_REAR.duplicate()
+	forward = Stores.START_FORWARD.duplicate()
+	artillery_shell_crates = Stores.START_PIT_SHELLS
 
 func post_radio(sender: String, text: String, priority: String = "ROUTINE", grid: String = "C4") -> void:
 	var entry := {

@@ -9,8 +9,6 @@ const PHASE_NAMES: Array[String] = ["Defend", "Probe", "Assault", "Exploit", "Re
 # assumption: tempo of the enemy's plan, set by play-testing in simulated wars
 const FIRST_PROBE_SEC: float = 100.0
 const MORTAR_EVERY_SEC: float = 80.0
-const RIDGE_NORTH: Vector2 = Vector2(323.0, -60.0)
-const RIDGE_SOUTH: Vector2 = Vector2(324.0, 44.0)
 
 var phase: Phase = Phase.DEFEND
 var phase_since: float = 0.0
@@ -20,14 +18,38 @@ var _next_move: float = FIRST_PROBE_SEC
 var _next_mortar: float = 45.0
 var _accum: float = 0.0
 
+## The plan is stored with the sector, so it survives saves and moving headquarters. A sector that has
+## been fought over for hours opens with the same breathing space as a new one.
+func _init() -> void:
+	var plan: Dictionary = SectorSim.enemy_plan
+	var now := SectorSim.sector_time
+	phase = plan.get("phase", Phase.DEFEND)
+	phase_since = plan.get("since", now)
+	assault_strength = plan.get("strength", 0)
+	probes_done = plan.get("probes", 0)
+	_next_move = plan.get("next_move", now + FIRST_PROBE_SEC)
+	_next_mortar = plan.get("next_mortar", now + 45.0)
+
+func _remember() -> void:
+	SectorSim.enemy_plan = {"phase": phase, "since": phase_since, "strength": assault_strength, "probes": probes_done, "next_move": _next_move, "next_mortar": _next_mortar}
+
 func tick(dt: float) -> void:
 	_accum += dt
 	if _accum < 3.0:
 		return
 	_accum = 0.0
+	_decide()
+	_remember()
+
+func _decide() -> void:
 	_mortars()
 	var now := SectorSim.sector_time
-	var strength := _strength("east_1") + _strength("east_2")
+	var mine := SectorSim.squad_ids("enemy")
+	if mine.is_empty():
+		return
+	var east_1: String = mine[0]
+	var east_2: String = mine[mini(1, mine.size() - 1)]
+	var strength := _strength(east_1) + (_strength(east_2) if east_2 != east_1 else 0)
 	match phase:
 		Phase.DEFEND:
 			if _threat_near(SectorLayout.VILLAGE, 110.0):
@@ -35,25 +57,25 @@ func tick(dt: float) -> void:
 			if now >= _next_move and strength >= 6:
 				if probes_done == 0 or (probes_done < 3 and strength < 10):
 					_enter(Phase.PROBE)
-					_order("east_2", "ADVANCE", Vector2(441.0, 74.0) if probes_done % 2 == 0 else Vector2(440.0, -96.0))
+					_order(east_2, "ADVANCE", SectorLayout.MID_SOUTH if probes_done % 2 == 0 else SectorLayout.MID_NORTH + Vector2(0.0, 4.0))
 				else:
 					assault_strength = strength
 					_enter(Phase.ASSAULT)
-					_order("east_1", "ADVANCE", Vector2(440.0, -100.0))
-					_order("east_2", "ADVANCE", Vector2(441.0, 74.0))
+					_order(east_1, "ADVANCE", SectorLayout.MID_NORTH)
+					_order(east_2, "ADVANCE", SectorLayout.MID_SOUTH)
 		Phase.PROBE:
-			var lost := _strength("east_2") <= 3
+			var lost := _strength(east_2) <= 3
 			if lost or now - phase_since > 150.0:
 				probes_done += 1
-				_order("east_2", "FALLBACK", SectorLayout.EAST_2_START)
+				_order(east_2, "FALLBACK", SectorLayout.EAST_2_START)
 				_rest(80.0 if not lost else 130.0)
 		Phase.ASSAULT:
 			if strength <= maxi(4, int(assault_strength * 0.5)):
 				_pull_back(150.0)
 			elif now - phase_since > 95.0:
-				_order_once("east_1", "ADVANCE", RIDGE_NORTH)
-				_order_once("east_2", "ADVANCE", RIDGE_SOUTH)
-				if now - phase_since > 330.0 and not _threat_near(Vector2(323.0, 0.0), 120.0):
+				_order_once(east_1, "ADVANCE", SectorLayout.ALPHA_START + Vector2(0.0, -14.0))
+				_order_once(east_2, "ADVANCE", SectorLayout.BRAVO_START + Vector2(0.0, -2.0))
+				if now - phase_since > 330.0 and not _threat_near((SectorLayout.ALPHA_START + SectorLayout.BRAVO_START) * 0.5, 120.0):
 					_enter(Phase.EXPLOIT)
 				elif now - phase_since > 420.0:
 					_pull_back(120.0)
@@ -61,11 +83,11 @@ func tick(dt: float) -> void:
 			if strength <= 4:
 				_pull_back(180.0)
 			elif now - phase_since < 90.0:
-				_order_once("east_1", "ADVANCE", SectorLayout.FORWARD_DEPOT)
-				_order_once("east_2", "ADVANCE", SectorLayout.FORWARD_DEPOT + Vector2(0.0, 30.0))
+				_order_once(east_1, "ADVANCE", SectorLayout.FORWARD_DEPOT)
+				_order_once(east_2, "ADVANCE", SectorLayout.FORWARD_DEPOT + Vector2(0.0, 30.0))
 			else:
-				_order_once("east_1", "ADVANCE", SectorLayout.HQ + Vector2(18.0, -6.0))
-				_order_once("east_2", "ADVANCE", SectorLayout.HQ + Vector2(18.0, 14.0))
+				_order_once(east_1, "ADVANCE", SectorLayout.HQ + Vector2(18.0, -6.0))
+				_order_once(east_2, "ADVANCE", SectorLayout.HQ + Vector2(18.0, 14.0))
 		Phase.REGROUP:
 			if now >= _next_move:
 				_enter(Phase.DEFEND)
@@ -79,8 +101,9 @@ func _rest(seconds: float) -> void:
 	_enter(Phase.REGROUP)
 
 func _pull_back(rest_sec: float) -> void:
-	_order("east_1", "FALLBACK", SectorLayout.EAST_1_START)
-	_order("east_2", "FALLBACK", SectorLayout.EAST_2_START)
+	var mine := SectorSim.squad_ids("enemy")
+	_order(mine[0], "FALLBACK", SectorLayout.EAST_1_START)
+	_order(mine[mini(1, mine.size() - 1)], "FALLBACK", SectorLayout.EAST_2_START)
 	_rest(rest_sec)
 
 func _order(squad_id: String, order: String, target: Vector2) -> void:
@@ -128,7 +151,7 @@ func _mortars() -> void:
 	SectorSim.order_mortar_mission(best, 4 if phase == Phase.ASSAULT else 2)
 
 func _own_men_near(p: Vector2) -> bool:
-	for squad_id in ["east_1", "east_2"]:
+	for squad_id in SectorSim.squad_ids("enemy"):
 		var rep: Dictionary = SectorSim.squad_reports.get(squad_id, {})
 		if not rep.is_empty() and (rep["pos"] as Vector2).distance_to(p) < 55.0:
 			return true
