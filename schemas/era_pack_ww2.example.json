@@ -26,5 +26,31 @@
     "massed_assault_preference": 0.65
   },
   "weapon_pool": ["bolt_rifle", "smg_carbine", "lmg_bipod", "mortar_81mm", "field_gun_105mm"],
+  "weapons": {
+    "bolt_rifle": {
+      "display_name": "Bolt rifle",
+      "muzzle_velocity_mps": 760,
+      "magazine_rounds": 5,
+      "carried_rounds": 60,
+      "cycle_sec": 1.35,
+      "reload_sec": 3.2,
+      "ai_interval_sec": 4.5,
+      "burst": 1,
+      "dispersion_mrad": 4.0,
+      "damage": 78
+    },
+    "lmg_bipod": {
+      "display_name": "Light machine gun",
+      "muzzle_velocity_mps": 853,
+      "magazine_rounds": 20,
+      "carried_rounds": 300,
+      "cycle_sec": 0.12,
+      "reload_sec": 4.2,
+      "ai_interval_sec": 5.0,
+      "burst": 4,
+      "dispersion_mrad": 5.5,
+      "damage": 70
+    }
+  },
   "environment_tags": ["europe_farmland", "hedgerow", "mud_roads"]
 }

@@ -18,6 +18,9 @@ All four target eras run on the **exact same simulation core**. Eras are data-dr
 - Pair any `era_id` **equipment/doctrine pack** with any `environment_biome` (`europe_farmland`, `mountain_valley`, `desert_highway`, `urban_ruins`, `winter_steppe`).
 - Optional **Hybrid Overrides** let players swap individual subsystems (e.g., *WW2 trenches + Ukraine-style drone spotting*, or *Cold War armor in Afghan mountains*).
 
+## Weapon numbers (optional `weapons` block)
+A pack may give numbers for any weapon named in its `weapon_pool`: `display_name`, `muzzle_velocity_mps`, `magazine_rounds`, `carried_rounds`, `cycle_sec`, `reload_sec`, `ai_interval_sec`, `burst`, `dispersion_mrad`, `damage`. Fields left out, or a pack with no `weapons` block, use the defaults in `scripts/core/combat_model.gd`. `tools/check_schemas.py` rejects unknown fields and values that are not above zero.
+
 See example packs:
 - `schemas/era_pack_ww2.example.json`
 - `schemas/era_pack.example.json`

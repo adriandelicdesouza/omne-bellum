@@ -15,11 +15,48 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 ERA_ID_RE = re.compile(r"^[a-z0-9_]+$")
 DISPERSION_VALUES = {"low", "medium", "high"}
+WEAPON_NUMBERS = (
+    "muzzle_velocity_mps",
+    "magazine_rounds",
+    "carried_rounds",
+    "cycle_sec",
+    "reload_sec",
+    "ai_interval_sec",
+    "burst",
+    "dispersion_mrad",
+    "damage",
+)
 PROJECT_VERSION_RE = re.compile(r'^\s*config/version\s*=\s*"([^"]+)"\s*$')
 
 
 def _is_num(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+def _validate_weapons(data: dict[str, Any], shown: str) -> list[str]:
+    """Optional 'weapons' block. Anything left out falls back to CombatModel.DEFAULT_WEAPONS."""
+    if "weapons" not in data:
+        return []
+    weapons = data["weapons"]
+    if not isinstance(weapons, dict) or not weapons:
+        return [f"{shown}: [schema] 'weapons' must be a non-empty object when present"]
+    pool = data.get("weapon_pool")
+    errs: list[str] = []
+    for wid, spec in weapons.items():
+        if not isinstance(pool, list) or wid not in pool:
+            errs.append(f"{shown}: [schema] 'weapons.{wid}' is not listed in 'weapon_pool'")
+        if not isinstance(spec, dict):
+            errs.append(f"{shown}: [schema] 'weapons.{wid}' must be an object")
+            continue
+        for key, val in spec.items():
+            if key == "display_name":
+                if not isinstance(val, str) or not val.strip():
+                    errs.append(f"{shown}: [schema] 'weapons.{wid}.display_name' must be a non-empty string")
+            elif key not in WEAPON_NUMBERS:
+                errs.append(f"{shown}: [schema] 'weapons.{wid}.{key}' is not a known weapon field")
+            elif not _is_num(val) or val <= 0:
+                errs.append(f"{shown}: [schema] 'weapons.{wid}.{key}' must be a number > 0")
+    return errs
 
 
 def validate_era_pack(path: Path, repo_root: Path = REPO_ROOT) -> list[str]:
@@ -108,6 +145,7 @@ def validate_era_pack(path: Path, repo_root: Path = REPO_ROOT) -> list[str]:
         if not isinstance(lv, list) or not lv or not all(isinstance(x, str) and x for x in lv):
             errs.append(f"{shown}: [schema] '{lkey}' must be a non-empty string list")
 
+    errs.extend(_validate_weapons(data, shown))
     return errs
 
 

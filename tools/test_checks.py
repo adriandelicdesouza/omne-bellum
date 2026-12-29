@@ -94,6 +94,30 @@ class CheckSchemasTests(unittest.TestCase):
             errs = check_repo(root)
             self.assertTrue(any("[release-notes]" in e for e in errs))
 
+    def test_weapons_block_is_optional_but_checked(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        good = json.loads((repo_root / "schemas" / "era_pack_ww2.example.json").read_text(encoding="utf-8"))
+        cases = {
+            "absent": (None, 0),
+            "partial": ({"bolt_rifle": {"damage": 80}}, 0),
+            "empty": ({}, 1),
+            "not_in_pool": ({"laser": {"damage": 80}}, 1),
+            "unknown_field": ({"bolt_rifle": {"colour": 1}}, 1),
+            "zero": ({"bolt_rifle": {"cycle_sec": 0}}, 1),
+            "text_number": ({"bolt_rifle": {"cycle_sec": "1"}}, 1),
+            "blank_name": ({"bolt_rifle": {"display_name": " "}}, 1),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, (weapons, expected) in cases.items():
+                pack = dict(good)
+                pack.pop("weapons", None)
+                if weapons is not None:
+                    pack["weapons"] = weapons
+                path = Path(tmp) / f"{name}.json"
+                path.write_text(json.dumps(pack), encoding="utf-8")
+                with self.subTest(name):
+                    self.assertEqual(len(validate_era_pack(path, Path(tmp))), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
