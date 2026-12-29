@@ -22,6 +22,7 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 - [06 — Human Layer (Optional)](docs/06-human-layer.md)
 - [07 — Multi-Era Data Schema](docs/07-multi-era-schema.md)
 - [08 — WW2 Vertical Slice & Roadmap](docs/08-vertical-slice-roadmap.md)
+- [09 — Tech Stack, GOAP AI & AI Asset Pipeline](docs/09-tech-ai-assets.md)
 
 ## Example Data Packs
 - [WW2 Vertical Slice Pack](schemas/era_pack_ww2.example.json)

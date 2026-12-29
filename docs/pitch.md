@@ -12,7 +12,9 @@
 
 ## Locked Pre-Production Decisions
 - **Title:** *Omne Bellum*
-- **Engine:** Godot 4 (lightweight, fast iteration, GDScript/C#, open source)
+- **Engine:** Godot 4 — hybrid GDScript (UI/glue) + optional C#/GDExtension for hot-paths
+- **AI & Saves:** Full GOAP squad/soldier planner + SQLite campaign saves + JSON era/mod packs
+- **Asset Pipeline:** AI-generated 3D meshes & PBR textures standardized in Blender + procedural triplanar mud/grass/concrete shaders & dynamic weather/wetness
 - **Camera:** First-person default with optional third-person toggle in vehicles/field
 - **Lead Era (Vertical Slice):** WW2 (wooden dugout HQ, grease-pencil map, field phone, iron sights, trenches, field artillery)
 - **Permadeath Rule:** Commander-Bound (swapped soldiers die permanently; only HQ Commander death ends the war)
