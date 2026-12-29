@@ -9,6 +9,7 @@ const GRASS_COUNT: int = 48000
 const GRASS_PATCH_M: float = 76.0
 
 var foliage_material: ShaderMaterial
+var _grass: MultiMesh
 var grass_material: ShaderMaterial
 var _works_accum: float = 1.0
 
@@ -251,9 +252,16 @@ func _build_grass(terrain_view: TerrainView) -> void:
 	var node := MultiMeshInstance3D.new()
 	node.name = "Grass"
 	node.multimesh = mm
+	_grass = mm
+	add_to_group("picture_detail")
+	set_detail(PictureDetail.look())
 	node.custom_aabb = AABB(Vector3(-3000, -200, -3000), Vector3(6000, 900, 6000))
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(node)
+
+## The tufts lie in random order, so the first part of them is an even, thinner lawn.
+func set_detail(look: Dictionary) -> void:
+	_grass.visible_instance_count = int(GRASS_COUNT * float(look["grass"]))
 
 func _process(delta: float) -> void:
 	if grass_material == null:
