@@ -1,14 +1,18 @@
 {
   "era_id": "ww2_western_front",
   "display_name": "World War II (1944)",
+  "year": 1944,
+  "summary": "Bolt rifles, field telephones and lorries on muddy roads.",
   "hq_scene": "hq_wooden_dugout",
+  "home_biome": "europe_farmland",
   "comms": {
     "base_latency_sec": 12,
     "supports_field_phone": true,
     "supports_runners": true,
     "supports_live_drone_feed": false,
     "supports_bft_pings": false,
-    "jamming_susceptibility": 0.1
+    "jamming_susceptibility": 0.1,
+    "desk_name": "Field telephone"
   },
   "logistics": {
     "primary_transport": ["cargo_truck_2_5t", "railhead_flatbed"],
@@ -26,5 +30,31 @@
     "massed_assault_preference": 0.65
   },
   "weapon_pool": ["bolt_rifle", "smg_carbine", "lmg_bipod", "mortar_81mm", "field_gun_105mm"],
+  "weapons": {
+    "bolt_rifle": {
+      "display_name": "Bolt rifle",
+      "muzzle_velocity_mps": 760,
+      "magazine_rounds": 5,
+      "carried_rounds": 60,
+      "cycle_sec": 1.35,
+      "reload_sec": 3.2,
+      "ai_interval_sec": 4.5,
+      "burst": 1,
+      "dispersion_mrad": 4.0,
+      "damage": 78
+    },
+    "lmg_bipod": {
+      "display_name": "Light machine gun",
+      "muzzle_velocity_mps": 853,
+      "magazine_rounds": 20,
+      "carried_rounds": 300,
+      "cycle_sec": 0.12,
+      "reload_sec": 4.2,
+      "ai_interval_sec": 5.0,
+      "burst": 4,
+      "dispersion_mrad": 5.5,
+      "damage": 70
+    }
+  },
   "environment_tags": ["europe_farmland", "hedgerow", "mud_roads"]
 }

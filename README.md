@@ -14,6 +14,7 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 
 ## Spec Index
 - [Studio Pitch](docs/pitch.md)
+- [00 — Locked Decisions (D1–D22)](docs/00-decisions.md)
 - [01 — Vision, Camera & Toggles](docs/01-vision-and-toggles.md)
 - [02 — Interactive HQ & AI Role Handoff](docs/02-hq-and-role-handoff.md)
 - [03 — 3-Tier Simulation & Persistence](docs/03-simulation-and-persistence.md)
@@ -23,10 +24,26 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 - [07 — Multi-Era Data Schema](docs/07-multi-era-schema.md)
 - [08 — WW2 Vertical Slice & Roadmap](docs/08-vertical-slice-roadmap.md)
 - [09 — Tech Stack, GOAP AI & AI Asset Pipeline](docs/09-tech-ai-assets.md)
+- [10 — Issue Templates](docs/10-issue-templates.md)
 
-## Example Data Packs
-- [WW2 Vertical Slice Pack](schemas/era_pack_ww2.example.json)
-- [Ukraine-Style Modern Pack](schemas/era_pack.example.json)
+## Development Conventions & CI Gates
+- [CLAUDE.md](CLAUDE.md) — Binding rules & issue workflow
+- [AGENTS.md](AGENTS.md) — Agent build rules, invariants & pitfalls
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Branches, PRs, releases & disk hygiene
+- [Agent Dispatch Prompt](docs/AGENT_PROMPT.md) — Copy-paste prompt for agent tasks
+
+Run all local CI gates before opening a PR:
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/ci_local.ps1
+```
+
+## Era Packs
+- [World War II (1944)](schemas/era_pack_ww2.example.json)
+- [Cold War Proxy (1970s)](schemas/era_pack_cold_war.example.json)
+- [Mountain Patrols (2000s)](schemas/era_pack_afghanistan.example.json)
+- [Modern Attrition (2020s)](schemas/era_pack.example.json)
+
+Any part of one era can be mixed into another, and your own packs go in a mods folder. See [07 — Multi-Era Data Schema](docs/07-multi-era-schema.md).
 
 ## Local Setup (Windows `D:\developing`)
 ```powershell
@@ -36,7 +53,30 @@ cd omne-bellum
 ```
 Open `project.godot` in **Godot 4.3+** and press **Play**.
 
-### Current Controls (Vertical Slice Skeleton)
-- `WASD` Move · `Q`/`E` Lean · `C` Crouch · `Z` Prone
-- `F` Interact with HQ Station (**Map Table**, **Radio Desk**, **Bunk**) · `Esc` Step Away
-- `V` Toggle 1st / 3rd Person · `T` Check Pocket Watch & Acoustics · `F3` GOAP Plan Inspector
+### How it plays
+The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the country and how hard the guns, wounds and seasons should be. Your headquarters stands in one of fifteen sectors. Take the town in front of you and hold it, then move headquarters and go on towards the enemy's capital.
+
+1. **Map table:** pick a squad, pick an order, click the map. Drag to draw a trench or another fieldwork. Call artillery on what has been reported. In later eras, send the watcher and the strike drones from the same sheet. The theatre map shows the other fronts.
+2. **Radio desk:** answer squads that call for help, or take over a squad leader, the supply lorry or the howitzer.
+3. **Logistics board:** start the supply runs, set how much of each crate the front should hold, and give convoys an escort. Where bombs are buried in the road, order it swept.
+4. **Personnel desk:** read and answer letters, and see the roll, the losses and past sitreps.
+5. **In the field:** shoot, dig, treat the wounded and give orders on the spot. `H` brings you back to the dugout.
+6. **Bunk:** sleep and let the front fight on. The Forward Depot runs dry in about ten minutes unless crates move.
+
+### Controls
+| Key | On foot | Truck | Howitzer |
+| :--- | :--- | :--- | :--- |
+| `WASD` | Move | Drive | Traverse and range, or the sights in mils on the manual steps |
+| `Shift` / `C` / `Z` | Sprint / crouch / prone | | `Shift`: turn the sights finely |
+| `Q` / `E` | Lean | | |
+| `Alt` | Look around without turning | | |
+| `1`–`9` | | | Pick a target, or a charge |
+| Left mouse or `Space` | Fire | | Fire |
+| Right mouse | Aim | | |
+| `R` | Reload | Load or unload crates at a depot | Load a shell |
+| `F` | Use, dig, treat a casualty, take ammunition | | |
+| `B` / `N` / `G` | Bandage / tourniquet / throw smoke | | |
+| `Tab` | Squad orders, when you are the squad leader | | Fire-plan map (assisted step) |
+| `V` | Third person | | |
+
+Everywhere: `T` watch and kit · `H` return to HQ · `1–9` pick from an open list · `Esc` step away, or open the folder to save and change settings · `F1` controls · `F3` AI plan inspector

@@ -1,0 +1,268 @@
+class_name SupplySim
+extends RefCounted
+## Everything that moves crates inside the live sector (D11): the supply truck, convoys arriving from
+## the rear, standing orders, fuel, and meals. Crates are finite and always somewhere real: in a depot,
+## on a truck or in a squad's cache. SectorSim owns one of these and steps it.
+
+const SHELL_DUMP: Vector2 = Vector2(34.0, 20.0) # beside the gun pit, reached from the yard
+const CONVOY_ENTRY_X: float = -684.0
+const TRUCK_RANGE_M: float = 14000.0 # assumption: one fuel crate holds what a 2.5 t truck burns in 14 km
+const EMPTY_TANK_SPEED: float = 0.25 # assumption: crawling on scrounged petrol, so a truck is never stuck for good
+const MEAL_SEC: float = 1440.0 # six clock hours
+const CRATE_MEALS: int = 24
+const TRIP_WORTH_CRATES: int = 4 # no trip for less, unless something is below its minimum
+# assumption: standing minimum and maximum at the forward dump. Shells are counted in crates at the gun.
+const DEFAULT_POLICY: Dictionary = {
+	"small_arms": Vector2i(15, 40), "heavy": Vector2i(2, 6), "shells": Vector2i(5, 12), "medical": Vector2i(3, 8),
+	"construction": Vector2i(6, 16), "fuel": Vector2i(3, 8), "rations": Vector2i(4, 12)
+}
+
+var sim: Node
+var enabled: bool = false
+var policy: Dictionary = DEFAULT_POLICY.duplicate()
+var _meal_accum: float = 0.0
+var _next_convoy: int = 1
+
+func _init(owner_sim: Node) -> void:
+	sim = owner_sim
+
+func capture() -> Dictionary:
+	return {"enabled": enabled, "policy": policy.duplicate(), "meal_accum": _meal_accum, "next_convoy": _next_convoy}
+
+func restore(d: Dictionary) -> void:
+	enabled = d.get("enabled", false)
+	policy = DEFAULT_POLICY.duplicate()
+	policy.merge(d.get("policy", {}), true)
+	_meal_accum = d.get("meal_accum", 0.0)
+	_next_convoy = d.get("next_convoy", 1)
+
+# ------------------------------------------------------------------ standing orders
+
+func set_limits(kind: String, low: int, high: int) -> void:
+	policy[kind] = Vector2i(clampi(low, 0, 80), clampi(maxi(low, high), 0, 80))
+	sim.logistics_updated.emit()
+
+## What the front holds of each kind, with shells counted at the gun pit.
+func front_levels() -> Dictionary:
+	var out := GameState.forward.duplicate()
+	out["shells"] = GameState.artillery_shell_crates / Stores.SHELLS_PER_CRATE
+	return out
+
+func trip_wanted() -> bool:
+	var have := front_levels()
+	var short := 0
+	for kind in Stores.KINDS:
+		var limits: Vector2i = policy[kind]
+		var can := mini(limits.y - int(have[kind]), int(GameState.backline[kind]))
+		if can > 0 and int(have[kind]) < limits.x:
+			return true
+		short += maxi(0, can)
+	return short >= TRIP_WORTH_CRATES
+
+# ------------------------------------------------------------------ loading and unloading
+
+func distance(place: Vector2, entity_id: String) -> float:
+	var pos: Vector3 = sim.entities[entity_id]["pos"]
+	return Vector2(pos.x, pos.z).distance_to(place)
+
+func _count(truck: Dictionary) -> void:
+	truck["cargo_crates"] = Stores.total(truck["cargo"])
+
+## Loads at the rear depot, or unloads at the forward depot and the shell dump. `only` limits a load
+## to one kind; otherwise the quartermaster fills the truck with what the front lacks most.
+func transfer(entity_id: String, only: String = "") -> String:
+	if not sim.entities.has(entity_id):
+		return "No logistics truck found."
+	var truck: Dictionary = sim.entities[entity_id]
+	var cargo: Dictionary = truck["cargo"]
+	var cap := int(truck["cargo_capacity"])
+	var reach: float = sim.DEPOT_INTERACT_RADIUS_M
+	if distance(SectorLayout.BACKLINE_DEPOT, entity_id) <= reach:
+		_refuel(truck, GameState.backline)
+		var space := cap - Stores.total(cargo)
+		if space <= 0:
+			return "Truck bed full (%d of %d crates)." % [Stores.total(cargo), cap]
+		var load: Dictionary = {only: space} if not only.is_empty() else Stores.plan_load(_levels_with(cargo), policy, GameState.backline, space)
+		if load.is_empty(): # nothing is short, so take ammunition: it never goes to waste
+			load = {"small_arms": space}
+		var took: Dictionary = {}
+		for kind in load:
+			var n := Stores.move(GameState.backline, cargo, kind, int(load[kind]))
+			if n > 0:
+				took[kind] = n
+		_count(truck)
+		sim.logistics_updated.emit()
+		if took.is_empty():
+			return "The rear depot has none left." if not only.is_empty() else "The rear depot is empty."
+		return "Loaded %s (%d of %d crates)." % [Stores.describe(took), int(truck["cargo_crates"]), cap]
+
+	if distance(SHELL_DUMP, entity_id) <= reach and int(cargo.get("shells", 0)) > 0:
+		var crates := int(cargo["shells"])
+		cargo["shells"] = 0
+		GameState.artillery_shell_crates += crates * Stores.SHELLS_PER_CRATE
+		_count(truck)
+		sim.logistics_updated.emit()
+		return "Unloaded %d shells at the gun pit (%d there now)." % [crates * Stores.SHELLS_PER_CRATE, GameState.artillery_shell_crates]
+
+	if distance(SectorLayout.FORWARD_DEPOT, entity_id) <= reach:
+		_refuel(truck, GameState.forward)
+		var dropped: Dictionary = {}
+		for kind in cargo.keys():
+			if kind != "shells" and int(cargo[kind]) > 0:
+				dropped[kind] = Stores.move(cargo, GameState.forward, kind, int(cargo[kind]))
+		_count(truck)
+		if dropped.is_empty():
+			return "Those shells belong at the gun pit." if int(cargo.get("shells", 0)) > 0 else "Truck bed empty. Load crates at the rear depot, west along the road."
+		GameState.post_radio("Forward Depot", "Truck unloaded: %s." % Stores.describe(dropped), "LOGI", SectorLayout.grid_ref(SectorLayout.FORWARD_DEPOT))
+		sim.logistics_updated.emit()
+		return "Unloaded %s. Forward ammunition: %d crates." % [Stores.describe(dropped), GameState.forward_ammo_crates]
+
+	return "Too far from the depots (rear %.0f m, forward %.0f m)." % [distance(SectorLayout.BACKLINE_DEPOT, entity_id), distance(SectorLayout.FORWARD_DEPOT, entity_id)]
+
+func _levels_with(cargo: Dictionary) -> Dictionary:
+	var out := front_levels()
+	Stores.add(out, cargo)
+	return out
+
+func _refuel(truck: Dictionary, depot: Dictionary) -> void:
+	if float(truck["fuel"]) < 0.6 and int(depot["fuel"]) > 0:
+		depot["fuel"] = int(depot["fuel"]) - 1
+		truck["fuel"] = 1.0
+
+func burn_fuel(truck: Dictionary, metres: float) -> void:
+	truck["fuel"] = maxf(0.0, float(truck["fuel"]) - absf(metres) / TRUCK_RANGE_M)
+
+static func make_truck(id: String, label: String, at: Vector2, ground: float) -> Dictionary:
+	return {
+		"id": id, "display_name": label, "role": "Logistics Driver", "kind": "truck", "faction": "friendly",
+		"pos": Vector3(at.x, ground, at.y), "yaw_rad": -PI * 0.5, "controller": "AI", "handoff_grace_sec": 0.0,
+		"cargo": {}, "cargo_crates": 0, "cargo_capacity": 10, "fuel": 1.0, "speed": 0.0,
+		"order": "PARKED", "order_target": Vector3(at.x, 0.0, at.y)
+	}
+
+# ------------------------------------------------------------------ driving
+
+func tick(dt: float) -> void:
+	for id in sim.entities.keys():
+		var ent: Dictionary = sim.entities[id]
+		if ent["kind"] != "truck" or ent["controller"] != "AI" or under_repair(ent, dt):
+			continue
+		if ent.has("convoy"):
+			_tick_convoy(ent, dt)
+		else:
+			_tick_truck(ent, dt)
+	_tick_meals(dt)
+
+## A lorry that has driven over a bomb stands still until its crew has patched it up.
+func under_repair(truck: Dictionary, dt: float) -> bool:
+	if float(truck.get("stopped_sec", 0.0)) <= 0.0:
+		return false
+	truck["stopped_sec"] = float(truck["stopped_sec"]) - dt
+	truck["speed"] = 0.0
+	truck["order"] = "REPAIRING"
+	return true
+
+func _tick_truck(truck: Dictionary, dt: float) -> void:
+	if float(truck["handoff_grace_sec"]) > 0.0:
+		truck["order"] = "HOLD_GRACE"
+		return
+	var cargo: Dictionary = truck["cargo"]
+	var dest := SectorLayout.TRUCK_YARD
+	truck["order"] = "PARKED"
+	if int(cargo.get("shells", 0)) > 0:
+		dest = SHELL_DUMP
+		truck["order"] = "HAUL_SHELLS"
+	elif Stores.total(cargo) > 0:
+		dest = SectorLayout.FORWARD_DEPOT
+		truck["order"] = "HAUL_FORWARD"
+	elif enabled and trip_wanted() and not sim.bombs.road_closed():
+		dest = SectorLayout.BACKLINE_DEPOT
+		truck["order"] = "FETCH_BACKLINE"
+	var arrived := _drive(truck, dest, 9.0 if truck["order"] != "PARKED" else 1.2, dt)
+	if arrived and truck["order"] != "PARKED":
+		transfer(truck["id"])
+
+## Follows the road towards a place. Returns true when it is already there.
+func _drive(truck: Dictionary, goal: Vector2, arrive: float, dt: float) -> bool:
+	truck["order_target"] = SectorLayout.flat3(goal)
+	var p := Vector2(truck["pos"].x, truck["pos"].z)
+	var start := p
+	var top: float = sim.TRUCK_SPEED_MPS * (1.0 if float(truck["fuel"]) > 0.0 else EMPTY_TANK_SPEED)
+	var budget := top * dt
+	var heading := Vector2.ZERO
+	var driven := 0.0
+	while budget > 0.001 and p.distance_to(goal) > arrive:
+		var aim := _road_waypoint(p, goal)
+		var stride := minf(minf(budget, 2.0), p.distance_to(aim))
+		if stride < 0.001:
+			break
+		heading = (aim - p).normalized()
+		p += heading * stride
+		budget -= stride
+		driven += stride
+	truck["speed"] = top if heading != Vector2.ZERO else 0.0
+	if heading == Vector2.ZERO:
+		return true
+	burn_fuel(truck, driven)
+	truck["pos"] = Vector3(p.x, sim.terrain.height_at(p.x, p.y), p.y)
+	truck["yaw_rad"] = sim.yaw_from_direction(Vector3(heading.x, 0.0, heading.y))
+	sim.bombs.driven_over(truck, start, p)
+	return false
+
+## Where a truck at p should steer to reach goal by road: join the road, follow it, then turn off.
+func _road_waypoint(p: Vector2, goal: Vector2) -> Vector2:
+	var s := SectorLayout.road_project(p)
+	var s_goal := SectorLayout.road_project(goal)
+	if absf(s_goal - s) < 16.0:
+		return goal
+	return SectorLayout.road_point(s + signf(s_goal - s) * 14.0)
+
+# ------------------------------------------------------------------ convoys from the rear
+
+## A convoy from the strategic layer drives in at the west edge of the map as a real truck.
+func bring_in_convoy(cargo: Dictionary) -> String:
+	var id := "convoy_%d" % _next_convoy
+	_next_convoy += 1
+	var at := SectorLayout.road_point(SectorLayout.road_project(Vector2(CONVOY_ENTRY_X, 0.0)))
+	var truck := make_truck(id, "Convoy truck", at, sim.terrain.height_at(at.x, at.y))
+	truck["cargo"] = cargo.duplicate()
+	truck["cargo_capacity"] = maxi(10, Stores.total(cargo))
+	truck["convoy"] = true
+	_count(truck)
+	sim.entities[id] = truck
+	sim.vehicle_joined.emit(id)
+	return id
+
+func _tick_convoy(truck: Dictionary, dt: float) -> void:
+	if int(truck["cargo_crates"]) > 0:
+		truck["order"] = "CONVOY_IN"
+		if _drive(truck, SectorLayout.BACKLINE_DEPOT, 9.0, dt):
+			GameState.post_radio("Rear Depot", "Convoy in: %s." % Stores.describe(truck["cargo"]), "LOGI", SectorLayout.grid_ref(SectorLayout.BACKLINE_DEPOT))
+			Stores.add(GameState.backline, truck["cargo"])
+			truck["cargo"] = {}
+			_count(truck)
+			sim.logistics_updated.emit()
+		return
+	truck["order"] = "CONVOY_OUT"
+	if _drive(truck, SectorLayout.road_point(SectorLayout.road_project(Vector2(CONVOY_ENTRY_X, 0.0))), 3.0, dt):
+		sim.entities.erase(truck["id"])
+		sim.vehicle_left.emit(truck["id"])
+
+# ------------------------------------------------------------------ meals
+
+func _tick_meals(dt: float) -> void:
+	_meal_accum += dt
+	if _meal_accum < MEAL_SEC:
+		return
+	_meal_accum -= MEAL_SEC
+	for squad in sim.squads.values():
+		var men: Array[Dictionary] = sim.get_squad_members(squad["id"])
+		if int(squad["meals"]) < men.size() and sim.draw_crate(squad["faction"], "rations"):
+			squad["meals"] = int(squad["meals"]) + CRATE_MEALS
+		var fed: bool = int(squad["meals"]) >= men.size()
+		squad["meals"] = maxi(0, int(squad["meals"]) - men.size())
+		for ent in men:
+			# assumption: a hot meal lifts spirits a little, a missed one costs three times that
+			sim.infantry.shift_morale(ent, 0.02 if fed else -0.06)
+		if not fed and squad["faction"] == "friendly" and not men.is_empty():
+			GameState.post_radio(squad["name"], "No rations came up today. The men are hungry.", "LOGI", SectorLayout.grid_ref(squad["target"]))

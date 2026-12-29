@@ -24,7 +24,23 @@ DerivedDataCache/
 Intermediate/
 Saved/
 
-# Editors
+# Editors & Multi-Agent Worktrees
 .vscode/
 .idea/
 *.swp
+.claude/worktrees/
+
+# Secrets, Python & Local Saves / Builds
+.env
+.env.*
+!.env.example
+*.env.example
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite
+*.sqlite3
+*.pck
+*.exe
+build/
+dist/

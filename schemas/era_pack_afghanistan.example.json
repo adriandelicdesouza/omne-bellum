@@ -1,0 +1,172 @@
+{
+  "era_id": "afghanistan_modern",
+  "display_name": "Mountain Patrols (2000s)",
+  "year": 2005,
+  "summary": "Long views, bombs under the road, and everything important arrives by air.",
+  "hq_scene": "hq_toc",
+  "home_biome": "mountain_valley",
+  "comms": {
+    "base_latency_sec": 3,
+    "supports_field_phone": false,
+    "supports_runners": false,
+    "supports_live_drone_feed": false,
+    "supports_bft_pings": true,
+    "jamming_susceptibility": 0.05,
+    "desk_name": "Satellite net"
+  },
+  "logistics": {
+    "primary_transport": ["armoured_lorry", "transport_helicopter"],
+    "interdiction_threat": "roadside_bombs",
+    "interdiction_risk": 0.1,
+    "recommended_cache_dispersion": "low",
+    "truck_name": "Armoured lorry",
+    "truck_model": "cab_over",
+    "road_bombs": {
+      "count": 4,
+      "relay_sec": 900
+    }
+  },
+  "trench_modifiers": {
+    "allows_timber_bunkers": true,
+    "allows_overhead_netting": true,
+    "thermal_signature_weight": 0.6
+  },
+  "doctrine_weights": {
+    "fireteam_dispersion": 0.75,
+    "artillery_bracketing_speed": 1.2,
+    "massed_assault_preference": 0.25
+  },
+  "weapon_pool": ["m4_carbine", "m249", "akm", "pkm", "m203", "rpg7", "105mm_howitzer"],
+  "weapons": {
+    "m4_carbine": {
+      "display_name": "Carbine, 5.56 mm",
+      "muzzle_velocity_mps": 880,
+      "magazine_rounds": 30,
+      "carried_rounds": 210,
+      "cycle_sec": 0.09,
+      "reload_sec": 2.6,
+      "ai_interval_sec": 4.2,
+      "burst": 2,
+      "dispersion_mrad": 4.4,
+      "damage": 62,
+      "model": "assault_rifle"
+    },
+    "m249": {
+      "display_name": "Squad machine gun, 5.56 mm",
+      "muzzle_velocity_mps": 915,
+      "magazine_rounds": 200,
+      "carried_rounds": 600,
+      "cycle_sec": 0.08,
+      "reload_sec": 6.5,
+      "ai_interval_sec": 4.8,
+      "burst": 5,
+      "dispersion_mrad": 5.4,
+      "damage": 60,
+      "model": "belt_gun"
+    },
+    "akm": {
+      "display_name": "Assault rifle, 7.62 mm",
+      "muzzle_velocity_mps": 715,
+      "magazine_rounds": 30,
+      "carried_rounds": 180,
+      "cycle_sec": 0.1,
+      "reload_sec": 2.9,
+      "ai_interval_sec": 4.4,
+      "burst": 2,
+      "dispersion_mrad": 5.2,
+      "damage": 72,
+      "model": "curved_rifle"
+    },
+    "pkm": {
+      "display_name": "Belt-fed machine gun, 7.62 mm",
+      "muzzle_velocity_mps": 825,
+      "magazine_rounds": 100,
+      "carried_rounds": 500,
+      "cycle_sec": 0.09,
+      "reload_sec": 6.5,
+      "ai_interval_sec": 5.0,
+      "burst": 5,
+      "dispersion_mrad": 5.5,
+      "damage": 70,
+      "model": "belt_gun"
+    }
+  },
+  "loadout": {
+    "friendly": {
+      "rifle": "m4_carbine",
+      "machine_gun": "m249"
+    },
+    "enemy": {
+      "rifle": "akm",
+      "machine_gun": "pkm"
+    }
+  },
+  "launcher": {
+    "display_name": "Grenade launcher",
+    "min_range_m": 30,
+    "max_range_m": 350,
+    "speed_mps": 76,
+    "scale": 0.26,
+    "interval_sec": 12,
+    "scatter_m": 4.5,
+    "rounds_per_crate": 6,
+    "anti_armor": 35
+  },
+  "artillery": {
+    "display_name": "105 mm howitzer",
+    "scale": 1.0
+  },
+  "air": {
+    "recon": {
+      "kind": "plane",
+      "display_name": "Surveillance drone",
+      "altitude_m": 320,
+      "speed_mps": 35,
+      "orbit_m": 240,
+      "view_m": 150,
+      "endurance_sec": 420,
+      "gap_sec": 300,
+      "sees_at_night": true
+    },
+    "lift": {
+      "display_name": "Transport helicopter",
+      "speed_mps": 55,
+      "crates": 8,
+      "every_sec": 480
+    }
+  },
+  "armor": {
+    "display_name": "Armoured patrol vehicle",
+    "speed_mps": 7,
+    "gun_scale": 0.12,
+    "interval_sec": 6,
+    "range_m": 360,
+    "rounds": 30,
+    "replace_sec": 1200,
+    "tracked": false
+  },
+  "look": {
+    "friendly": {
+      "cloth": [0.27, 0.245, 0.165],
+      "legs": [0.27, 0.245, 0.165],
+      "webbing": [0.21, 0.185, 0.12],
+      "boot": [0.2, 0.15, 0.09],
+      "helmet": [0.25, 0.225, 0.15],
+      "helmet_shape": "modern"
+    },
+    "enemy": {
+      "cloth": [0.2, 0.185, 0.16],
+      "legs": [0.225, 0.21, 0.18],
+      "webbing": [0.1, 0.075, 0.05],
+      "boot": [0.09, 0.065, 0.045],
+      "helmet": [0.16, 0.13, 0.095],
+      "helmet_shape": "cap"
+    }
+  },
+  "people": {
+    "first_names": ["Tyler", "Marcus", "Josh", "Andre", "Kevin", "Luis", "Brandon", "Sean", "Derek", "Omar", "Kyle", "Nate"],
+    "home_towns": ["Cedar Flats", "East Harmon", "Ridgeway", "Twin Oaks", "San Isidro", "Fort Lowell", "Maple Bend", "Coldwater"],
+    "trades": ["warehouse worker", "mechanic", "college student", "paramedic", "roofer", "barista", "security guard", "farm worker"]
+  },
+  "environment_tags": ["mountain_valley", "dry_riverbed", "outposts"]
+}

@@ -12,8 +12,14 @@ enum Mode {
 	MAP_TABLE,
 	RADIO_DESK,
 	BUNK,
-	FIELD_PERSONA
+	FIELD_PERSONA,
+	LOGISTICS_BOARD,
+	PERSONNEL_DESK
 }
+
+## Campaign clock seconds per sector-simulation second (1 real min = 15 in-game min at 1x).
+## SectorSim.advance_rest() uses the same ratio so sleep and fast-forward cost the front the same.
+const CLOCK_SEC_PER_SECTOR_SEC: float = 15.0
 
 ## Toggle defaults (configured at campaign start)
 var offline_persistence: bool = false
@@ -27,33 +33,39 @@ var artillery_difficulty: int = 1  # 0=Assisted, 1=Semi-Diegetic, 2=Manual, 3=Fu
 var current_mode: Mode = Mode.HQ_ON_FOOT
 var time_speed: float = 1.0
 var is_inside_hq: bool = true
-var sim_seconds: float = 6.5 * 3600.0 # Start at 06:30 wet autumn dawn
+var sim_seconds: float = 7.0 * 3600.0 # Start at 07:00, just after sunrise on a wet autumn morning
 
-## Simple depot counters for Vertical Slice
-var backline_ammo_crates: int = 60
-var forward_ammo_crates: int = 12
-var artillery_shell_crates: int = 18
+## Stocks of the live sector, by kind of crate (see Stores). The two ammunition counters are shorthand.
+var backline: Dictionary = Stores.START_REAR.duplicate()
+var forward: Dictionary = Stores.START_FORWARD.duplicate()
+var artillery_shell_crates: int = Stores.START_PIT_SHELLS # single rounds lying ready at the gun pit
+var backline_ammo_crates: int:
+	get: return backline["small_arms"]
+	set(value): backline["small_arms"] = value
+var forward_ammo_crates: int:
+	get: return forward["small_arms"]
+	set(value): forward["small_arms"] = value
 
 var radio_queue: Array[Dictionary] = [
 	{
 		"id": "msg_01",
-		"sender": "Alpha-1 (Ridge)",
+		"sender": "Alpha",
 		"text": "Dug in along hedgerow line. Hearing distant movement to the east.",
 		"priority": "ROUTINE",
-		"grid": "C4"
+		"grid": "F4"
 	},
 	{
 		"id": "msg_02",
 		"sender": "Forward Depot",
 		"text": "Ammo stock low (12 crates). Requesting resupply convoy when road clears.",
 		"priority": "LOGI",
-		"grid": "B3"
+		"grid": "E4"
 	}
 ]
 
 func _process(delta: float) -> void:
 	if time_speed > 0.0:
-		sim_seconds += delta * time_speed * 15.0 # 1 real min ≈ 15 in-game min at 1x
+		sim_seconds += delta * time_speed * CLOCK_SEC_PER_SECTOR_SEC
 		var day := int(sim_seconds / 86400.0) + 1
 		var hour := fmod(sim_seconds / 3600.0, 24.0)
 		sim_clock_updated.emit(day, hour)
@@ -83,6 +95,11 @@ func set_inside_hq(inside: bool) -> void:
 	is_inside_hq = inside
 	indoor_state_changed.emit(is_inside_hq)
 	AudioAcoustics.set_interior_occlusion(inside)
+
+func reset_stocks() -> void:
+	backline = Stores.START_REAR.duplicate()
+	forward = Stores.START_FORWARD.duplicate()
+	artillery_shell_crates = Stores.START_PIT_SHELLS
 
 func post_radio(sender: String, text: String, priority: String = "ROUTINE", grid: String = "C4") -> void:
 	var entry := {

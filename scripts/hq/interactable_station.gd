@@ -6,7 +6,7 @@ extends StaticBody3D
 @export var target_mode: GameState.Mode = GameState.Mode.MAP_TABLE
 
 func get_prompt() -> String:
-	return "[F] Use %s" % station_label
+	return "[F] Use %s" % (EraLoader.desk_name().to_lower() if target_mode == GameState.Mode.RADIO_DESK else station_label)
 
 func interact() -> void:
 	GameState.set_mode(target_mode)

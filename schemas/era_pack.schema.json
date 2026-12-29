@@ -1,0 +1,671 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Omne Bellum era pack",
+  "description": "One era's equipment, radios, supply and tactics. Put your own pack in user://mods and it appears in the new campaign list. The game and tools/check_schemas.py both read this file.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "era_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique id",
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "year": {
+      "type": "integer",
+      "minimum": 1800,
+      "maximum": 2100
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One line for the new campaign page"
+    },
+    "hq_scene": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Look of the headquarters. An unknown name gives the wooden dugout."
+    },
+    "home_biome": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Country suggested when this era is picked",
+      "enum": ["europe_farmland", "mountain_valley", "desert_highway", "urban_ruins", "winter_steppe"]
+    },
+    "comms": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_latency_sec": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds for an order or report to get through"
+        },
+        "supports_field_phone": {
+          "type": "boolean"
+        },
+        "supports_runners": {
+          "type": "boolean"
+        },
+        "supports_live_drone_feed": {
+          "type": "boolean",
+          "description": "Shows the watching drone's picture on a screen in headquarters"
+        },
+        "supports_bft_pings": {
+          "type": "boolean",
+          "description": "Squads show their position every few seconds"
+        },
+        "jamming_susceptibility": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "desk_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Heading of the radio desk"
+        }
+      },
+      "required": ["base_latency_sec", "supports_field_phone", "supports_runners", "supports_live_drone_feed", "supports_bft_pings", "jamming_susceptibility"]
+    },
+    "logistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "primary_transport": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "interdiction_threat": {
+          "type": "string",
+          "minLength": 1
+        },
+        "interdiction_risk": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Chance that a convoy is hit on its last stretch"
+        },
+        "recommended_cache_dispersion": {
+          "type": "string",
+          "minLength": 1,
+          "enum": ["low", "medium", "high"]
+        },
+        "truck_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "truck_model": {
+          "type": "string",
+          "minLength": 1,
+          "enum": ["bonnet", "cab_over", "pickup"]
+        },
+        "road_bombs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 12
+            },
+            "relay_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Seconds until the enemy lays a new one"
+            }
+          },
+          "required": ["count", "relay_sec"],
+          "description": "Bombs the enemy buries in our road"
+        }
+      },
+      "required": ["primary_transport", "interdiction_threat", "recommended_cache_dispersion"]
+    },
+    "trench_modifiers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allows_timber_bunkers": {
+          "type": "boolean"
+        },
+        "allows_overhead_netting": {
+          "type": "boolean"
+        },
+        "thermal_signature_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "How well both sides see in the dark"
+        }
+      },
+      "required": ["allows_timber_bunkers", "allows_overhead_netting", "thermal_signature_weight"]
+    },
+    "doctrine_weights": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fireteam_dispersion": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "artillery_bracketing_speed": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "massed_assault_preference": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": ["fireteam_dispersion", "artillery_bracketing_speed", "massed_assault_preference"]
+    },
+    "weapon_pool": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "weapons": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "muzzle_velocity_mps": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "magazine_rounds": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "carried_rounds": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "cycle_sec": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "reload_sec": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "ai_interval_sec": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Seconds between a soldier's bursts"
+          },
+          "burst": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "dispersion_mrad": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Aiming error of a frightened man"
+          },
+          "damage": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Shape shown in the game",
+            "enum": ["bolt_rifle", "assault_rifle", "curved_rifle", "machine_gun", "belt_gun"]
+          }
+        }
+      },
+      "description": "Numbers for weapons in weapon_pool. Fields left out use the game's own."
+    },
+    "loadout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "friendly": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rifle": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Weapon carried by everyone but the machine gunner"
+            },
+            "machine_gun": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["rifle", "machine_gun"]
+        },
+        "enemy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rifle": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Weapon carried by everyone but the machine gunner"
+            },
+            "machine_gun": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["rifle", "machine_gun"]
+        }
+      },
+      "required": ["friendly", "enemy"]
+    },
+    "launcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "min_range_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_range_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "speed_mps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Danger area against a 105 mm shell"
+        },
+        "interval_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "scatter_m": {
+          "description": "Spread in metres at max_range_m; it shrinks in step with the distance",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "rounds_per_crate": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "anti_armor": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Share of an armoured vehicle's strength one hit takes"
+        }
+      },
+      "description": "The squad's own explosive weapon"
+    },
+    "artillery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Danger area against a 105 mm shell"
+        }
+      },
+      "required": ["display_name", "scale"]
+    },
+    "air": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recon": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "enum": ["quad", "plane"]
+            },
+            "display_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "altitude_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "speed_mps": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "orbit_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "view_m": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Radius of ground it can watch"
+            },
+            "endurance_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "gap_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "sees_at_night": {
+              "type": "boolean"
+            }
+          },
+          "required": ["kind", "display_name", "altitude_m", "speed_mps", "orbit_m", "view_m", "endurance_sec", "gap_sec", "sees_at_night"]
+        },
+        "strike": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "display_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "speed_mps": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "interval_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "per_crate": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "success": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Share that reach the target before jamming"
+            },
+            "anti_armor": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": ["display_name", "speed_mps", "scale", "interval_sec", "per_crate", "success", "anti_armor"]
+        },
+        "lift": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "display_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "speed_mps": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "crates": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "every_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": ["display_name", "speed_mps", "crates", "every_sec"]
+        }
+      },
+      "description": "Aircraft both sides fly over a sector"
+    },
+    "armor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "speed_mps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "gun_scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "interval_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "range_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "rounds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "replace_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "tracked": {
+          "type": "boolean"
+        }
+      },
+      "required": ["display_name", "speed_mps", "gun_scale", "interval_sec", "range_m", "rounds", "replace_sec", "tracked"],
+      "description": "One armoured vehicle a side"
+    },
+    "look": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "friendly": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cloth": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "legs": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "webbing": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "boot": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "helmet": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "helmet_shape": {
+              "type": "string",
+              "minLength": 1,
+              "enum": ["brim", "flared", "modern", "cap"]
+            }
+          }
+        },
+        "enemy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cloth": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "legs": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "webbing": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "boot": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "helmet": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "description": "Red, green, blue from 0 to 1, linear"
+            },
+            "helmet_shape": {
+              "type": "string",
+              "minLength": 1,
+              "enum": ["brim", "flared", "modern", "cap"]
+            }
+          }
+        }
+      }
+    },
+    "people": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "first_names": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "home_towns": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "trades": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": ["first_names", "home_towns", "trades"]
+    },
+    "environment_tags": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "required": ["era_id", "display_name", "hq_scene", "comms", "logistics", "trench_modifiers", "doctrine_weights", "weapon_pool", "environment_tags"]
+}

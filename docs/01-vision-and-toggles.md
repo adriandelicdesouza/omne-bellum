@@ -9,7 +9,7 @@ You live inside an active, persistent war with **no disembodied god-eye camera**
 | :--- | :--- | :--- | :--- |
 | **HQ On Foot** | First-person Commander persona inside a physical HQ base | Walk base, inspect yard/vehicles, talk to staff, interact with stations | **Locked `1x`** |
 | **HQ Station: Map Table** | Angled/top-down view of the physical map, screens, or grease-pencil board | Draw trench plans, set depot policies, move frontlines, assign squad orders, inspect intel | **Pause, `1x`, `2x`, `4x`** |
-| **HQ Station: Radio / Comms** | Seated at field phone / radio rack / drone wall | Handle squad requests, approve/deny fire missions, initiate persona swap | **Pause, `1x`** |
+| **HQ Station: Radio / Comms** | Seated at field phone / radio rack / drone wall | Handle squad requests, approve/deny fire missions, initiate persona swap | **Locked `1x`** ([D4](00-decisions.md#d4)) |
 | **HQ Station: Desk / Bunk** | Seated at desk or resting in cot | Read/write letters, inspect soldier profiles, sleep (advances clock + recovers fatigue) | **`1x` or Fast-Forward (Sleep)** |
 | **Field Persona (SL / Specialist)** | First-person default (optional 3rd-person toggle in field/vehicles) | Shoot, dig, drive, load/fire artillery, issue local fireteam orders (if SL) | **Locked `1x`** |
 

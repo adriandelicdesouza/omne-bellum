@@ -1,0 +1,168 @@
+{
+  "era_id": "cold_war_proxy",
+  "display_name": "Cold War Proxy (1970s)",
+  "year": 1970,
+  "summary": "Convoys, helicopters and rockets fired from the roadside.",
+  "hq_scene": "hq_canvas_tent",
+  "home_biome": "desert_highway",
+  "comms": {
+    "base_latency_sec": 7,
+    "supports_field_phone": true,
+    "supports_runners": true,
+    "supports_live_drone_feed": false,
+    "supports_bft_pings": false,
+    "jamming_susceptibility": 0.25,
+    "desk_name": "Radio net"
+  },
+  "logistics": {
+    "primary_transport": ["cargo_truck_6x6", "transport_helicopter"],
+    "interdiction_threat": "mechanized_ambush",
+    "interdiction_risk": 0.12,
+    "recommended_cache_dispersion": "medium",
+    "truck_name": "Six-wheeled lorry",
+    "truck_model": "cab_over"
+  },
+  "trench_modifiers": {
+    "allows_timber_bunkers": true,
+    "allows_overhead_netting": false,
+    "thermal_signature_weight": 0.15
+  },
+  "doctrine_weights": {
+    "fireteam_dispersion": 0.55,
+    "artillery_bracketing_speed": 0.95,
+    "massed_assault_preference": 0.5
+  },
+  "weapon_pool": ["m16a1", "m60", "akm", "pkm", "rpg7", "105mm_howitzer"],
+  "weapons": {
+    "m16a1": {
+      "display_name": "Rifle, 5.56 mm",
+      "muzzle_velocity_mps": 990,
+      "magazine_rounds": 20,
+      "carried_rounds": 180,
+      "cycle_sec": 0.09,
+      "reload_sec": 2.8,
+      "ai_interval_sec": 4.2,
+      "burst": 2,
+      "dispersion_mrad": 4.6,
+      "damage": 62,
+      "model": "assault_rifle"
+    },
+    "m60": {
+      "display_name": "General-purpose machine gun, 7.62 mm",
+      "muzzle_velocity_mps": 853,
+      "magazine_rounds": 100,
+      "carried_rounds": 500,
+      "cycle_sec": 0.11,
+      "reload_sec": 6.5,
+      "ai_interval_sec": 5.0,
+      "burst": 5,
+      "dispersion_mrad": 5.5,
+      "damage": 70,
+      "model": "belt_gun"
+    },
+    "akm": {
+      "display_name": "Assault rifle, 7.62 mm",
+      "muzzle_velocity_mps": 715,
+      "magazine_rounds": 30,
+      "carried_rounds": 180,
+      "cycle_sec": 0.1,
+      "reload_sec": 2.9,
+      "ai_interval_sec": 4.4,
+      "burst": 2,
+      "dispersion_mrad": 5.2,
+      "damage": 72,
+      "model": "curved_rifle"
+    },
+    "pkm": {
+      "display_name": "Belt-fed machine gun, 7.62 mm",
+      "muzzle_velocity_mps": 825,
+      "magazine_rounds": 100,
+      "carried_rounds": 500,
+      "cycle_sec": 0.09,
+      "reload_sec": 6.5,
+      "ai_interval_sec": 5.0,
+      "burst": 5,
+      "dispersion_mrad": 5.5,
+      "damage": 70,
+      "model": "belt_gun"
+    }
+  },
+  "loadout": {
+    "friendly": {
+      "rifle": "m16a1",
+      "machine_gun": "m60"
+    },
+    "enemy": {
+      "rifle": "akm",
+      "machine_gun": "pkm"
+    }
+  },
+  "launcher": {
+    "display_name": "Rocket launcher",
+    "min_range_m": 30,
+    "max_range_m": 300,
+    "speed_mps": 200,
+    "scale": 0.32,
+    "interval_sec": 16,
+    "scatter_m": 5.9,
+    "rounds_per_crate": 4,
+    "anti_armor": 55
+  },
+  "artillery": {
+    "display_name": "105 mm howitzer",
+    "scale": 1.0
+  },
+  "air": {
+    "recon": {
+      "kind": "plane",
+      "display_name": "Spotter plane",
+      "altitude_m": 280,
+      "speed_mps": 45,
+      "orbit_m": 260,
+      "view_m": 170,
+      "endurance_sec": 260,
+      "gap_sec": 240,
+      "sees_at_night": false
+    },
+    "lift": {
+      "display_name": "Transport helicopter",
+      "speed_mps": 50,
+      "crates": 6,
+      "every_sec": 600
+    }
+  },
+  "armor": {
+    "display_name": "Armoured carrier",
+    "speed_mps": 6,
+    "gun_scale": 0.1,
+    "interval_sec": 6,
+    "range_m": 330,
+    "rounds": 30,
+    "replace_sec": 1200,
+    "tracked": true
+  },
+  "look": {
+    "friendly": {
+      "cloth": [0.145, 0.155, 0.085],
+      "legs": [0.145, 0.155, 0.085],
+      "webbing": [0.115, 0.12, 0.07],
+      "boot": [0.04, 0.038, 0.032],
+      "helmet": [0.1, 0.115, 0.06],
+      "helmet_shape": "brim"
+    },
+    "enemy": {
+      "cloth": [0.225, 0.19, 0.12],
+      "legs": [0.2, 0.17, 0.11],
+      "webbing": [0.15, 0.12, 0.075],
+      "boot": [0.06, 0.045, 0.03],
+      "helmet": [0.165, 0.15, 0.09],
+      "helmet_shape": "cap"
+    }
+  },
+  "people": {
+    "first_names": ["Ray", "Dale", "Curtis", "Tony", "Miguel", "Leon", "Gary", "Dennis", "Eddie", "Clay", "Russell", "Vince"],
+    "home_towns": ["Millbrook Falls", "Carver City", "Santa Rita", "Lakemont", "Dry Fork", "Port Ellis", "Bellweather", "Pine Junction"],
+    "trades": ["garage hand", "line cook", "steelworker", "student", "ranch hand", "lorry driver", "postal clerk", "radio repairman"]
+  },
+  "environment_tags": ["desert_highway", "jungle_edge", "convoy_corridor"]
+}
