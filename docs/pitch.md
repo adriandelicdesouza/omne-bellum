@@ -12,12 +12,14 @@
 
 ## Locked Pre-Production Decisions
 - **Title:** *Omne Bellum*
+- **Engine:** Godot 4 (lightweight, fast iteration, GDScript/C#, open source)
+- **Camera:** First-person default with optional third-person toggle in vehicles/field
 - **Lead Era (Vertical Slice):** WW2 (wooden dugout HQ, grease-pencil map, field phone, iron sights, trenches, field artillery)
 - **Permadeath Rule:** Commander-Bound (swapped soldiers die permanently; only HQ Commander death ends the war)
+- **Victory / Defeat:** Dynamic Theater Control + Exhaustion (enemy capital falls OR army manpower/morale breaks)
 - **Visual Style:** *Ravenfield*-style clean low-poly models + realistic muted palettes, lighting, and heavy VFX
 - **Audio Style:** Distant physically accurate soundscape (~343 m/s delay, occlusion, dugout muffling) + filtered radio text/barks
 - **Offline Persistence:** Safe-cap catch-up (max 24–72h tick, cautious AI hold, player persona cannot die offscreen)
-- **Open Fork:** Engine selection (Godot 4 vs. Unity vs. Unreal 5)
 
 ## Comparable Titles
 *Squad*, *Foxhole*, *Mount & Blade*, *Radio Commander*, *This War of Mine*, *Kenshi*, *Ravenfield*.

@@ -18,12 +18,17 @@ As Commander at the **Logistics Board** or **Map Table**, set min/max stock poli
 Running dry never magically deletes squads—it **slows fire rates, drops morale, triggers fallback decisions, and queues urgent radio callouts**.
 
 ## Trenching & Base Building
+- **Underlying Tech (Godot 4):** **Spline-cut heightmap deformation** paired with **snap-in modular props** (sandbags, timber retaining walls, duckboards, firing steps, wire belts, overhead netting).
 - **Blueprint vs. Excavated State:** Commander sketches connected trench splines, bunker nodes, wire belts, and artillery pits at the Map Table.
 - **Construction:** AI engineers/infantry (or the player directly) excavate blueprints using construction materials and stamina.
 - **Persistence:** Trenches, bunkers, shell craters, and wrecks remain permanently until repaired, collapsed by heavy fire, or cleared.
 - **Era Modifiers:** WW2 favors deep connected earthworks and timber bunkers; Ukraine-style adds overhead anti-drone netting, camouflage tarps, and dispersed dugouts.
 
-## Tactile Field Artillery
-- Operated physically: traverse (azimuth), elevation, charge bag selection, reload cadence, and firing.
-- Observer pings (from AI SLs, field phones, or drones in modern eras) generate bracketing guidance; blind firing consumes finite local shell crates with lower accuracy.
-- Heavy artillery leaves real terrain craters and forces ammo trucks to keep running.
+## Tactile Field Artillery (Difficulty Spectrum)
+Artillery uses a **configurable realism spectrum** so players can match their mood without rewriting gun physics:
+1. **Assisted (Easy):** Point-and-click target selection on the fire-plan map; crew aims automatically while keeping authentic reload, flight time, and finite shell consumption.
+2. **Semi-Diegetic (Standard):** Interactive physical cranks (traverse/elevation), manual shell loading/charge selection, lanyard pull, and a bearing/range firing card.
+3. **Manual Ballistics:** Azimuth and milliradian (mil) sight dialing off observer spotting corrections.
+4. **Full Simulation (Hardcore):** Wind, elevation delta, charge tables, and bracketing math—paired with optional **in-world quick-help reference cards** at the gun pit.
+
+Observer pings (from AI SLs, field phones, or drones in modern eras) generate bracketing guidance; blind firing consumes finite local shell crates with lower accuracy. Heavy artillery leaves real heightmap craters and forces ammo trucks to keep running.

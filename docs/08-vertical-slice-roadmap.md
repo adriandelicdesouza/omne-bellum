@@ -1,7 +1,7 @@
 # 08 — WW2 Vertical Slice & Production Roadmap
 
 ## Vertical Slice (Phase 1 — First Playable)
-**Goal:** Prove the **HQ Dugout ↔ Field Infantry ↔ Logistics ↔ Artillery** loop, slow-paced tension, and distant accurate audio in the smallest shippable build.
+**Goal:** Prove the **HQ Dugout ↔ Field Infantry ↔ Logistics ↔ Artillery** loop, slow-paced tension, and distant accurate audio in the smallest shippable **Godot 4** build.
 
 - **Era:** WW2 only.
 - **Map:** 1 contested sector (~2km × 2km): 1 village, 1 treeline ridge, 1 dirt supply highway.
