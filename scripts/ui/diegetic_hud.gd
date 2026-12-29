@@ -9,7 +9,6 @@ var _player: PlayerController
 var _suppression_rect: ColorRect
 var _prompt_label: Label
 var _watch_label: Label
-var _rumble_label: Label
 var _feedback_label: Label
 var _station_panel: PanelContainer
 var _station_title: Label
@@ -17,9 +16,9 @@ var _station_body: VBoxContainer
 var _goap_panel: PanelContainer
 var _goap_text: Label
 var _watch_timer: float = 0.0
-var _rumble_timer: float = 0.0
 var _feedback_timer: float = 0.0
 var _hotkey_actions: Array[Callable] = []
+var _last_sound_debug: String = "none yet"
 
 func _ready() -> void:
 	_player = get_node_or_null(player_path) as PlayerController
@@ -57,13 +56,6 @@ func _build_ui() -> void:
 	_watch_label.position = Vector2(20, 20)
 	_watch_label.visible = false
 	add_child(_watch_label)
-
-	# Subtle acoustic event hint (distant artillery boom)
-	_rumble_label = Label.new()
-	_rumble_label.position = Vector2(20, 72)
-	_rumble_label.modulate = Color(0.85, 0.85, 0.78, 0.85)
-	_rumble_label.visible = false
-	add_child(_rumble_label)
 
 	# Temporary action feedback line (fades out cleanly)
 	_feedback_label = Label.new()
@@ -153,11 +145,6 @@ func _process(delta: float) -> void:
 		if _watch_timer <= 0.0:
 			_watch_label.visible = false
 
-	if _rumble_timer > 0.0:
-		_rumble_timer -= delta
-		if _rumble_timer <= 0.0:
-			_rumble_label.visible = false
-
 	if _feedback_timer > 0.0:
 		_feedback_timer -= delta
 		if _feedback_timer <= 0.0:
@@ -179,6 +166,7 @@ func _process(delta: float) -> void:
 				int(tr.get("cargo_capacity", 10)),
 				float(tr.get("handoff_grace_sec", 0.0))
 			])
+		lines.append("[Last sound] " + _last_sound_debug)
 		_goap_text.text = "\n".join(lines)
 
 func _format_diegetic_check(ent: Dictionary) -> String:
@@ -201,14 +189,21 @@ func _format_diegetic_check(ent: Dictionary) -> String:
 		]
 	if kind == "artillery":
 		var imp := SectorSim.compute_gun_impact_point("gun_105mm_1")
-		return "%s\n105mm firing card: Azimuth %03.0f°  |  Range %.0fm  |  Breech: %s  |  Pit shells: %d\nEst. splash grid: (%.0fm E, %.0fm S)  |  Ref: East Hedgerow ~085° / 68m, Deep Battery ~077° / 676m" % [
+		# Reference targets come only from delivered intel reports (D12).
+		var refs: PackedStringArray = []
+		for sol in SectorSim.get_reported_fire_solutions("gun_105mm_1"):
+			refs.append("%s %03.0f° / %.0fm [%s]" % [
+				sol["display_name"], sol["azimuth_deg"], sol["range_m"], sol["reported_clock"]
+			])
+		return "%s\n105mm firing card: Azimuth %03.0f°  |  Range %.0fm  |  Breech: %s  |  Pit shells: %d\nEst. splash grid: (%.0fm E, %.0fm S)  |  Reported targets: %s" % [
 			header,
-			float(ent.get("azimuth_deg", 85.0)),
-			float(ent.get("range_m", 68.0)),
+			float(ent.get("azimuth_deg", 0.0)),
+			float(ent.get("range_m", 0.0)),
 			"LOADED" if bool(ent.get("breech_loaded", false)) else "EMPTY",
 			GameState.artillery_shell_crates,
 			imp.x,
-			imp.z
+			imp.z,
+			"none" if refs.is_empty() else ", ".join(refs)
 		]
 	return header
 
@@ -218,14 +213,13 @@ func _show_feedback(msg: String) -> void:
 	_feedback_timer = 4.0
 
 func _on_sound_event(ev: Dictionary) -> void:
-	_rumble_label.text = "Distant %s (~%.0fm | LPF %.0f Hz | %s)" % [
+	# Dev detail for the F3 inspector only: exact ranges on screen would leak intel (D12, D16).
+	_last_sound_debug = "%s (~%.0fm | LPF %.0f Hz | %s)" % [
 		ev.get("kind", "boom"),
 		ev.get("distance_m", 0.0),
 		ev.get("lowpass_hz", 1000.0),
 		"Muffled" if ev.get("occluded", false) else "Clear"
 	]
-	_rumble_label.visible = true
-	_rumble_timer = 3.2
 
 func _on_radio_added(_entry: Dictionary) -> void:
 	if GameState.current_mode == GameState.Mode.RADIO_DESK:
@@ -278,13 +272,13 @@ func _on_mode_changed(new_mode: GameState.Mode) -> void:
 
 func _populate_map_table() -> void:
 	var info := Label.new()
-	info.text = "%s   |   Speed: %.0fx   |   Backline Ammo: %d   |   Forward Depot: %d   |   105mm Shells: %d   |   Craters: %d" % [
+	info.text = "%s   |   Speed: %.0fx   |   Backline Ammo: %d   |   Forward Depot: %d   |   105mm Shells: %d   |   Reported craters: %d" % [
 		GameState.get_formatted_clock(),
 		GameState.time_speed,
 		GameState.backline_ammo_crates,
 		GameState.forward_ammo_crates,
 		GameState.artillery_shell_crates,
-		SectorSim.craters.size()
+		SectorSim.get_reported_crater_count()
 	]
 	_station_body.add_child(info)
 
@@ -415,11 +409,16 @@ func _populate_radio_desk() -> void:
 	_register_pick_button(swap_row, "Swap: Logi Truck 2.5t", func() -> void: SectorSim.swap_to_entity("logi_truck_1"))
 	_register_pick_button(swap_row, "Swap: 105mm Howitzer", func() -> void: SectorSim.swap_to_entity("gun_105mm_1"))
 	var fire_cb := func() -> void:
-		SectorSim.load_gun_shell("gun_105mm_1")
-		var res := SectorSim.fire_gun("gun_105mm_1")
-		GameState.post_radio("Battery 1", res, "FIRE", "C4")
+		GameState.post_radio("Battery 1", SectorSim.order_fire_mission("gun_105mm_1"), "FIRE", "C4")
 	var has_shells := GameState.artillery_shell_crates > 0 or bool(SectorSim.get_entity("gun_105mm_1").get("breech_loaded", false))
-	_register_pick_button(swap_row, "Approve battery fire mission (C4)", fire_cb, has_shells, "out of 105mm shells")
+	var has_target := not SectorSim.perceived_contacts.is_empty()
+	_register_pick_button(
+		swap_row,
+		"Approve fire mission on newest contact",
+		fire_cb,
+		has_shells and has_target,
+		"no reported target" if has_shells else "out of 105mm shells"
+	)
 	_station_body.add_child(swap_row)
 
 	var log_hdr := Label.new()
@@ -440,10 +439,7 @@ func _populate_bunk() -> void:
 	_station_body.add_child(note)
 
 	_register_pick_button(_station_body, "Sleep 4 hours (advance clock & sector simulation)", func() -> void:
-		GameState.sim_seconds += 4.0 * 3600.0
-		# Advance sector logistics/attrition in budgeted chunks without frame hitch
-		for _i in range(12):
-			SectorSim.step_simulation(30.0)
+		SectorSim.advance_rest(4.0)
 		GameState.post_radio("Night Watch", "4-hour watch complete along the Normandy hedgerow.", "SITREP", "C4")
 		GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
 	)

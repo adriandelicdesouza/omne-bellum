@@ -15,6 +15,10 @@ enum Mode {
 	FIELD_PERSONA
 }
 
+## Campaign clock seconds per sector-simulation second (1 real min = 15 in-game min at 1x).
+## SectorSim.advance_rest() uses the same ratio so sleep and fast-forward cost the front the same.
+const CLOCK_SEC_PER_SECTOR_SEC: float = 15.0
+
 ## Toggle defaults (configured at campaign start)
 var offline_persistence: bool = false
 var permadeath_enabled: bool = false
@@ -53,7 +57,7 @@ var radio_queue: Array[Dictionary] = [
 
 func _process(delta: float) -> void:
 	if time_speed > 0.0:
-		sim_seconds += delta * time_speed * 15.0 # 1 real min ≈ 15 in-game min at 1x
+		sim_seconds += delta * time_speed * CLOCK_SEC_PER_SECTOR_SEC
 		var day := int(sim_seconds / 86400.0) + 1
 		var hour := fmod(sim_seconds / 3600.0, 24.0)
 		sim_clock_updated.emit(day, hour)

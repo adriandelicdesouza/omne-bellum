@@ -16,6 +16,16 @@ const DEPOT_INTERACT_RADIUS_M: float = 8.0
 const SPOT_RANGE_M: float = 40.0 # assumption: dense Normandy bocage hedgerow spotting distance without optics
 const SHELL_BLAST_SUPPRESS_RADIUS_M: float = 22.0
 const TRUCK_SPEED_MPS: float = 7.5
+const INFANTRY_SPEED_MPS: float = 2.6 # assumption: cautious jog with full kit over muddy farmland
+const ORDER_ARRIVE_RADIUS_M: float = 0.35
+const SUPPRESSED_THRESHOLD: float = 0.35 # assumption: suppression level that pins infantry in place
+const REST_STEP_SEC: float = 5.0 # D10: upper bound of the 1-5 s Tier 2 tick
+const GUN_MIN_RANGE_M: float = 35.0
+const GUN_MAX_RANGE_M: float = 900.0
+# assumption: the crew's registration lay is open farmland north-east of the pit. It must never be
+# derived from an enemy position, or the gun itself leaks unspotted intel (D12).
+const GUN_REGISTRATION_AZIMUTH_DEG: float = 60.0
+const GUN_REGISTRATION_RANGE_M: float = 100.0
 
 ## Persistent entity records keyed by stable EntityID (D10)
 var entities: Dictionary = {}
@@ -37,6 +47,7 @@ var _inflight_shells: Array[Dictionary] = []
 
 ## Symmetric fog-of-war delayed intel queue & known contacts (D12)
 var _pending_intel: Array[Dictionary] = []
+var _pending_reports: Array[Dictionary] = []
 var perceived_contacts: Dictionary = {}
 
 func _ready() -> void:
@@ -53,6 +64,7 @@ func reset_vertical_slice_state() -> void:
 	craters.clear()
 	_inflight_shells.clear()
 	_pending_intel.clear()
+	_pending_reports.clear()
 	perceived_contacts.clear()
 
 	entities = {
@@ -123,11 +135,11 @@ func reset_vertical_slice_state() -> void:
 			"kind": "artillery",
 			"faction": "friendly",
 			"pos": Vector3(20.0, 0.85, 8.0),
-			"yaw_rad": deg_to_rad(85.0),
+			"yaw_rad": -deg_to_rad(GUN_REGISTRATION_AZIMUTH_DEG),
 			"controller": "AI",
 			"handoff_grace_sec": 0.0,
-			"azimuth_deg": 85.0,
-			"range_m": 68.0,
+			"azimuth_deg": GUN_REGISTRATION_AZIMUTH_DEG,
+			"range_m": GUN_REGISTRATION_RANGE_M,
 			"breech_loaded": false,
 			"shells_fired": 0
 		},
@@ -159,10 +171,29 @@ func step_simulation(scaled_delta: float) -> void:
 	_tick_handoff_grace_and_suppression(scaled_delta)
 	_tick_acting_ai_commander(scaled_delta)
 	_tick_ai_logistics_truck(scaled_delta)
+	_tick_ai_infantry_movement(scaled_delta)
 	_tick_trench_excavation(scaled_delta)
+	_tick_pending_reports(scaled_delta) # before shells land, so a new report waits its full latency
 	_tick_inflight_shells(scaled_delta)
 	_tick_spotting_and_intel(scaled_delta)
 	_tick_frontline_attrition(scaled_delta)
+
+## Sleep / rest fast-forward (D4). Advances the campaign clock and the whole sector together in
+## Tier 2 sized steps. Refused outside the Map Table or Bunk.
+func advance_rest(clock_hours: float) -> bool:
+	if clock_hours <= 0.0 or not GameState.can_adjust_time_speed():
+		return false
+	var remaining_sec := clock_hours * 3600.0 / GameState.CLOCK_SEC_PER_SECTOR_SEC
+	while remaining_sec > 0.0:
+		var step := minf(REST_STEP_SEC, remaining_sec)
+		remaining_sec -= step
+		GameState.sim_seconds += step * GameState.CLOCK_SEC_PER_SECTOR_SEC
+		step_simulation(step)
+	return true
+
+## Godot yaw that points a node's -Z forward axis along a world direction.
+func yaw_from_direction(dir: Vector3) -> float:
+	return atan2(-dir.x, -dir.z)
 
 func get_entity(entity_id: String) -> Dictionary:
 	return entities.get(entity_id, {})
@@ -295,15 +326,61 @@ func adjust_gun_aim(delta_azimuth_deg: float, delta_range_m: float, gun_id: Stri
 	if not entities.has(gun_id):
 		return
 	var gun: Dictionary = entities[gun_id]
-	gun["azimuth_deg"] = fposmod(float(gun.get("azimuth_deg", 85.0)) + delta_azimuth_deg, 360.0)
-	gun["range_m"] = clampf(float(gun.get("range_m", 68.0)) + delta_range_m, 35.0, 900.0)
-	gun["yaw_rad"] = deg_to_rad(float(gun["azimuth_deg"]))
+	_lay_gun(
+		gun,
+		float(gun.get("azimuth_deg", GUN_REGISTRATION_AZIMUTH_DEG)) + delta_azimuth_deg,
+		float(gun.get("range_m", GUN_REGISTRATION_RANGE_M)) + delta_range_m
+	)
+
+func _lay_gun(gun: Dictionary, azimuth_deg: float, range_m: float) -> void:
+	gun["azimuth_deg"] = fposmod(azimuth_deg, 360.0)
+	gun["range_m"] = clampf(range_m, GUN_MIN_RANGE_M, GUN_MAX_RANGE_M)
+	# Compass bearings run clockwise and Godot yaw runs counter-clockwise.
+	gun["yaw_rad"] = -deg_to_rad(float(gun["azimuth_deg"]))
+
+## Bearing and range from the gun to each *reported* contact, for the firing card (D12, D17).
+func get_reported_fire_solutions(gun_id: String = "gun_105mm_1") -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not entities.has(gun_id):
+		return out
+	var gun_pos: Vector3 = entities[gun_id]["pos"]
+	for rep in perceived_contacts.values():
+		var target: Vector3 = rep["reported_pos"]
+		var offset := Vector2(target.x - gun_pos.x, target.z - gun_pos.z)
+		out.append({
+			"display_name": rep["display_name"],
+			"reported_clock": rep["reported_clock"],
+			"observed_sim_sec": rep["observed_sim_sec"],
+			"azimuth_deg": fposmod(rad_to_deg(atan2(offset.x, -offset.y)), 360.0),
+			"range_m": offset.length()
+		})
+	return out
+
+## Radio Desk fire mission: the AI crew lays on the newest reported contact and fires one shell.
+func order_fire_mission(gun_id: String = "gun_105mm_1") -> String:
+	if not entities.has(gun_id):
+		return "Artillery piece unavailable."
+	var newest: Dictionary = {}
+	for sol in get_reported_fire_solutions(gun_id):
+		if newest.is_empty() or float(sol["observed_sim_sec"]) > float(newest["observed_sim_sec"]):
+			newest = sol
+	if newest.is_empty():
+		return "No reported target for a fire mission."
+	var rng := float(newest["range_m"])
+	if rng < GUN_MIN_RANGE_M or rng > GUN_MAX_RANGE_M:
+		return "Reported target is outside 105mm range (%.0fm)." % rng
+	var gun: Dictionary = entities[gun_id]
+	if not bool(gun.get("breech_loaded", false)) and GameState.artillery_shell_crates <= 0:
+		return "No 105mm shells remaining at gun pit."
+	_lay_gun(gun, float(newest["azimuth_deg"]), rng)
+	load_gun_shell(gun_id)
+	return fire_gun(gun_id)
 
 func compute_gun_impact_point(gun_id: String = "gun_105mm_1") -> Vector3:
 	var gun: Dictionary = entities.get(gun_id, {})
 	var origin: Vector3 = gun.get("pos", Vector3(20.0, 0.85, 8.0))
-	var az_rad := deg_to_rad(float(gun.get("azimuth_deg", 85.0)))
-	var rng := float(gun.get("range_m", 68.0))
+	var az_rad := deg_to_rad(float(gun.get("azimuth_deg", GUN_REGISTRATION_AZIMUTH_DEG)))
+	var rng := float(gun.get("range_m", GUN_REGISTRATION_RANGE_M))
 	# Compass bearing: 0 deg = North (-Z), 90 deg = East (+X), 180 deg = South (+Z)
 	var dir := Vector3(sin(az_rad), 0.0, -cos(az_rad))
 	return Vector3(origin.x + dir.x * rng, 0.0, origin.z + dir.z * rng)
@@ -332,7 +409,7 @@ func fire_gun(gun_id: String = "gun_105mm_1") -> String:
 	gun["shells_fired"] = int(gun.get("shells_fired", 0)) + 1
 	var gun_pos: Vector3 = gun["pos"]
 	var impact_pos := compute_gun_impact_point(gun_id)
-	var rng := float(gun.get("range_m", 68.0))
+	var rng := float(gun.get("range_m", GUN_REGISTRATION_RANGE_M))
 	# assumption: low-charge 105mm howitzer horizontal time-of-flight ~180 m/s
 	var flight_sec := clampf(rng / 180.0, 1.1, 7.5)
 
@@ -340,7 +417,7 @@ func fire_gun(gun_id: String = "gun_105mm_1") -> String:
 	_inflight_shells.append({
 		"impact_pos": impact_pos,
 		"flight_remaining": flight_sec,
-		"azimuth_deg": float(gun.get("azimuth_deg", 85.0)),
+		"azimuth_deg": float(gun.get("azimuth_deg", GUN_REGISTRATION_AZIMUTH_DEG)),
 		"range_m": rng
 	})
 	return "105mm fired (Az %03.0f° | Range %.0fm | TOF %.1fs)." % [
@@ -399,10 +476,35 @@ func _tick_ai_logistics_truck(scaled_delta: float) -> void:
 	if dist > 1.2:
 		var dir := to_dest / dist
 		truck["pos"] = pos + dir * minf(dist, TRUCK_SPEED_MPS * scaled_delta)
-		truck["yaw_rad"] = atan2(dir.x, -dir.z)
+		truck["yaw_rad"] = yaw_from_direction(dir)
 	else:
 		if truck["order"] == "FETCH_BACKLINE" or truck["order"] == "HAUL_FORWARD":
 			transfer_truck_cargo("logi_truck_1")
+
+## AI infantry movement lives here, not on the 3D nodes, so squads keep moving while the player
+## sleeps or is far away (D10). The Commander's empty body stays where the player left it (D3).
+func _tick_ai_infantry_movement(scaled_delta: float) -> void:
+	var bp := get_active_unexcavated_trench()
+	for ent in entities.values():
+		if ent.get("kind") != "infantry" or ent.get("id") == "hq_commander":
+			continue
+		if ent.get("controller") != "AI" or float(ent.get("handoff_grace_sec", 0.0)) > 0.0:
+			continue
+		var pos: Vector3 = ent["pos"]
+		if ent.get("faction") == "friendly" and not bp.is_empty() and ent.get("order") in ["HOLD", "EXCAVATE"]:
+			var center: Vector3 = bp["center"]
+			var z_offset := -2.2 if ent.get("id") == "alpha_1_sl" else 2.2
+			ent["order_target"] = Vector3(center.x - 1.0, pos.y, center.z + z_offset)
+		if float(ent.get("suppression", 0.0)) >= SUPPRESSED_THRESHOLD:
+			continue
+		var target: Vector3 = ent.get("order_target", pos)
+		var to_target := Vector3(target.x - pos.x, 0.0, target.z - pos.z)
+		var dist := to_target.length()
+		if dist <= ORDER_ARRIVE_RADIUS_M:
+			continue
+		var dir := to_target / dist
+		ent["pos"] = pos + dir * minf(dist, INFANTRY_SPEED_MPS * scaled_delta)
+		ent["yaw_rad"] = yaw_from_direction(dir)
 
 func _tick_trench_excavation(scaled_delta: float) -> void:
 	var bp := get_active_unexcavated_trench()
@@ -449,7 +551,8 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 	var crater := {
 		"pos": impact_pos,
 		"radius_m": 2.4,
-		"sim_time": GameState.sim_seconds
+		"sim_time": GameState.sim_seconds,
+		"reported": false
 	}
 	craters.append(crater)
 	crater_added.emit(crater)
@@ -468,13 +571,37 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 		var fent: Dictionary = entities.get(fid, {})
 		var fp: Vector3 = fent.get("pos", Vector3.ZERO)
 		if fp.distance_to(impact_pos) <= 95.0:
-			GameState.post_radio(
-				"Alpha-1 FO",
-				"105mm splash observed at (%.0fm E, %.0fm S). Crater confirmed." % [impact_pos.x, impact_pos.z],
-				"FIRE",
-				"C4"
-			)
+			_pending_reports.append({
+				"sender": "Alpha-1 FO",
+				"text": "105mm splash observed at (%.0fm E, %.0fm S). Crater confirmed." % [impact_pos.x, impact_pos.z],
+				"priority": "FIRE",
+				"grid": "C4",
+				"crater_index": craters.size() - 1,
+				"deliver_in_sec": maxf(0.0, EraLoader.get_comms_latency_sec())
+			})
 			break
+
+## Observer fire corrections reach HQ only after era comms latency (D12).
+func _tick_pending_reports(scaled_delta: float) -> void:
+	if _pending_reports.is_empty():
+		return
+	var still_waiting: Array[Dictionary] = []
+	for rep in _pending_reports:
+		rep["deliver_in_sec"] = float(rep["deliver_in_sec"]) - scaled_delta
+		if float(rep["deliver_in_sec"]) > 0.0:
+			still_waiting.append(rep)
+			continue
+		craters[int(rep["crater_index"])]["reported"] = true
+		GameState.post_radio(rep["sender"], rep["text"], rep["priority"], rep["grid"])
+	_pending_reports = still_waiting
+
+## Craters HQ has been told about. The Map Table must not count unreported ones (D12).
+func get_reported_crater_count() -> int:
+	var count := 0
+	for crater in craters:
+		if bool(crater.get("reported", false)):
+			count += 1
+	return count
 
 func _tick_spotting_and_intel(scaled_delta: float) -> void:
 	# Deliver matured intel reports after era comms latency (D12)
@@ -521,6 +648,7 @@ func _queue_intel_observation(enemy_id: String, enemy_name: String, pos: Vector3
 		"reported_pos": pos,
 		"spotter": spotter,
 		"reported_clock": GameState.get_formatted_clock(),
+		"observed_sim_sec": GameState.sim_seconds,
 		"deliver_in_sec": maxf(0.0, latency_sec)
 	})
 

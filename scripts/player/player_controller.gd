@@ -217,7 +217,7 @@ func _process_artillery_gunnery(delta: float) -> void:
 
 	if _gun_node != null:
 		var ent := SectorSim.get_entity("gun_105mm_1")
-		var az_rad := deg_to_rad(float(ent.get("azimuth_deg", 85.0)))
+		var az_rad := deg_to_rad(float(ent.get("azimuth_deg", 0.0)))
 		var aim_dir := Vector3(sin(az_rad), 0.0, -cos(az_rad))
 		global_position = _gun_node.global_position - aim_dir * 1.8 + Vector3(0.0, 0.15, 0.0)
 		rotation.y = atan2(-aim_dir.x, -aim_dir.z)

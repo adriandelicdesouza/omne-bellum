@@ -24,6 +24,12 @@ func _process(_delta: float) -> bool:
 	_test_role_handoff_and_grace_window()
 	_test_logistics_cargo_and_trench_excavation()
 	_test_artillery_ballistics_and_symmetric_intel()
+	_test_gun_never_starts_laid_on_unspotted_enemy()
+	_test_splash_report_waits_for_comms_latency()
+	_test_squads_move_without_scene_nodes()
+	_test_sleep_advances_clock_and_sector_together()
+	_test_ai_units_face_their_direction_of_travel()
+	_test_boom_synth_applies_event_lowpass()
 
 	if _failures > 0:
 		push_error("FAILED: %d/%d assertions failed." % [_failures, _assertions])
@@ -289,3 +295,193 @@ func _test_artillery_ballistics_and_symmetric_intel() -> void:
 	gs.backline_ammo_crates = 60
 	gs.forward_ammo_crates = 12
 	gs.artillery_shell_crates = 18
+
+func _flat_distance(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z))
+
+func _count_radio_containing(gs: Node, needle: String) -> int:
+	var count := 0
+	for msg in gs.radio_queue:
+		if String(msg["text"]).contains(needle):
+			count += 1
+	return count
+
+func _test_gun_never_starts_laid_on_unspotted_enemy() -> void:
+	var gs: Node = root.get_node("GameState")
+	var sim: Node = root.get_node("SectorSim")
+	sim.reset_vertical_slice_state()
+	gs.artillery_shell_crates = 5
+
+	# Registration lay from (20, 8): 060 deg at 100 m -> x = 20 + 100 sin60 = 106.60, z = 8 - 100 cos60 = -42.0
+	var lay: Vector3 = sim.compute_gun_impact_point("gun_105mm_1")
+	_check(_flat_distance(lay, Vector3(106.6025, 0.0, -42.0)) < 0.01, "D17: gun starts on its registration lay (106.6, -42.0)")
+	for ent in sim.entities.values():
+		if ent["faction"] == "enemy":
+			_check(_flat_distance(lay, ent["pos"]) > sim.SHELL_BLAST_SUPPRESS_RADIUS_M, "D12: starting lay does not reveal " + String(ent["id"]))
+
+	_check(sim.get_reported_fire_solutions().is_empty(), "D12: firing card lists no targets before any report")
+	sim.order_fire_mission()
+	_check(gs.artillery_shell_crates == 5 and sim._inflight_shells.is_empty(), "D12: fire mission without a reported contact fires nothing")
+
+	# Scout reported at (88, 2), then moves away unseen. Card and mission must use the report, not the live position.
+	# From (20, 8): dx = 68, dz = -6 -> range sqrt(4660) = 68.264 m, bearing atan(68 / 6) = 84.96 deg
+	sim._queue_intel_observation("east_1_scout", "East-1 Scout", Vector3(88.0, 0.9, 2.0), "Alpha-1 SL", 12.0)
+	sim.get_entity("east_1_scout")["pos"] = Vector3(100.0, 0.9, 60.0)
+	sim.get_entity("east_1_scout")["order_target"] = Vector3(100.0, 0.9, 60.0)
+	sim.step_simulation(11.0)
+	_check(sim.get_reported_fire_solutions().is_empty(), "D12: firing card stays empty at 11 s (< 12 s latency)")
+	sim.step_simulation(1.5)
+	var sols: Array = sim.get_reported_fire_solutions()
+	_check(sols.size() == 1, "D12: reported contact appears on the firing card after 12 s")
+	if sols.size() == 1:
+		_check(absf(float(sols[0]["range_m"]) - 68.264) < 0.01, "D17: reported range is 68.26 m")
+		_check(absf(float(sols[0]["azimuth_deg"]) - 84.96) < 0.01, "D17: reported bearing is 084.96 deg")
+	sim.order_fire_mission()
+	_check(gs.artillery_shell_crates == 4, "D11: fire mission consumes one physical shell (5 -> 4)")
+	_check(_flat_distance(sim.compute_gun_impact_point(), Vector3(88.0, 0.0, 2.0)) < 0.01, "D12: fire mission lands on the reported position")
+
+	sim.reset_vertical_slice_state()
+	gs.artillery_shell_crates = 18
+
+func _test_splash_report_waits_for_comms_latency() -> void:
+	var gs: Node = root.get_node("GameState")
+	var sim: Node = root.get_node("SectorSim")
+	sim.reset_vertical_slice_state()
+	gs.artillery_shell_crates = 5
+	var before := _count_radio_containing(gs, "splash observed")
+
+	# Registration range 100 m / 180 m/s = 0.56 s, held at the 1.1 s minimum flight time
+	sim.load_gun_shell()
+	sim.fire_gun()
+	sim.step_simulation(1.2)
+	_check(sim.craters.size() == 1, "Setup: shell has landed at 1.2 s")
+	_check(_count_radio_containing(gs, "splash observed") == before, "D12: splash is not reported at the moment of impact")
+	_check(sim.get_reported_crater_count() == 0, "D12: Map Table does not count an unreported crater")
+	sim.step_simulation(11.5)
+	_check(_count_radio_containing(gs, "splash observed") == before, "D12: splash report still in transit at 11.5 s (< 12 s)")
+	sim.step_simulation(1.0)
+	_check(_count_radio_containing(gs, "splash observed") == before + 1, "D12: splash report arrives once after 12 s")
+	_check(sim.get_reported_crater_count() == 1, "D12: Map Table counts the crater once it is reported")
+
+	sim.reset_vertical_slice_state()
+	gs.artillery_shell_crates = 18
+
+func _test_squads_move_without_scene_nodes() -> void:
+	var sim: Node = root.get_node("SectorSim")
+	sim.reset_vertical_slice_state()
+	var alpha: Dictionary = sim.get_entity("alpha_1_sl")
+	var yard := Vector3(11.0, 0.9, -2.5)
+	alpha["order"] = "FALLBACK"
+	alpha["order_target"] = yard
+
+	# (43, -4) to (11, -2.5) is sqrt(32^2 + 1.5^2) = 32.035 m; 10 s at 2.6 m/s covers 26 m, leaving 6.035 m
+	sim.step_simulation(5.0)
+	sim.step_simulation(5.0)
+	_check(absf(_flat_distance(alpha["pos"], yard) - 6.035) < 0.01, "D10: squad covers 26 m in 10 s with no 3D node")
+	sim.step_simulation(5.0)
+	_check(_flat_distance(alpha["pos"], yard) < 0.01, "D10: squad reaches its order target")
+
+	# The 3D node mirrors the record instead of owning it
+	var agent: Node3D = load("res://scripts/ai/goap_agent.gd").new()
+	agent.entity_id = "alpha_1_sl"
+	root.add_child(agent)
+	alpha["pos"] = Vector3(30.0, 0.9, 5.0)
+	agent._process(0.016)
+	_check(agent.global_position.is_equal_approx(Vector3(30.0, 0.9, 5.0)), "D10: 3D node follows the persistent record")
+	_check(agent.active_order == "FALLBACK", "D10: 3D node restores its order from the persistent record")
+	agent.free()
+
+	# Handoff grace and suppression both hold a soldier in place
+	var start: Vector3 = alpha["pos"]
+	alpha["handoff_grace_sec"] = 5.0
+	sim.step_simulation(3.0)
+	_check((alpha["pos"] as Vector3).is_equal_approx(start), "D3: soldier holds position during the 5 s grace window")
+	alpha["handoff_grace_sec"] = 0.0
+	alpha["suppression"] = 1.0
+	sim.step_simulation(1.0)
+	_check((alpha["pos"] as Vector3).is_equal_approx(start), "D19: suppressed soldier stays down")
+
+	# The Commander's body stays where the player left it, even with a stale order target
+	var commander: Dictionary = sim.get_entity("hq_commander")
+	commander["pos"] = Vector3(9.0, 1.0, 0.0)
+	sim.swap_to_entity("logi_truck_1")
+	sim.step_simulation(5.0)
+	_check((commander["pos"] as Vector3).is_equal_approx(Vector3(9.0, 1.0, 0.0)), "D3: leaving HQ preserves the Commander's position")
+
+	sim.return_to_hq()
+	sim.reset_vertical_slice_state()
+
+func _test_sleep_advances_clock_and_sector_together() -> void:
+	var gs: Node = root.get_node("GameState")
+	var sim: Node = root.get_node("SectorSim")
+	sim.reset_vertical_slice_state()
+	gs.forward_ammo_crates = 60
+	var clock_before: float = gs.sim_seconds
+
+	gs.set_mode(gs.Mode.HQ_ON_FOOT)
+	_check(not sim.advance_rest(4.0), "D4: rest fast-forward is refused on foot")
+	_check(is_equal_approx(gs.sim_seconds, clock_before) and gs.forward_ammo_crates == 60, "D4: refused rest changes nothing")
+
+	# 4 h = 14400 clock s; at 15 clock s per sector s that is 960 sector s; one crate per 45 s -> 21 crates
+	gs.set_mode(gs.Mode.BUNK)
+	_check(sim.advance_rest(4.0), "D4: rest fast-forward is allowed at the Bunk")
+	_check(is_equal_approx(gs.sim_seconds - clock_before, 14400.0), "D4: 4 h of sleep advances the clock 14400 s")
+	_check(gs.forward_ammo_crates == 39, "D4/D11: 4 h of sleep burns 21 crates (60 -> 39)")
+
+	gs.set_mode(gs.Mode.HQ_ON_FOOT)
+	gs.sim_seconds = clock_before
+	gs.forward_ammo_crates = 12
+	sim.reset_vertical_slice_state()
+
+func _test_ai_units_face_their_direction_of_travel() -> void:
+	var gs: Node = root.get_node("GameState")
+	var sim: Node = root.get_node("SectorSim")
+	sim.reset_vertical_slice_state()
+
+	# Godot forward is -Z, so yaw 0 faces north, +90 deg faces west (-X), -90 deg faces east (+X)
+	_check(is_equal_approx(sim.yaw_from_direction(Vector3(-1.0, 0.0, 0.0)), PI * 0.5), "D15: west is yaw +90 deg")
+	_check(is_equal_approx(sim.yaw_from_direction(Vector3(1.0, 0.0, 0.0)), -PI * 0.5), "D15: east is yaw -90 deg")
+
+	gs.forward_ammo_crates = 12
+	sim.set_standing_logistics_order(true, 40)
+	var alpha: Dictionary = sim.get_entity("alpha_1_sl")
+	alpha["order"] = "FALLBACK"
+	alpha["order_target"] = Vector3(11.0, 0.9, -2.5)
+	for id in ["logi_truck_1", "alpha_1_sl"]:
+		var ent: Dictionary = sim.get_entity(id)
+		var from: Vector3 = ent["pos"]
+		sim.step_simulation(1.0)
+		var moved := ((ent["pos"] as Vector3) - from).normalized()
+		var facing := Basis(Vector3.UP, float(ent["yaw_rad"])) * Vector3.FORWARD
+		_check(moved.length() > 0.9 and facing.dot(moved) > 0.999, "D3: %s faces the way it is moving" % id)
+
+	sim.reset_vertical_slice_state()
+
+func _test_boom_synth_applies_event_lowpass() -> void:
+	var synth: Node = load("res://scripts/world/acoustic_visualizer.gd").new()
+
+	# A first-order low-pass passes a tone at its own cutoff at 1/sqrt(2) = 0.707 of full level (-3 dB)
+	synth._on_sound_arrived({"gain": 1.0, "lowpass_hz": 650.0})
+	var peak := 0.0
+	for i in range(4410):
+		var out: float = synth.filter_sample(sin(TAU * 650.0 * float(i) / 22050.0))
+		if i > 2205:
+			peak = maxf(peak, absf(out))
+	_check(absf(peak - 0.707) < 0.02, "D14: 650 Hz tone through a 650 Hz low-pass drops 3 dB")
+
+	# Sample-to-sample roughness tracks high-frequency hiss, which the dugout must remove
+	var rough := {}
+	for cutoff in [16000.0, 650.0]:
+		seed(1944)
+		synth._on_sound_arrived({"gain": 1.0, "lowpass_hz": cutoff})
+		synth._lowpass_state = 0.0
+		var total := 0.0
+		var previous := 0.0
+		for _i in range(4000):
+			var sample: float = synth.next_boom_sample()
+			total += absf(sample - previous)
+			previous = sample
+		rough[cutoff] = total
+	_check(float(rough[650.0]) < float(rough[16000.0]) * 0.25, "D14: occluded boom loses most of its high-frequency crack")
+
+	synth.free()

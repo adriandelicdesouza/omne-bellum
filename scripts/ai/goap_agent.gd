@@ -1,14 +1,13 @@
 class_name GoapAgent
 extends Node3D
 ## GOAP (Goal-Oriented Action Planner) for Omne Bellum AI units (D3, D10, D12, D19).
-## Syncs persistent state with SectorSim and exposes Active Goal, Plan Queue,
+## Mirrors its persistent SectorSim record (which owns movement) and exposes Active Goal, Plan Queue,
 ## World State, and Blocked Preconditions to the F3 GOAP Plan Inspector.
 
 @export var entity_id: String = ""
 @export var unit_name: String = "Alpha-1 Rifleman"
 @export var faction: String = "friendly"
 @export var role: String = "Rifleman"
-@export var move_speed: float = 2.6
 
 var world_state: Dictionary = {
 	"in_cover": true,
@@ -37,7 +36,10 @@ func _ready() -> void:
 			global_position = pos
 		else:
 			position = pos
-	order_target = pos
+		active_order = String(rec.get("order", active_order))
+		order_target = rec.get("order_target", pos)
+	else:
+		order_target = pos
 	_replan()
 
 func assign_order(new_order: String, target_pos: Vector3) -> void:
@@ -63,8 +65,11 @@ func _process(delta: float) -> void:
 		var rec: Dictionary = SectorSim.entities[entity_id]
 		var player_owned := String(rec.get("controller", "AI")) == "PLAYER"
 		visible = not player_owned
+		global_position = rec.get("pos", global_position)
+		rotation.y = float(rec.get("yaw_rad", rotation.y))
+		active_order = String(rec.get("order", active_order))
+		order_target = rec.get("order_target", order_target)
 		if player_owned:
-			global_position = rec.get("pos", global_position)
 			active_goal = "PlayerPossessed"
 			active_plan = ["DirectPlayerControl"]
 			blocked_preconditions = []
@@ -77,35 +82,19 @@ func _process(delta: float) -> void:
 			blocked_preconditions = ["handoff_grace_expired"]
 			return
 
-		world_state["under_suppression"] = float(rec.get("suppression", 0.0)) >= 0.35
+		world_state["under_suppression"] = float(rec.get("suppression", 0.0)) >= SectorSim.SUPPRESSED_THRESHOLD
 
 	var scaled_delta := delta * GameState.time_speed
 	if scaled_delta <= 0.0:
 		return
 
-	# Check for unexcavated trench blueprint if friendly & holding/excavating
 	if faction == "friendly":
-		var bp := SectorSim.get_active_unexcavated_trench()
-		world_state["unexcavated_trench"] = not bp.is_empty()
-		if not bp.is_empty() and active_order in ["HOLD", "EXCAVATE"]:
-			var c: Vector3 = bp["center"]
-			var z_offset := -2.2 if entity_id == "alpha_1_sl" else 2.2
-			order_target = Vector3(c.x - 1.0, global_position.y, c.z + z_offset)
+		world_state["unexcavated_trench"] = not SectorSim.get_active_unexcavated_trench().is_empty()
 
-	var to_target := order_target - global_position
-	to_target.y = 0.0
-	var dist := to_target.length()
-	if dist > 0.35 and not world_state["under_suppression"]:
-		var step := minf(dist, move_speed * scaled_delta)
-		var dir := to_target / dist
-		global_position += dir * step
-		rotation.y = atan2(dir.x, -dir.z)
+	if get_distance_to_order() > SectorSim.ORDER_ARRIVE_RADIUS_M and not world_state["under_suppression"]:
 		world_state["in_cover"] = false
 	elif not world_state["in_cover"] and active_order != "ADVANCE":
 		world_state["in_cover"] = true
-
-	if has_rec:
-		SectorSim.sync_entity_transform(entity_id, global_position, rotation.y)
 
 	_think_timer -= scaled_delta
 	if _think_timer <= 0.0:
@@ -133,7 +122,7 @@ func _replan() -> void:
 	elif faction == "friendly" and world_state.get("unexcavated_trench", false) and active_order in ["HOLD", "EXCAVATE"]:
 		active_goal = "ExcavatePosition"
 		active_plan = ["MoveToBlueprint", "DigTrenchSpline", "ReinforceTimber"] if dist > 1.5 else ["DigTrenchSpline", "ReinforceTimber"]
-	elif dist > 0.35:
+	elif dist > SectorSim.ORDER_ARRIVE_RADIUS_M:
 		active_goal = "ExecuteOrder:" + active_order
 		active_plan = ["MoveToWaypoint", "FormPerimeter", "ReportIn"]
 	else:
