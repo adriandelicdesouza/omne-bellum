@@ -13,11 +13,22 @@ const LOOKS: Dictionary = {
 	Level.HIGH: {"msaa": Viewport.MSAA_4X, "fxaa": false, "scale": 1.0, "ssao": true, "grass": 1.0, "plants_m": 420.0, "shadow_map": 4096, "shadow_m": 170.0, "splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS}
 }
 
+const BUILT_IN: Array[String] = ["Adreno", "UHD Graphics", "HD Graphics", "Iris", "Radeon(TM) Graphics", "Radeon Graphics", "Vega 8", "Mali"]
+const NAMES: Dictionary = {Level.LOW: "low", Level.MEDIUM: "medium", Level.HIGH: "high"}
+
 static func level() -> Level:
 	var chosen := int(UserSettings.values["detail"])
-	return for_adapter(RenderingServer.get_video_adapter_type()) if chosen == Level.AUTO else chosen as Level
+	return suggested() if chosen == Level.AUTO else chosen as Level
 
-static func for_adapter(kind: RenderingDevice.DeviceType) -> Level:
+static func suggested() -> Level:
+	return for_adapter(RenderingServer.get_video_adapter_type(), RenderingServer.get_video_adapter_name())
+
+## The driver does not always say that a chip is built in (Direct3D 12 on a Snapdragon X seems not to),
+## so names that only built-in graphics carry count too.
+static func for_adapter(kind: RenderingDevice.DeviceType, called: String = "") -> Level:
+	for part in BUILT_IN:
+		if called.containsn(part):
+			return Level.MEDIUM
 	match kind:
 		RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
 			return Level.MEDIUM

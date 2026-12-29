@@ -159,6 +159,7 @@ func _test_long_lists(t: SceneTree) -> void:
 func _test_picture_detail(t: SceneTree) -> void:
 	var kept: float = UserSettings.values["detail"]
 	t.check(PictureDetail.for_adapter(RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU) == PictureDetail.Level.MEDIUM and PictureDetail.for_adapter(RenderingDevice.DEVICE_TYPE_DISCRETE_GPU) == PictureDetail.Level.HIGH, "built-in graphics start on a lighter picture than a graphics card")
+	t.check(PictureDetail.for_adapter(RenderingDevice.DEVICE_TYPE_OTHER, "Qualcomm(R) Adreno(TM) X1-85 GPU") == PictureDetail.Level.MEDIUM and PictureDetail.for_adapter(RenderingDevice.DEVICE_TYPE_DISCRETE_GPU, "NVIDIA GeForce RTX 3060") == PictureDetail.Level.HIGH, "also when only its name gives it away")
 	UserSettings.values["detail"] = float(PictureDetail.Level.LOW)
 	PictureDetail.apply(t.root)
 	t.check(t.root.msaa_3d == Viewport.MSAA_DISABLED and t.root.scaling_3d_scale < 1.0, "a picked level reaches the picture")

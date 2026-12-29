@@ -227,7 +227,7 @@ func _settings_page() -> void:
 		["invert", "Mouse up looks down", ON_OFF],
 		["fov", "Field of view", UserSettings.STEPS["fov"].map(func(v: float) -> Array: return [v, "%.0f°" % v])],
 		["fullscreen", "Full screen", ON_OFF], ["shake", "Camera shake from blasts", ON_OFF],
-		["detail", "Picture detail", [[0.0, "Chosen for this PC"], [1.0, "Low, for a smoother picture"], [2.0, "Medium"], [3.0, "High"]]],
+		["detail", "Picture detail", [[0.0, "Chosen for this PC (%s)" % PictureDetail.NAMES[PictureDetail.suggested()]], [1.0, "Low, for a smoother picture"], [2.0, "Medium"], [3.0, "High"]]],
 		["guide", "Notes for a first campaign", ON_OFF]
 	]
 	for row in rows:
