@@ -1,0 +1,249 @@
+[gd_scene load_steps=20 format=3 uid="uid://omne_bellum_main"]
+
+[ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
+[ext_resource type="Script" path="res://scripts/hq/interactable_station.gd" id="2_station"]
+[ext_resource type="Script" path="res://scripts/ui/diegetic_hud.gd" id="3_hud"]
+[ext_resource type="Script" path="res://scripts/ai/goap_agent.gd" id="4_goap"]
+[ext_resource type="Script" path="res://scripts/world/day_night_cycle.gd" id="5_sun"]
+[ext_resource type="Script" path="res://scripts/world/acoustic_visualizer.gd" id="6_audio"]
+
+[sub_resource type="Environment" id="Environment_autumn"]
+background_mode = 1
+background_color = Color(0.28, 0.31, 0.34, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.45, 0.48, 0.52, 1)
+ambient_light_energy = 0.55
+fog_enabled = true
+fog_light_color = Color(0.32, 0.35, 0.37, 1)
+fog_density = 0.008
+
+[sub_resource type="StandardMaterial3D" id="Mat_mud"]
+albedo_color = Color(0.26, 0.25, 0.19, 1)
+roughness = 0.92
+
+[sub_resource type="StandardMaterial3D" id="Mat_timber"]
+albedo_color = Color(0.24, 0.18, 0.12, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_map"]
+albedo_color = Color(0.62, 0.58, 0.46, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_olive"]
+albedo_color = Color(0.25, 0.30, 0.20, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_enemy"]
+albedo_color = Color(0.33, 0.29, 0.26, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_bunk"]
+albedo_color = Color(0.36, 0.32, 0.26, 1)
+roughness = 0.95
+
+[sub_resource type="BoxShape3D" id="Shape_ground"]
+size = Vector3(240, 1, 240)
+
+[sub_resource type="BoxShape3D" id="Shape_capsule_player"]
+size = Vector3(0.6, 1.8, 0.6)
+
+[sub_resource type="BoxShape3D" id="Shape_station"]
+size = Vector3(1.8, 1.1, 1.1)
+
+[sub_resource type="BoxShape3D" id="Shape_wall_long"]
+size = Vector3(10, 3.2, 0.4)
+
+[sub_resource type="BoxShape3D" id="Shape_wall_short"]
+size = Vector3(0.4, 3.2, 8)
+
+[sub_resource type="BoxShape3D" id="Shape_roof"]
+size = Vector3(10.6, 0.4, 8.6)
+
+[sub_resource type="CapsuleMesh" id="Mesh_soldier"]
+radius = 0.28
+height = 1.75
+
+[node name="Main" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_autumn")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866, -0.353, 0.353, 0, 0.707, 0.707, -0.5, -0.612, 0.612, 0, 20, 0)
+shadow_enabled = true
+script = ExtResource("5_sun")
+
+[node name="AcousticVisualizer" type="Node" parent="."]
+script = ExtResource("6_audio")
+
+[node name="Ground" type="StaticBody3D" parent="."]
+
+[node name="Mesh" type="CSGBox3D" parent="Ground"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+size = Vector3(240, 1, 240)
+material = SubResource("Mat_mud")
+
+[node name="Collision" type="CollisionShape3D" parent="Ground"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+shape = SubResource("Shape_ground")
+
+[node name="HQ_Dugout" type="Node3D" parent="."]
+
+[node name="WallNorth" type="StaticBody3D" parent="HQ_Dugout"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, -4)
+
+[node name="Box" type="CSGBox3D" parent="HQ_Dugout/WallNorth"]
+size = Vector3(10, 3.2, 0.4)
+material = SubResource("Mat_timber")
+
+[node name="Col" type="CollisionShape3D" parent="HQ_Dugout/WallNorth"]
+shape = SubResource("Shape_wall_long")
+
+[node name="WallSouth" type="StaticBody3D" parent="HQ_Dugout"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 4)
+
+[node name="Box" type="CSGBox3D" parent="HQ_Dugout/WallSouth"]
+size = Vector3(10, 3.2, 0.4)
+material = SubResource("Mat_timber")
+
+[node name="Col" type="CollisionShape3D" parent="HQ_Dugout/WallSouth"]
+shape = SubResource("Shape_wall_long")
+
+[node name="WallWest" type="StaticBody3D" parent="HQ_Dugout"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 1.6, 0)
+
+[node name="Box" type="CSGBox3D" parent="HQ_Dugout/WallWest"]
+size = Vector3(0.4, 3.2, 8)
+material = SubResource("Mat_timber")
+
+[node name="Col" type="CollisionShape3D" parent="HQ_Dugout/WallWest"]
+shape = SubResource("Shape_wall_short")
+
+[node name="Roof" type="StaticBody3D" parent="HQ_Dugout"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.3, 0)
+
+[node name="Box" type="CSGBox3D" parent="HQ_Dugout/Roof"]
+size = Vector3(10.6, 0.4, 8.6)
+material = SubResource("Mat_timber")
+
+[node name="Col" type="CollisionShape3D" parent="HQ_Dugout/Roof"]
+shape = SubResource("Shape_roof")
+
+[node name="MapTable" type="StaticBody3D" parent="HQ_Dugout"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.55, -1.2)
+script = ExtResource("2_station")
+station_label = "Operations Map Table"
+target_mode = 1
+
+[node name="Base" type="CSGBox3D" parent="HQ_Dugout/MapTable"]
+size = Vector3(1.8, 0.9, 1.1)
+material = SubResource("Mat_timber")
+
+[node name="MapTop" type="CSGBox3D" parent="HQ_Dugout/MapTable"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.47, 0)
+size = Vector3(1.65, 0.05, 0.95)
+material = SubResource("Mat_map")
+
+[node name="Col" type="CollisionShape3D" parent="HQ_Dugout/MapTable"]
+shape = SubResource("Shape_station")
+
+[node name="RadioDesk" type="StaticBody3D" parent="HQ_Dugout"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.4, 0.55, -1.2)
+script = ExtResource("2_station")
+station_label = "Field Phone / Radio Desk"
+target_mode = 2
+
+[node name="Desk" type="CSGBox3D" parent="HQ_Dugout/RadioDesk"]
+size = Vector3(1.6, 0.9, 1.0)
+material = SubResource("Mat_olive")
+
+[node name="Col" type="CollisionShape3D" parent="HQ_Dugout/RadioDesk"]
+shape = SubResource("Shape_station")
+
+[node name="Bunk" type="StaticBody3D" parent="HQ_Dugout"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.4, 0.45, 2.2)
+script = ExtResource("2_station")
+station_label = "Commander's Bunk"
+target_mode = 3
+
+[node name="Cot" type="CSGBox3D" parent="HQ_Dugout/Bunk"]
+size = Vector3(2.0, 0.65, 0.95)
+material = SubResource("Mat_bunk")
+
+[node name="Col" type="CollisionShape3D" parent="HQ_Dugout/Bunk"]
+shape = SubResource("Shape_station")
+
+[node name="ExteriorYard" type="Node3D" parent="."]
+
+[node name="LogiTruck" type="CSGBox3D" parent="ExteriorYard"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 1.1, -6)
+size = Vector3(5.6, 2.2, 2.3)
+material = SubResource("Mat_olive")
+
+[node name="FieldArtillery105mm" type="CSGBox3D" parent="ExteriorYard"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 20, 0.85, 8)
+size = Vector3(3.4, 1.5, 1.6)
+material = SubResource("Mat_olive")
+
+[node name="RidgeTrenchBerms" type="CSGBox3D" parent="ExteriorYard"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 46, 0.75, 0)
+size = Vector3(3.2, 1.5, 36)
+material = SubResource("Mat_mud")
+
+[node name="FriendlySquadAlpha" type="Node3D" parent="ExteriorYard"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 43, 0.9, -4)
+script = ExtResource("4_goap")
+unit_name = "Alpha-1 SL"
+faction = "friendly"
+role = "Squad Leader"
+
+[node name="Body" type="MeshInstance3D" parent="ExteriorYard/FriendlySquadAlpha"]
+mesh = SubResource("Mesh_soldier")
+surface_material_override/0 = SubResource("Mat_olive")
+
+[node name="FriendlyGunner" type="Node3D" parent="ExteriorYard"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 43, 0.9, 3)
+script = ExtResource("4_goap")
+unit_name = "Alpha-2 MG"
+faction = "friendly"
+role = "Machine Gunner"
+
+[node name="Body" type="MeshInstance3D" parent="ExteriorYard/FriendlyGunner"]
+mesh = SubResource("Mesh_soldier")
+surface_material_override/0 = SubResource("Mat_olive")
+
+[node name="EnemySquadEast" type="Node3D" parent="ExteriorYard"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 88, 0.9, 2)
+script = ExtResource("4_goap")
+unit_name = "East-1 Scout"
+faction = "enemy"
+role = "Rifleman"
+
+[node name="Body" type="MeshInstance3D" parent="ExteriorYard/EnemySquadEast"]
+mesh = SubResource("Mesh_soldier")
+surface_material_override/0 = SubResource("Mat_enemy")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 1.0, 1.6)
+script = ExtResource("1_player")
+
+[node name="Collision" type="CollisionShape3D" parent="Player"]
+shape = SubResource("Shape_capsule_player")
+
+[node name="Head" type="Node3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)
+
+[node name="FPCamera" type="Camera3D" parent="Player/Head"]
+current = true
+fov = 74.0
+
+[node name="InteractRay" type="RayCast3D" parent="Player/Head/FPCamera"]
+target_position = Vector3(0, 0, -3.2)
+
+[node name="TPCamera" type="Camera3D" parent="Player/Head"]
+transform = Transform3D(1, 0, 0, 0, 0.94, 0.34, 0, -0.34, 0.94, 0.65, 0.9, 3.2)
+fov = 70.0
+
+[node name="DiegeticHUD" type="CanvasLayer" parent="."]
+script = ExtResource("3_hud")
+player_path = NodePath("../Player")

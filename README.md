@@ -34,3 +34,9 @@ cd D:\developing
 git clone https://github.com/adriandelicdesouza/omne-bellum.git
 cd omne-bellum
 ```
+Open `project.godot` in **Godot 4.3+** and press **Play**.
+
+### Current Controls (Vertical Slice Skeleton)
+- `WASD` Move · `Q`/`E` Lean · `C` Crouch · `Z` Prone
+- `F` Interact with HQ Station (**Map Table**, **Radio Desk**, **Bunk**) · `Esc` Step Away
+- `V` Toggle 1st / 3rd Person · `T` Check Pocket Watch & Acoustics · `F3` GOAP Plan Inspector
