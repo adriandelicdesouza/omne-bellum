@@ -48,7 +48,11 @@ static func front(id: String) -> String:
 	if id == th.active_id:
 		return "%s, %s: headquarters is here" % [rec["name"], FRONTS[int(rec["row"])]]
 	var snap: Dictionary = rec["state"]
-	return "%s, %s: %d of ours, about %d of theirs" % [rec["name"], FRONTS[int(rec["row"])], TacticalSim.fit_men(snap, "friendly").size(), int(snap["tier2"]["estimate"]["friendly"])]
+	return "%s, %s: %d of ours, %s" % [rec["name"], FRONTS[int(rec["row"])], TacticalSim.fit_men(snap, "friendly").size(), theirs(snap)]
+
+## What a front away from headquarters believes it is facing.
+static func theirs(snap: Dictionary) -> String:
+	return "about %d of theirs" % int(snap["tier2"]["estimate"]["friendly"]) if bool(snap["tier2"].get("met", true)) else "nobody knows how many of theirs"
 
 ## How far we are from their capital and they from ours.
 static func ground() -> String:

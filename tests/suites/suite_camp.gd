@@ -4,6 +4,8 @@ extends RefCounted
 
 const PATH: String = "user://test_base/campaign.sqlite"
 
+const KIT: Dictionary = {"Machine Gunner": 1, "Medic": 1} # what these tests hand out
+
 var _sim: Node
 var _gs: Node
 
@@ -29,6 +31,12 @@ func run(t: SceneTree) -> void:
 	_test_enemy_grows(t)
 	_test_marches(t)
 	brains.enabled = true
+	_test_unknown_enemy(t)
+	_test_first_hands(t)
+	_test_first_trip(t)
+	_test_any_size(t)
+	_test_strain(t)
+	_test_asking(t)
 	_test_quiet_hours(t)
 	_test_enemy_plan(t)
 	_test_old_opening(t)
@@ -39,6 +47,19 @@ func run(t: SceneTree) -> void:
 func _open(quiet: float = 48.0) -> BaseSim:
 	_sim.start_campaign(5, "europe_farmland", {"opening": "outpost", "quiet_hours": quiet})
 	_gs.set_mode(_gs.Mode.MAP_TABLE)
+	for branch in ["line", "engineers", "supply"]: # what a player might make of his first thirteen men
+		_sim.base.found(branch, {"line": 6, "engineers": 4, "supply": 3}[branch], KIT if branch == "line" else {})
+	for man in Formations.waiting(_sim.entities): # and nobody left over
+		_sim.entities.erase(man["id"])
+	var alpha: Dictionary = _sim.squads["alpha"]
+	alpha["target"] = _sim.line_post("friendly", 0)
+	_sim.assign_slots(alpha)
+	for man in _sim.get_squad_members("alpha"):
+		man["pos"] = man["order_target"]
+	_sim.theatre.tally.erase("formations")
+	_gs.forward["small_arms"] += 1
+	_gs.forward["heavy"] += 1
+	_gs.forward["medical"] += 1
 	return _sim.base
 
 func _step(seconds: float, dt: float = 0.5) -> void:
@@ -62,14 +83,14 @@ func _men(n: int) -> void:
 
 func _test_opening(t: SceneTree) -> void:
 	var base := _open()
-	t.check(_sim.squad_ids("friendly").size() == 1 and _sim.count_fit("friendly") < 16, "docs/11: a new war opens with one rifle squad and a handful of others")
+	t.check(_sim.squad_ids("friendly").size() == 1 and _sim.count_fit("friendly") == 13, "docs/11: only the units the player formed are there")
 	t.check(base.trade("engineers").size() == 4 and base.trade("supply").size() == 3, "docs/11: four engineers and three carriers are there to start with")
 	t.check(Buildings.count(base.buildings, "depot") == 1 and base.buildings.size() == 1, "docs/11: one small dump, and nothing else is built")
 	t.check(_sim.supply.enabled and int(_sim.reserves["friendly"]) == 0, "docs/11: no reserve of ready men is handed out")
 	for id in _sim.theatre.contested_ids():
 		if id != _sim.theatre.active_id:
 			var snap: Dictionary = _sim.theatre.sectors[id]["state"]
-			t.check(TacticalSim.fit_men(snap, "friendly").size() == 6 and bool(snap["base"]["active"]), "docs/11: the front at %s starts as small" % id)
+			t.check(BaseSim.men_on_strength(snap["entities"]) in range(8, 33) and bool(snap["base"]["active"]), "docs/11: the front at %s starts as small" % id)
 	for kind in Buildings.KINDS:
 		t.check(not String(Buildings.KINDS[kind]["about"]).is_empty() and Buildings.crates_for(kind, 40.0) > 0 and Buildings.labour_for(kind, 40.0) > 0.0, "docs/11: %s costs materials and labour" % kind)
 	for group in Buildings.GROUPS:
@@ -99,14 +120,15 @@ func _test_construction(t: SceneTree) -> void:
 	var carried := false
 	var building := 0
 	var walked := 0.0
-	var man: Dictionary = base.trade("engineers")[0]
-	var last := BaseCrews.at(man)
+	var last: Array = base.trade("engineers").map(BaseCrews.at)
 	var ticks := 0
 	while not bool(b["built"]) and ticks < 1200:
 		ticks += 1
 		_step(0.5)
-		walked += BaseCrews.at(man).distance_to(last)
-		last = BaseCrews.at(man)
+		var now: Array = base.trade("engineers").map(BaseCrews.at)
+		for i in range(now.size()):
+			walked += (now[i] as Vector2).distance_to(last[i])
+		last = now
 		var at_work := 0
 		for m in _sim.entities.values():
 			carried = carried or (m["kind"] == "infantry" and m.get("carrying", "") == "construction")
@@ -135,6 +157,7 @@ func _test_lorry_brings_materials(t: SceneTree) -> void:
 	for b in base.buildings.values():
 		b["stock"]["construction"] = 0
 	_gs.forward["construction"] = 0
+	_gs.backline["construction"] = 12
 	_gs.forward["small_arms"] = 0 # the front is short too, and must not have the lorry to itself
 	var site := base.place("command", base.free_spot("command", Vector2(-40, 10)))
 	var errand := false
@@ -179,9 +202,9 @@ func _test_no_recruits(t: SceneTree) -> void:
 	t.check(base.recruit_problem().contains("bed"), "criterion 10: no beds, no recruits")
 	_stand("barracks")
 	t.check(base.recruit_problem().is_empty(), "criterion 6: a barracks makes room")
-	base.st["policy"] = "closed"
-	t.check(base.recruit_problem().contains("closed"), "docs/11: the player can close the camp")
-	base.st["policy"] = "open"
+	base.st["ask"] = 0
+	t.check(base.recruit_problem().contains("nobody"), "docs/11: the player can close the camp")
+	base.st["ask"] = BaseSim.ASK_ALL
 	_sim.theatre.manpower["friendly"] = 0.0
 	t.check(base.recruit_problem().contains("no more men"), "criterion 10: the country can run out of men")
 	_sim.theatre.manpower["friendly"] = 50.0
@@ -192,16 +215,17 @@ func _test_no_recruits(t: SceneTree) -> void:
 func _test_formations(t: SceneTree) -> void:
 	var base := _open()
 	base.st["auto_post"] = false
-	t.check(not base.found_problem("line").is_empty(), "criterion 5: no squad without men")
-	_men(26)
-	var ammo := base.store_total("small_arms")
-	var first := base.found("line")
-	t.check(not first.is_empty() and _sim.get_squad_members(first).size() == 6 and base.store_total("small_arms") == ammo - 1, "criterion 5: six waiting men and their kit make a squad")
+	t.check(not base.found_problem(6, KIT).is_empty(), "criterion 5: no squad without men")
+	_men(40)
+	_gs.forward["heavy"] += 6
+	_gs.forward["medical"] += 6
+	var guns := base.store_total("heavy")
+	var first := base.found("line", 6, KIT)
+	t.check(not first.is_empty() and _sim.get_squad_members(first).size() == 6 and base.store_total("heavy") == guns - 1, "criterion 5: six waiting men and their kit make a squad")
 	t.check(_sim.get_squad_members(first).any(func(m: Dictionary) -> bool: return m["role"] == "Squad Leader") and _sim.get_squad_members(first).any(func(m: Dictionary) -> bool: return m["role"] == "Machine Gunner"), "criterion 5: a new squad has a leader and a machine gunner")
-	t.check(base.found_problem("line").contains("command post"), "criterion 10: headquarters alone leads two squads")
 	_stand("command")
 	for _i in range(3):
-		t.check(not base.found("line").is_empty(), "criterion 1 and 12: more squads can be founded")
+		t.check(not base.found("line", 6, KIT).is_empty(), "criterion 1 and 12: more squads can be founded")
 	t.check(_sim.squad_ids("friendly").size() == 5, "criterion 1: the army is past the size it began with")
 	var names: Dictionary = {}
 	var all: Array = base.squad_names().filter(func(n: String) -> bool: return n != "Camp")
@@ -211,7 +235,7 @@ func _test_formations(t: SceneTree) -> void:
 	_sim.issue_squad_order(first, "ADVANCE", SectorLayout.MID_NORTH)
 	_step(40.0)
 	t.check(_sim.squads[first]["order"] == "ADVANCE", "criterion 5: a founded squad takes orders like any other")
-	var medics := base.found("medical")
+	var medics := base.found("medical", 3)
 	t.check(base.trade("medical").size() >= 2 and not _sim.squad_ids("friendly").has(medics), "criterion 5: a specialised team is founded, outside the line")
 	var man: Dictionary = _sim.get_squad_members(first)[3]
 	base.transfer(man["id"], "alpha")
@@ -236,7 +260,7 @@ func _test_platoons(t: SceneTree) -> void:
 	_men(14)
 	t.check(base.set_platoon("alpha", 1).contains("command post"), "docs/11: a platoon needs a command post")
 	_stand("command")
-	var second := base.found("line")
+	var second := base.found("line", 6, KIT)
 	base.set_platoon("alpha", 1)
 	base.set_platoon(second, 1)
 	t.check(base.platoon(1).size() == 2, "criterion 5: squads form a platoon")
@@ -250,13 +274,13 @@ func _test_functions(t: SceneTree) -> void:
 	t.check(not base.admit(), "criterion 6: without a hospital the wounded go to the rear")
 	_stand("hospital")
 	t.check(not base.admit(), "criterion 6: a hospital without medics treats nobody")
-	base.found("medical")
+	base.found("medical", 3)
 	t.check(base.admit(), "criterion 6: with medics it takes a man in")
 	var usual: float = _sim.comms_latency_sec()
 	_stand("signals")
 	t.check(_sim.comms_latency_sec() < usual, "criterion 6: a signals post shortens the way of an order")
 	_stand("workshop")
-	base.found("mechanics")
+	base.found("mechanics", 2)
 	_gs.forward["heavy"] = 0
 	var made := false
 	for _i in range(600):
@@ -322,8 +346,8 @@ func _test_saves(t: SceneTree) -> void:
 	var base := _open()
 	_men(12)
 	_stand("command")
-	base.found("line")
-	base.found("medical")
+	base.found("line", 6, KIT)
+	base.found("medical", 3)
 	base.place("barracks", base.free_spot("barracks", Vector2(-40, 10)))
 	_step(60.0)
 	var state := _plain(base.st)
@@ -376,7 +400,7 @@ func _test_moving_on(t: SceneTree) -> void:
 	_men(8)
 	_stand("barracks")
 	_stand("warehouse", Vector2(-100, 60))
-	base.found("line")
+	base.found("line", 6, KIT)
 	var th: TheatreSim = _sim.theatre
 	th.capture("c2r1", "friendly")
 	_sim.enter_sector("c3r1", _sim.leave_sector())
@@ -395,18 +419,18 @@ func _test_moving_on(t: SceneTree) -> void:
 func _test_enemy_grows(t: SceneTree) -> void:
 	_open(400.0)
 	var th: TheatreSim = _sim.theatre
-	var first: int = _sim.squad_ids("enemy").size()
+	var first: int = _sim.count_fit("enemy") + int(_sim.reserves["enemy"])
 	var pool: float = th.manpower["enemy"]
 	for _i in range(4000):
 		th.tick(1.0)
-	t.check(_sim.squad_ids("enemy").size() > first, "docs/11: the enemy builds up as well")
-	t.check(_sim.squad_ids("enemy").size() <= TheatreSim.ENEMY_MOST_SQUADS and _sim.count_fit("enemy") + int(_sim.reserves["enemy"]) <= int(th.enemy_camps[th.active_id]["beds"]) + 2, "docs/11: within his own beds (%d men)" % (_sim.count_fit("enemy") + int(_sim.reserves["enemy"])))
+	t.check(_sim.count_fit("enemy") + int(_sim.reserves["enemy"]) > first, "docs/11: the enemy builds up as well")
+	t.check(th._enemy_men(th.active_id) <= int(th.enemy_camps[th.active_id]["beds"]), "docs/11: within his own beds (%d men)" % th._enemy_men(th.active_id))
 	t.check(float(th.manpower["enemy"]) < pool + 80.0, "docs/11: and out of his own country's men")
 
 func _test_marches(t: SceneTree) -> void:
 	var base := _open()
 	_men(6)
-	var id := base.found("line")
+	var id := base.found("line", 6, KIT)
 	var th: TheatreSim = _sim.theatre
 	t.check(not th.send_squad(id, "c0r0").contains("two hours"), "docs/11: squads are sent to the front only")
 	t.check(th.send_squad(id, "c2r0").contains("two hours") and not _sim.squads.has(id), "docs/11: a squad can be sent to another front")
@@ -415,7 +439,6 @@ func _test_marches(t: SceneTree) -> void:
 	t.check(th.marches.is_empty() and th.sectors["c2r0"]["state"]["squads"].has(id), "docs/11: and gets there after a march")
 	t.check(not th.send_squad("alpha", "c2r0").contains("two hours"), "docs/11: the last squad can't be sent away")
 
-## The enemy commander leads as many squads as he has (docs/06).
 ## With every brain running, as in the real game.
 func _test_quiet_hours(t: SceneTree) -> void:
 	_open(2.0)
@@ -428,6 +451,7 @@ func _test_quiet_hours(t: SceneTree) -> void:
 	_step(260.0, 0.25)
 	t.check(_sim.squads.values().any(func(q: Dictionary) -> bool: return q["faction"] == "enemy" and q["order"] != "HOLD"), "docs/11: and the enemy comes once they are over")
 
+## The enemy commander leads as many squads as he has.
 func _test_enemy_plan(t: SceneTree) -> void:
 	_open(0.0)
 	for i in range(3):
@@ -440,7 +464,119 @@ func _test_enemy_plan(t: SceneTree) -> void:
 	for id in _sim.squad_ids("enemy"):
 		var to: Vector2 = _sim.get_pending_order(id).get("target", _sim.squads[id]["target"])
 		spots[to.snappedf(1.0)] = true
-	t.check(spots.size() == 5, "docs/11: and every squad has its own way in")
+	t.check(spots.size() == _sim.squad_ids("enemy").size(), "docs/11: and every squad has its own way in")
+
+## The player is given men, not units, and an enemy nobody can describe to him.
+func _test_unknown_enemy(t: SceneTree) -> void:
+	var makeup: Dictionary = {}
+	var where: Dictionary = {}
+	var tempers: Dictionary = {}
+	var starts: Array[float] = []
+	var empty_town := 0
+	for war in range(24):
+		_sim.start_campaign(100 + war, "europe_farmland", {"opening": "outpost", "tension": 3.0})
+		var sizes: Array[int] = []
+		for id in _sim.squad_ids("enemy"):
+			sizes.append(_sim.get_squad_members(id).size())
+			where[(_sim.squads[id]["home"] as Vector2).snappedf(40.0)] = true
+		empty_town += int(EnemyForce.homes_of(_sim.squads).all(func(p: Vector2) -> bool: return p.distance_to(SectorLayout.VILLAGE) > 60.0))
+		t.check(_sim.count_fit("enemy") > 0 and _sim.count_fit("enemy") <= 2 * Deployment.SEATS, "docs/11: in war %d he has no more men than his lorries carried (%s)" % [war, sizes])
+		makeup[str(sizes)] = true
+		tempers[_sim.enemy_plan["temper"]] = true
+		starts.append(_sim.quiet_until)
+	t.check(makeup.size() >= 12 and where.size() >= 15, "docs/11: no fixed enemy: %d different forces in 24 wars, in %d places" % [makeup.size(), where.size()])
+	t.check(empty_town >= 1 and empty_town <= 23, "docs/11: he may or may not hold the town (%d of 24 left it empty)" % empty_town)
+	t.check(tempers.size() == EnemyForce.TEMPERS.size() and starts.max() > starts.min() * 4.0, "docs/11: his temper and his first move differ from war to war")
+	t.check(_sim.base.formations().is_empty() and Formations.waiting(_sim.entities).size() == Deployment.men(Deployment.USUAL), "docs/11: nobody has sorted our own men")
+	t.check(_sim.perceived_contacts.is_empty(), "D12: and nothing of the enemy is on the map")
+	for id in _sim.theatre.contested_ids():
+		if id != _sim.theatre.active_id:
+			t.check(WarWords.front(id).contains("nobody knows"), "D12: the other fronts can't say either until they have met him")
+	_sim.start_campaign(100, "europe_farmland", {"opening": "outpost", "tension": 3.0})
+	var again := str(EnemyForce.homes_of(_sim.squads))
+	_sim.start_campaign(100, "europe_farmland", {"opening": "outpost", "tension": 3.0})
+	t.check(str(EnemyForce.homes_of(_sim.squads)) == again, "the same seed gives the same war")
+
+## Men without a unit put up their first tents themselves, more slowly than engineers would.
+func _test_first_hands(t: SceneTree) -> void:
+	_sim.start_campaign(5, "europe_farmland", {"opening": "outpost", "quiet_hours": 48.0})
+	_gs.set_mode(_gs.Mode.MAP_TABLE)
+	var tent: Dictionary = _sim.base.place("tent", _sim.base.free_spot("tent", Vector2(-45, 15)))
+	_step(420.0)
+	t.check(bool(tent["built"]), "docs/11: men in camp build before there are engineers (%d%%)" % int(float(tent["progress"]) * 100.0))
+
+func _war(lift: Dictionary) -> BaseSim:
+	_sim.start_campaign(5, "europe_farmland", {"opening": "outpost", "quiet_hours": 48.0, "lift": lift})
+	_gs.set_mode(_gs.Mode.MAP_TABLE)
+	_sim.base.st["auto_post"] = false
+	return _sim.base
+
+## What the player loads is what he has, down to nobody at all.
+func _test_first_trip(t: SceneTree) -> void:
+	for lift in [{"men": 3, "arms": 1}, {"materials": 4, "food": 2}, {}]:
+		var base := _war(lift)
+		var came := Deployment.stores(lift)
+		t.check(Formations.waiting(_sim.entities).size() == int(lift.get("men", 0)) * Deployment.SEATS and base.formations().is_empty(), "docs/11: the men who came are those on the lorries (%s)" % [lift])
+		t.check(base.materials() == came["construction"] and base.store_total("small_arms") == came["small_arms"] and base.store_total("rations") == came["rations"], "docs/11: so are the stores")
+		_step(30.0)
+
+## A unit is as large as the player says, from one man to everybody, and nothing calls it too small or too big.
+func _test_any_size(t: SceneTree) -> void:
+	var base := _war({"men": 3, "arms": 3, "food": 3})
+	var made: Array[String] = []
+	for men in [1, 2, 11, 25]:
+		made.append(base.found("line", men))
+		t.check(not made[-1].is_empty() and _sim.get_squad_members(made[-1]).size() == men and Formations.full_strength(_sim.squads[made[-1]]) == men, "docs/11: a unit of %d can be formed" % men)
+	t.check(base.found_problem(10).contains("Only 9"), "docs/11: only the men who are there set the limit")
+	var guns := func(id: String) -> int: return _sim.get_squad_members(id).filter(func(m: Dictionary) -> bool: return m["role"] == "Machine Gunner").size()
+	t.check(guns.call(made[2]) == 0, "docs/11: nobody has a machine gun that was not issued")
+	var heavy := base.store_total("heavy")
+	for _i in range(3):
+		t.check(base.issue_kit(made[2], "Machine Gunner", 1).is_empty(), "docs/11: the player issues them")
+	t.check(guns.call(made[2]) == 3 and base.store_total("heavy") == heavy - 3, "docs/11: a crate each")
+	base.issue_kit(made[2], "Machine Gunner", -1)
+	t.check(guns.call(made[2]) == 2 and base.store_total("heavy") == heavy - 2, "docs/11: and takes them back")
+	t.check(not base.issue_kit(made[0], "Medic", 1).is_empty(), "docs/11: a man alone has no hands free for more")
+	base.transfer(Formations.waiting(_sim.entities)[0]["id"], made[0])
+	t.check(_sim.get_squad_members(made[0]).size() == 2 and Formations.full_strength(_sim.squads[made[0]]) == 2, "docs/11: posting a man to a unit makes it larger")
+	base.transfer(_sim.get_squad_members(made[3])[5]["id"], made[1])
+	t.check(Formations.full_strength(_sim.squads[made[3]]) == 24 and Formations.full_strength(_sim.squads[made[1]]) == 3, "docs/11: moving him changes both")
+	base.set_strength(made[1], 6)
+	base.st["auto_post"] = true
+	_step(80.0)
+	t.check(_sim.get_squad_members(made[1]).size() == 6, "docs/11: camp fills a unit to the strength that was set")
+	for id in made:
+		_sim.issue_squad_order(id, "HOLD", SectorLayout.MID_NORTH + Vector2(-60.0, 0.0))
+	_step(60.0)
+	t.check(made.all(func(id: String) -> bool: return _sim.squads[id]["order"] == "HOLD" and int(_sim.squad_reports[id]["strength"]) == _sim.get_squad_members(id).size()), "docs/11: units of every size take orders and report")
+
+## More units than the posts can direct are allowed, and everybody waits longer for his orders.
+func _test_strain(t: SceneTree) -> void:
+	var base := _war({"men": 2, "food": 1})
+	for _i in range(base.command_reach()):
+		base.found("line", 2)
+	var usual: float = _sim.comms_latency_sec()
+	for _i in range(4):
+		t.check(not base.found("line", 2).is_empty(), "docs/11: nothing forbids another unit")
+	var strained: float = _sim.comms_latency_sec()
+	t.check(strained > usual * 1.5, "docs/11: but orders pile up (%.0f s, then %.0f s)" % [usual, strained])
+	_stand("command")
+	t.check(_sim.comms_latency_sec() < strained, "criterion 6: a command post takes some of it")
+	var posted := base.command_load()
+	for id in base.line_squads():
+		base.set_platoon(id, 1)
+	t.check(base.command_load() == 1 and posted == 6 and is_equal_approx(_sim.comms_latency_sec(), usual), "docs/11: so does putting them under one platoon, however many they are")
+
+## The player says how many he wants. Beds, food, rifles and the country say how many he gets.
+func _test_asking(t: SceneTree) -> void:
+	var base := _war({"men": 1, "food": 1, "arms": 1})
+	_stand("barracks")
+	base.st["ask"] = 20
+	_step(300.0, 1.0)
+	t.check(BaseSim.men_on_strength(_sim.entities) + base.on_the_road() == 20 and base.recruit_problem().contains("20"), "docs/11: he gets the men he asked for and no more (%d)" % (BaseSim.men_on_strength(_sim.entities) + base.on_the_road()))
+	t.check(BaseSim.keepable(1, 9, 0, 20) == 4 and BaseSim.keepable(9, 0, 3, 20) == 3 and BaseSim.keepable(0, 9, 0, 20) == 0, "criterion 10: food and rifles limit how many can be kept")
+	base.restore({"active": true, "policy": "closed"})
+	t.check(int(base.st["ask"]) == 0 and not base.st.has("policy"), "D20: a camp closed in an older save stays closed")
 
 func _test_old_opening(t: SceneTree) -> void:
 	_sim.start_campaign(5)

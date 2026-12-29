@@ -223,7 +223,7 @@ func _rebuild() -> void:
 		SectorSim.issue_squad_order(_squad, "REST", SectorSim.REST_AREA)
 		_note = "%s will come back to headquarters and rest. Nobody holds their stretch meanwhile." % SectorSim.squads[_squad]["name"]
 		_rebuild(), off_line, not ours.is_empty() and not off_line)
-	_column.add_child(PaperKit.label("Crates: %d at the rear, %d forward." % [GameState.backline_ammo_crates, GameState.forward_ammo_crates], 13, PaperKit.RED if GameState.forward_ammo_crates < 5 else PaperKit.FADED))
+	_column.add_child(PaperKit.label("Crates: %d at the rear, %d forward." % [GameState.backline_ammo_crates, SectorSim.base.near_ammo()], 13, PaperKit.RED if SectorSim.base.near_ammo() < 5 else PaperKit.FADED))
 	if base.active:
 		_column.add_child(PaperKit.label(WarWords.camp(), 13, PaperKit.FADED))
 	else:

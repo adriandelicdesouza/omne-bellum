@@ -17,6 +17,11 @@ var probes_done: int = 0
 var _next_move: float = FIRST_PROBE_SEC
 var _next_mortar: float = 45.0
 var _accum: float = 0.0
+var temper: Dictionary = {} # one of EnemyForce.TEMPERS; empty in wars begun with two squads a side
+var _temper_name: String = ""
+var _scout: String = ""
+var _aim: Vector2 = Vector2.INF # where the attack is meant to end up
+var _bend: float = 0.0 # how far off the straight way it goes round
 
 ## The plan is stored with the sector, so it survives saves and moving headquarters. A sector that has
 ## been fought over for hours opens with the same breathing space as a new one.
@@ -29,9 +34,16 @@ func _init() -> void:
 	probes_done = plan.get("probes", 0)
 	_next_move = plan.get("next_move", now + FIRST_PROBE_SEC)
 	_next_mortar = plan.get("next_mortar", now + 45.0)
+	_temper_name = plan.get("temper", "")
+	temper = EnemyForce.TEMPERS.get(_temper_name, {})
+	_scout = plan.get("scout", "")
+	_aim = plan.get("aim", Vector2.INF)
+	_bend = plan.get("bend", 0.0)
 
 func _remember() -> void:
 	SectorSim.enemy_plan = {"phase": phase, "since": phase_since, "strength": assault_strength, "probes": probes_done, "next_move": _next_move, "next_mortar": _next_mortar}
+	if not temper.is_empty():
+		SectorSim.enemy_plan.merge({"temper": _temper_name, "scout": _scout, "aim": _aim, "bend": _bend})
 
 func tick(dt: float) -> void:
 	_accum += dt
@@ -49,6 +61,9 @@ func _decide() -> void:
 	_mortars()
 	var mine := SectorSim.squad_ids("enemy")
 	if mine.is_empty():
+		return
+	if not temper.is_empty():
+		_decide_freely(mine)
 		return
 	# Every figure below was set for two squads and grows with the army he has
 	var n := maxi(1, mine.size())
@@ -98,6 +113,105 @@ func _decide() -> void:
 			if now >= _next_move:
 				_enter(Phase.DEFEND)
 
+## An enemy drawn by lot. He knows the ground and his own men, and of us only what his men have reported.
+## What he does next depends on his temper and on chance, so no two wars go by the same timetable.
+func _decide_freely(mine: Array[String]) -> void:
+	var now := SectorSim.sector_time
+	var strength := 0
+	var full := 0
+	for id in mine:
+		strength += _strength(id)
+		full += _full(id)
+	var share := strength / maxf(1.0, float(full))
+	match phase:
+		Phase.DEFEND:
+			if now < _next_move or _threat_near(SectorLayout.VILLAGE, 110.0):
+				return
+			var short: bool = SectorSim.theatre != null and SectorSim.theatre.saves_men("enemy")
+			if share < (0.95 if short else 0.45):
+				_next_move = now + _pause(40.0)
+				return
+			if _dice().randf() < float(temper["shifts"]):
+				_shift(mine)
+			_scout = mine[_dice().randi() % mine.size()]
+			var ready := strength >= 6 and share * 6.0 >= float(temper["nerve"])
+			if ready and probes_done >= int(temper["feelers"]) and mine.size() > 1:
+				_plan_attack()
+				assault_strength = strength
+				_enter(Phase.ASSAULT)
+				_advance(mine, _stage(-1.0), _stage(1.0))
+				return
+			_enter(Phase.PROBE)
+			_order(_scout, "ADVANCE", _raid_spot() if _dice().randf() < float(temper["raids"]) and _strength(_scout) >= 4 else _look_spot())
+		Phase.PROBE:
+			var gone := not mine.has(_scout)
+			var hurt := gone or _strength(_scout) <= _full(_scout) / 2
+			if hurt or now - phase_since > 190.0:
+				probes_done += 1
+				if not gone:
+					_order(_scout, "FALLBACK", SectorSim.enemy_home(_scout, mine.find(_scout)))
+				_rest(_pause(130.0 if hurt else 80.0))
+		Phase.ASSAULT:
+			if share <= 0.4 or strength <= int(assault_strength * 0.5):
+				_pull_back(_pause(150.0))
+			elif now - phase_since > 95.0:
+				_advance(mine, _aim + Vector2(0.0, -30.0), _aim + Vector2(0.0, 30.0))
+				if now - phase_since > 300.0 and not _threat_near(_aim, 120.0):
+					_enter(Phase.EXPLOIT)
+				elif now - phase_since > 460.0:
+					_pull_back(_pause(120.0))
+		Phase.EXPLOIT:
+			if share <= 0.35:
+				_pull_back(_pause(180.0))
+			elif now - phase_since < 90.0:
+				_advance(mine, SectorLayout.FORWARD_DEPOT, SectorLayout.FORWARD_DEPOT + Vector2(0.0, 30.0))
+			else:
+				_advance(mine, SectorLayout.HQ + Vector2(18.0, -6.0), SectorLayout.HQ + Vector2(18.0, 14.0))
+		Phase.REGROUP:
+			if now >= _next_move:
+				_enter(Phase.DEFEND)
+
+func _dice() -> RandomNumberGenerator:
+	return SectorSim.infantry.rng
+
+func _pause(seconds: float) -> float:
+	return seconds * float(temper["pace"]) * _dice().randf_range(0.5, 1.8)
+
+## Somewhere out in front that he would like to know more about.
+func _look_spot() -> Vector2:
+	var near := [SectorLayout.MID_NORTH, SectorLayout.MID_SOUTH, SectorLayout.ALPHA_START, SectorLayout.BRAVO_START]
+	return (near[_dice().randi() % near.size()] as Vector2) + Vector2(_dice().randf_range(0.0, 50.0), _dice().randf_range(-110.0, 110.0))
+
+## Behind the place where a line would be, where the lorries go.
+func _raid_spot() -> Vector2:
+	return SectorLayout.FORWARD_DEPOT.lerp(SectorLayout.HQ, _dice().randf_range(0.0, 0.55)) + Vector2(0.0, _dice().randf_range(-60.0, 60.0))
+
+## He goes for where we were last seen in numbers. If nobody has seen us, he goes for the road.
+func _plan_attack() -> void:
+	var best := 0
+	_aim = SectorLayout.FORWARD_DEPOT + Vector2(20.0, 0.0)
+	for rep in SectorSim.enemy_perceived_contacts.values():
+		var at := Vector2(rep["reported_pos"].x, rep["reported_pos"].z)
+		var near := 0
+		for other in SectorSim.enemy_perceived_contacts.values():
+			near += int(at.distance_to(Vector2(other["reported_pos"].x, other["reported_pos"].z)) < 60.0)
+		if near > best:
+			best = near
+			_aim = at
+	_bend = _dice().randf_range(-130.0, 130.0)
+
+func _stage(side: float) -> Vector2:
+	return ((SectorLayout.MID_NORTH + SectorLayout.MID_SOUTH) * 0.5) + Vector2(30.0, _bend + 45.0 * side)
+
+## One group moves to another place, so an old sighting of it is worth less than it looks.
+func _shift(mine: Array[String]) -> void:
+	var id: String = mine[_dice().randi() % mine.size()]
+	SectorSim.squads[id]["home"] = EnemyForce.home(_dice(), EnemyForce.homes_of(SectorSim.squads))
+	_order(id, "HOLD", SectorSim.squads[id]["home"])
+
+func _full(squad_id: String) -> int:
+	return Formations.full_strength(SectorSim.squads[squad_id])
+
 func _enter(p: Phase) -> void:
 	phase = p
 	phase_since = SectorSim.sector_time
@@ -109,7 +223,7 @@ func _rest(seconds: float) -> void:
 func _pull_back(rest_sec: float) -> void:
 	var mine := SectorSim.squad_ids("enemy")
 	for i in range(mine.size()):
-		_order(mine[i], "FALLBACK", SectorSim.line_post("enemy", i))
+		_order(mine[i], "FALLBACK", SectorSim.enemy_home(mine[i], i))
 	_rest(rest_sec)
 
 ## Two columns, however many squads there are: the first two lead and the others follow outside them.
@@ -129,7 +243,7 @@ func _order_once(squad_id: String, order: String, target: Vector2) -> void:
 
 ## Strength from the squad's last delivered status report.
 func _strength(squad_id: String) -> int:
-	return int(SectorSim.squad_reports.get(squad_id, {}).get("strength", InfantrySim.SQUAD_SIZE))
+	return int(SectorSim.squad_reports.get(squad_id, {}).get("strength", _full(squad_id)))
 
 func _threat_near(p: Vector2, radius: float) -> bool:
 	for rep in SectorSim.enemy_perceived_contacts.values():
