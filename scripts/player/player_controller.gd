@@ -16,6 +16,9 @@ const STEP_UP_M: float = 0.38
 const BODY_RADIUS_M: float = 0.34
 const GUN_TRAVERSE_DEG_SEC: float = 9.0
 const GUN_RANGE_MPS: float = 40.0
+const GUN_DIAL_MIL_SEC: float = 60.0 # sight wheel on the manual steps; [Shift] turns it finely
+const GUN_ELEVATE_MIL_SEC: float = 18.0
+const FREELOOK_MAX_DEG: float = 95.0
 const MOUSE_SENS: float = 0.0022
 const EYE_HEIGHT: Array[float] = [0.75, 0.20, -0.52] # above the body centre: standing, crouched, prone
 const TRUCK_SEAT: Vector3 = Vector3(-0.45, 2.10, -0.36)
@@ -50,6 +53,7 @@ var _dig_sound: float = 0.0
 var _reload_pressed: bool = false
 
 func _ready() -> void:
+	PlayerInput.register()
 	_truck_view = get_node_or_null(truck_view_path) as Node3D
 	_gun_view = get_node_or_null(gun_view_path) as Node3D
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
@@ -177,7 +181,9 @@ func _infantry_input(event: InputEvent) -> void:
 func _look(relative: Vector2) -> void:
 	var sens := MOUSE_SENS * (lerpf(1.0, 0.55, weapon.aim) if _kind() == "infantry" else 1.0)
 	_pitch = clampf(_pitch - relative.y * sens, deg_to_rad(-82.0), deg_to_rad(82.0))
-	if _kind() == "infantry":
+	if _kind() == "infantry" and Input.is_action_pressed("freelook"):
+		_look_yaw = clampf(_look_yaw - relative.x * sens, deg_to_rad(-FREELOOK_MAX_DEG), deg_to_rad(FREELOOK_MAX_DEG))
+	elif _kind() == "infantry":
 		rotation.y -= relative.x * sens
 	else:
 		_look_yaw = clampf(_look_yaw - relative.x * sens, deg_to_rad(-120.0), deg_to_rad(120.0))
@@ -266,7 +272,7 @@ func get_interact_prompt() -> String:
 				return "[R] Unload at the Forward Depot"
 			return ""
 		"artillery":
-			return "[A/D] Traverse   [W/S] Range   [R] Load   [Space] Fire"
+			return "" # the keys are written on the firing card
 	var act: Dictionary = ent["activity"]
 	if not act.is_empty():
 		return {"bandage": "Bandaging…", "treat": "Treating the casualty…", "rearm": "Filling your pouches…"}.get(act["kind"], "")
@@ -387,7 +393,11 @@ func _process_infantry(delta: float, jolt: Vector3) -> void:
 	_eye = lerpf(_eye, EYE_HEIGHT[_stance], 1.0 - exp(-9.0 * delta))
 	var bob := sin(_step_phase * PI / 0.85) * 0.018 * clampf(_speed / 3.4, 0.0, 1.4) * (1.0 - 0.7 * weapon.aim)
 	head.position = Vector3(_lean * 0.38, _eye + bob, 0.0)
-	head.rotation = Vector3(_pitch + weapon.recoil_pitch, 0.0, -_lean * deg_to_rad(10.0)) + jolt
+	# Free look turns the head only; the body and the rifle keep facing the way he walks (D16)
+	var freelook := Input.is_action_pressed("freelook") and can_act()
+	if not freelook:
+		_look_yaw = lerpf(_look_yaw, 0.0, 1.0 - exp(-12.0 * delta))
+	head.rotation = Vector3(_pitch + weapon.recoil_pitch, _look_yaw, -_lean * deg_to_rad(10.0)) + jolt
 	var held := Vector2(0.0, Input.get_action_strength("move_back") - Input.get_action_strength("move_forward"))
 	var armed := can_act() and not _is_third_person and not GameState.is_inside_hq
 	weapon.visible = armed
@@ -398,7 +408,7 @@ func _process_infantry(delta: float, jolt: Vector3) -> void:
 		"reload": ready and _reload_pressed,
 		"sprinting": _is_sprinting(held) and _speed > 3.0,
 		"digging": bool(ent.get("digging", false)),
-		"menu": false,
+		"menu": freelook or absf(_look_yaw) > 0.12,
 		"speed": _speed,
 		"camera": fp_camera
 	})
@@ -422,7 +432,12 @@ func _process_gun(delta: float, jolt: Vector3) -> void:
 	if can_act():
 		var az_in := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 		var rng_in := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
-		if absf(az_in) > 0.01 or absf(rng_in) > 0.01:
+		if absf(az_in) < 0.01 and absf(rng_in) < 0.01:
+			pass
+		elif GameState.artillery_difficulty >= 2:
+			var fine := 0.12 if Input.is_action_pressed("sprint") else 1.0
+			SectorSim.adjust_gun_dials(az_in * GUN_DIAL_MIL_SEC * fine * delta, rng_in * GUN_ELEVATE_MIL_SEC * fine * delta)
+		else:
 			SectorSim.adjust_gun_aim(az_in * GUN_TRAVERSE_DEG_SEC * delta, rng_in * GUN_RANGE_MPS * delta, "gun_105mm_1")
 	_ride(_gun_view, GUN_SEAT, jolt)
 

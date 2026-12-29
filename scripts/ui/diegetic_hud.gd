@@ -26,8 +26,7 @@ var _card: PanelContainer
 var _card_box: VBoxContainer
 var _card_kind: String = ""
 var _menu: PanelContainer
-var _gun_card: PanelContainer
-var _gun_text: Label
+var _gun_card: GunCardView
 var _goap_panel: PanelContainer
 var _goap_text: Label
 var _black: ColorRect
@@ -93,9 +92,9 @@ func _build() -> void:
 	_watch = _paper(0.015, 0.33, 0.03, 0.03)
 	_watch_text = PaperKit.label("", 14)
 	_watch.add_child(_watch_text)
-	_gun_card = _paper(0.70, 0.985, 0.60, 0.60)
-	_gun_text = PaperKit.label("", 14)
-	_gun_card.add_child(_gun_text)
+	_gun_card = GunCardView.new()
+	add_child(_gun_card)
+	_gun_card.attach_sheets(self)
 
 	_menu = _paper(0.70, 0.985, 0.30, 0.30)
 	var list := VBoxContainer.new()
@@ -190,8 +189,33 @@ func _input(event: InputEvent) -> void:
 		if not used and event.is_action_pressed("exit_station"):
 			_close_menu()
 			used = true
+	elif _gun_card.visible:
+		used = _gun_input(event)
 	if used:
 		get_viewport().set_input_as_handled()
+
+## At the howitzer the number keys pick targets or charges, [Tab] the fire plan and [T] the help card.
+func _gun_input(event: InputEvent) -> bool:
+	if event.is_action_pressed("squad_orders"):
+		_gun_card.toggle_plan()
+		if not _gun_card.plan_open():
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return true
+	if event.is_action_pressed("check_watch") and GameState.artillery_difficulty >= 2:
+		_gun_card.toggle_help()
+		return true
+	if event.is_action_pressed("exit_station") and _gun_card.plan_open():
+		_gun_card.close_sheets()
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return true
+	if event is InputEventKey and event.pressed and not event.echo:
+		var code: int = event.keycode if event.keycode != 0 else event.physical_keycode
+		if code >= KEY_1 and code <= KEY_9:
+			var said := _gun_card.press_number(code - KEY_0)
+			if not said.is_empty():
+				_say(said)
+			return true
+	return false
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("check_watch"):
@@ -258,9 +282,7 @@ func _process(delta: float) -> void:
 	_watch.visible = _watch_timer > 0.0 and on_foot
 	if _watch.visible:
 		_watch_text.text = _pocket_check(ent)
-	_gun_card.visible = on_foot and ent["kind"] == "artillery"
-	if _gun_card.visible:
-		_gun_text.text = _firing_card(ent)
+	_gun_card.tick(delta, on_foot and ent["kind"] == "artillery")
 	_pain = maxf(0.0, _pain - delta * 0.7)
 	var hurt := 1.0 - clampf(float(ent.get("health", 100.0)) / 75.0, 0.0, 1.0)
 	_edge_material.set_shader_parameter("suppression", float(ent.get("suppression", 0.0)))
@@ -283,21 +305,6 @@ func _pocket_check(ent: Dictionary) -> String:
 			if not String(ent["squad"]).is_empty():
 				lines.append("%d men on their feet" % SectorSim.get_squad_members(ent["squad"]).size())
 			lines.append("Grid %s, facing %03.0f°" % [SectorLayout.grid_ref(Vector2(ent["pos"].x, ent["pos"].z)), fposmod(-rad_to_deg(float(ent["yaw_rad"])), 360.0)])
-	return "\n".join(lines)
-
-func _firing_card(ent: Dictionary) -> String:
-	var lines: PackedStringArray = [
-		"Firing card",
-		"Bearing %03.0f°   Range %.0f m" % [float(ent["azimuth_deg"]), float(ent["range_m"])],
-		"Breech %s   Shells %d" % ["loaded" if bool(ent["breech_loaded"]) else "empty", GameState.artillery_shell_crates],
-		""
-	]
-	# Targets come only from delivered reports (D12)
-	var sols := SectorSim.get_reported_fire_solutions("gun_105mm_1")
-	if sols.is_empty():
-		lines.append("No targets reported.")
-	for i in range(mini(4, sols.size())):
-		lines.append("%03.0f° / %.0f m  (%s)" % [sols[i]["azimuth_deg"], sols[i]["range_m"], String(sols[i]["reported_clock"]).get_slice("  ", 1)])
 	return "\n".join(lines)
 
 func _say(text: String) -> void:
@@ -424,7 +431,7 @@ func _show_controls() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 14)
-	for row in [["WASD", "Move"], ["Shift", "Sprint"], ["C / Z", "Crouch / prone"], ["Q / E", "Lean"], ["Left mouse", "Fire"], ["Right mouse", "Aim"], ["R", "Reload, load"], ["F", "Use, dig, treat"], ["B", "Bandage"], ["G", "Smoke"], ["Tab", "Squad orders"], ["T", "Watch and kit"], ["V", "Third person"], ["H", "Return to HQ"], ["F3", "AI plans"], ["Esc", "Step away"]]:
+	for row in [["WASD", "Move"], ["Shift", "Sprint"], ["C / Z", "Crouch / prone"], ["Q / E", "Lean"], ["Left mouse", "Fire"], ["Right mouse", "Aim"], ["R", "Reload, load"], ["F", "Use, dig, treat"], ["B", "Bandage"], ["G", "Smoke"], ["Tab", "Squad orders"], ["T", "Watch and kit"], ["V", "Third person"], ["H", "Return to HQ"], ["F3", "AI plans"], ["Esc", "Step away"], ["Alt", "Look around"]]:
 		var k := PaperKit.label(row[0], 14, PaperKit.RED)
 		k.autowrap_mode = TextServer.AUTOWRAP_OFF
 		grid.add_child(k)

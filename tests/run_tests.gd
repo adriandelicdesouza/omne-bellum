@@ -5,19 +5,45 @@ extends SceneTree
 ## D14 (speed-of-sound & occlusion), or D19 (GOAP planner/inspector) assertions.
 ## Soldiers' brains are switched off for the pure simulation tests, so each expected number can be
 ## worked out by hand; the AI tests switch them on for themselves.
+## Newer tests live in tests/suites/suite_<name>.gd. Everything runs by default; to run parts side by
+## side, name them after a double dash: `... --script res://tests/run_tests.gd -- base` or `-- gunnery`.
 
 var _failures: int = 0
 var _assertions: int = 0
 var _arrived_events: Array[Dictionary] = []
 
 var _ran: bool = false
+var _done: bool = false
 
 func _process(_delta: float) -> bool:
-	if _ran:
-		return true
-	_ran = true
+	if not _ran:
+		_ran = true
+		_run_all()
+	return _done
+
+func _run_all() -> void:
 	print("=== Omne Bellum Headless Invariant Suite ===")
 	root.get_node("AIDirector").enabled = false
+	var wanted := OS.get_cmdline_user_args()
+	if wanted.is_empty() or wanted.has("base"):
+		_run_base()
+	for file in DirAccess.get_files_at("res://tests/suites"):
+		if not file.ends_with(".gd") or not (wanted.is_empty() or wanted.has(file.trim_prefix("suite_").trim_suffix(".gd"))):
+			continue
+		var suite: Script = load("res://tests/suites/" + file)
+		check(suite != null and suite.can_instantiate(), "Test suite loads: " + file)
+		if suite != null and suite.can_instantiate():
+			root.get_node("AIDirector").enabled = false
+			await suite.new().run(self)
+	if _failures > 0:
+		push_error("FAILED: %d/%d assertions failed." % [_failures, _assertions])
+		quit(1)
+	else:
+		print("PASSED: %d/%d assertions green." % [_assertions, _assertions])
+		quit(0)
+	_done = true
+
+func _run_base() -> void:
 	_test_all_scripts_and_scenes_compile()
 	_test_ship_off_defaults()
 	_test_time_speed_contract()
@@ -52,16 +78,10 @@ func _process(_delta: float) -> bool:
 	_test_squads_fight_on_their_own()
 	_test_hq_sheets_and_pick_lists()
 
-	if _failures > 0:
-		push_error("FAILED: %d/%d assertions failed." % [_failures, _assertions])
-		quit(1)
-		return true
-
-	print("PASSED: %d/%d assertions green." % [_assertions, _assertions])
-	quit(0)
-	return true
-
 func _check(condition: bool, label: String) -> void:
+	check(condition, label)
+
+func check(condition: bool, label: String) -> void:
 	_assertions += 1
 	if not condition:
 		_failures += 1
@@ -305,7 +325,7 @@ func _test_artillery_ballistics_and_symmetric_intel() -> void:
 	sim.reset_vertical_slice_state()
 	gs.artillery_shell_crates = 5
 
-	# Gun at (28, 38): Azimuth 090° (due East +X), Range 360 m -> impact (388, 0, 38), TOF = 360 / 180 = 2.0 s
+	# Gun at (28, 38): Azimuth 090° (due East +X), Range 360 m -> impact (388, 0, 38), TOF = 360 / 198 = 1.8 s
 	var gun: Dictionary = sim.get_entity("gun_105mm_1")
 	gun["azimuth_deg"] = 90.0
 	gun["range_m"] = 360.0
@@ -316,7 +336,7 @@ func _test_artillery_ballistics_and_symmetric_intel() -> void:
 	_check(gs.artillery_shell_crates == 4, "D11: loading 105mm gun consumes 1 physical shell (5 -> 4)")
 	sim.fire_gun("gun_105mm_1")
 	sim.step_simulation(1.5)
-	_check(sim.craters.is_empty(), "D17: 105mm shell still in flight at 1.5 s (< 2.0 s TOF)")
+	_check(sim.craters.is_empty(), "D17: 105mm shell still in flight at 1.5 s (< 1.8 s TOF)")
 	sim.step_simulation(0.6)
 	_check(sim.craters.size() == 1, "D10/D17: persistent crater recorded after 2.1 s")
 	_check((sim.craters[0]["pos"] as Vector3).is_equal_approx(expected_impact), "D17: crater recorded at exact ballistic impact point")
@@ -414,13 +434,13 @@ func _test_splash_report_waits_for_comms_latency() -> void:
 	gs.artillery_shell_crates = 5
 	var before := _count_radio_containing(gs, "splash observed")
 
-	# Registration range 414 m / 180 m/s = 2.3 s of flight
+	# Registration range 414 m at charge 1: 414 / 198 = 2.09 s without air, about 1 % more with it = 2.11 s
 	sim.load_gun_shell()
 	sim.fire_gun()
-	sim.step_simulation(2.2)
-	_check(sim.craters.is_empty(), "D17: shell is still in the air at 2.2 s")
-	sim.step_simulation(0.2)
-	_check(sim.craters.size() == 1, "Setup: shell has landed at 2.4 s")
+	sim.step_simulation(2.05)
+	_check(sim.craters.is_empty(), "D17: shell is still in the air at 2.05 s")
+	sim.step_simulation(0.15)
+	_check(sim.craters.size() == 1, "Setup: shell has landed at 2.2 s")
 	_check(_count_radio_containing(gs, "splash observed") == before, "D12: splash is not reported at the moment of impact")
 	_check(sim.get_reported_crater_count() == 0, "D12: Map Table does not count an unreported crater")
 	sim.step_simulation(11.5)

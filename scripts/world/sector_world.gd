@@ -10,6 +10,7 @@ var vegetation: VegetationView
 var structures: StructuresView
 var soldiers: SoldiersView
 var fx: BattleFx
+var works: WorksView
 
 func _ready() -> void:
 	terrain_view = TerrainView.new()
@@ -23,6 +24,9 @@ func _ready() -> void:
 	structures.name = "Structures"
 	add_child(structures)
 	structures.build()
+	works = WorksView.new()
+	works.name = "Works"
+	add_child(works)
 	soldiers = SoldiersView.new()
 	soldiers.name = "Soldiers"
 	add_child(soldiers)

@@ -13,7 +13,11 @@ var _interior_occlusion: bool = true
 var _listener_position: Vector3 = Vector3.ZERO
 var _ambient_timer: float = 4.0
 
-func _process(delta: float) -> void:
+func _process(frame_delta: float) -> void:
+	# Sound travels on the simulation's clock, so it waits while the Map Table is paused (D4).
+	var delta := frame_delta * GameState.time_speed
+	if delta <= 0.0:
+		return
 	# Ambient distant frontline artillery/firefight rumble for vertical slice mood
 	_ambient_timer -= delta
 	if _ambient_timer <= 0.0:

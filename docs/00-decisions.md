@@ -126,6 +126,7 @@ All entries locked 2026-12-28.
 ## Answered questions
 
 - **O2. Terrain heightmap for spline trenching (Phase 1 M3).** Answered by Adrian on 2026-12-28: a **built-in chunked height grid in plain GDScript, with no terrain add-on**. The grid lives in `scripts/core/sector_terrain.gd`; trenches and craters are cut into it, and the 3D view, the soldiers and sight lines all read the same heights.
+- **O1. SQLite for campaign saves (Phase 2).** Answered by Adrian on 2026-12-28: a **small SQLite file reader and writer in plain GDScript, with no add-on**. Saves are ordinary `.sqlite` files that any SQLite tool can open. Each save rewrites the whole file, and the game runs no SQL queries. The code lives in `scripts/core/sqlite_file.gd`.
 
 ---
 
@@ -133,5 +134,4 @@ All entries locked 2026-12-28.
 
 Items below require a `needs-decision` issue and Adrian's answer before implementation begins:
 
-- **O1. SQLite Godot binding choice (Phase 2):** Which exact SQLite addon/GDExtension version (e.g. pinned `godot-sqlite` release vs. lightweight custom GDExtension/JSON-to-SQLite bridge) is approved for tracking in `addons/`?
 - **O3. External tool/runtime dependencies:** Zero third-party Godot `addons/` or Python packages outside Python 3.11+ stdlib are approved yet. Adding any new dependency requires a `needs-decision` issue recording license, size, and rationale.

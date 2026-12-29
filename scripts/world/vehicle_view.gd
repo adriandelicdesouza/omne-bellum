@@ -52,7 +52,7 @@ func _follow() -> void:
 	var yaw := _yaw
 	if entity_id == "gun_105mm_1":
 		yaw = -deg_to_rad(float(ent["azimuth_deg"]))
-		_barrel.rotation.x = deg_to_rad(lerpf(4.0, 38.0, clampf(float(ent["range_m"]) / SectorSim.GUN_MAX_RANGE_M, 0.0, 1.0)))
+		_barrel.rotation.x = deg_to_rad(float(ent["elevation_mil"]) / Ballistics.MILS_PER_DEG)
 		global_transform = Transform3D(Basis(Vector3.UP, yaw), p)
 		return
 	var n := SectorSim.terrain.normal_at(p.x, p.z, 1.6)

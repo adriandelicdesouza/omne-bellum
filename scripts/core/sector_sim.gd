@@ -60,6 +60,12 @@ const CONTACT_MEMORY_CLOCK_SEC: float = 3600.0 * 1.5
 const CAPTURE_SEC: float = 40.0
 const START_RESERVES: Dictionary = {"friendly": 10, "enemy": 12}
 const START_MORTAR_BOMBS: int = 36
+const ENEMY_START_CRATES: Vector2i = Vector2i(60, 12) # rear and forward, the same as the player's
+const ENEMY_CONVOY_SEC: float = 240.0 # assumption: round trip of the enemy's own supply lorry
+const ENEMY_CONVOY_CRATES: int = 10
+const GUN_SLEW_DEG_SEC: float = 9.0 # assumption: speed of a crew working the hand wheels
+const GUN_SLEW_RANGE_MPS: float = 60.0
+const CORRECTION_REACH_M: float = 250.0
 
 ## Persistent entity records keyed by stable EntityID (D10)
 var entities: Dictionary = {}
@@ -85,7 +91,12 @@ var craters: Array[Dictionary] = []
 var smokes: Array[Dictionary] = []
 var _inflight_shells: Array[Dictionary] = []
 var _fire_missions: Array[Dictionary] = []
+## Reported misses of the last shells, in metres long and right of the target, for the plotting board.
+var fall_of_shot: Array[Dictionary] = []
 var enemy_mortar_bombs: int = START_MORTAR_BOMBS
+var enemy_rear_crates: int = ENEMY_START_CRATES.x
+var enemy_forward_crates: int = ENEMY_START_CRATES.y
+var _enemy_convoy_accum: float = 0.0
 
 ## Symmetric fog-of-war (D12): each side knows only what its own men reported, after comms latency.
 var perceived_contacts: Dictionary = {}
@@ -126,7 +137,11 @@ func reset_vertical_slice_state() -> void:
 	smokes.clear()
 	_inflight_shells.clear()
 	_fire_missions.clear()
+	fall_of_shot.clear()
 	enemy_mortar_bombs = START_MORTAR_BOMBS
+	enemy_rear_crates = ENEMY_START_CRATES.x
+	enemy_forward_crates = ENEMY_START_CRATES.y
+	_enemy_convoy_accum = 0.0
 	_pending_intel.clear()
 	_pending_reports.clear()
 	_pending_orders.clear()
@@ -176,6 +191,8 @@ func reset_vertical_slice_state() -> void:
 		"handoff_grace_sec": 0.0,
 		"azimuth_deg": GUN_REGISTRATION_AZIMUTH_DEG,
 		"range_m": GUN_REGISTRATION_RANGE_M,
+		"elevation_mil": Ballistics.elevation_for(GUN_REGISTRATION_RANGE_M, 1),
+		"charge": 1,
 		"breech_loaded": false,
 		"shells_fired": 0
 	}
@@ -224,6 +241,7 @@ func step_simulation(scaled_delta: float) -> void:
 	_tick_acting_ai_commander(scaled_delta)
 	_tick_ai_logistics_truck(scaled_delta)
 	_tick_pending_orders(scaled_delta)
+	_tick_gun_crew(scaled_delta)
 	sim_stepped.emit(scaled_delta)
 	infantry.tick_orders_and_movement(scaled_delta)
 	_tick_trench_excavation(scaled_delta)
@@ -236,6 +254,7 @@ func step_simulation(scaled_delta: float) -> void:
 	infantry.tick_cover_and_spotting(scaled_delta)
 	infantry.tick_squads(scaled_delta)
 	_tick_requests_and_smoke(scaled_delta)
+	_tick_enemy_supply(scaled_delta)
 	_tick_frontline_attrition(scaled_delta)
 	_tick_objective(scaled_delta)
 
@@ -533,6 +552,10 @@ func _tick_pending_reports(scaled_delta: float) -> void:
 			squad_reports[rep["status"]["squad"]] = rep["status"]
 		else:
 			craters[int(rep["crater_index"])]["reported"] = true
+			if rep.has("miss"):
+				fall_of_shot.append(rep["miss"])
+				if fall_of_shot.size() > 6:
+					fall_of_shot.pop_front()
 			GameState.post_radio(rep["sender"], rep["text"], "FIRE", rep["grid"])
 	_pending_reports = still_waiting
 
@@ -606,7 +629,10 @@ func depot_distance(depot: Vector3, entity_id: String = "logi_truck_1") -> float
 ## One crate from a side's forward stock into a squad cache. The enemy runs on his own finite stock.
 func take_supply_crate(squad: Dictionary) -> bool:
 	if squad["faction"] == "enemy":
-		return true # assumption: enemy depot stock is outside the slice; his men still carry finite rounds
+		if enemy_forward_crates <= 0:
+			return false
+		enemy_forward_crates -= 1
+		return true
 	if GameState.forward_ammo_crates > 0:
 		GameState.forward_ammo_crates -= 1
 		squad["ammo_warned"] = false
@@ -711,8 +737,61 @@ func adjust_gun_aim(delta_azimuth_deg: float, delta_range_m: float, gun_id: Stri
 func _lay_gun(gun: Dictionary, azimuth_deg: float, range_m: float) -> void:
 	gun["azimuth_deg"] = fposmod(azimuth_deg, 360.0)
 	gun["range_m"] = clampf(range_m, GUN_MIN_RANGE_M, GUN_MAX_RANGE_M)
+	gun["elevation_mil"] = Ballistics.elevation_for(float(gun["range_m"]), int(gun.get("charge", 1)))
 	# Compass bearings run clockwise and Godot yaw runs counter-clockwise.
 	gun["yaw_rad"] = -deg_to_rad(float(gun["azimuth_deg"]))
+
+## Manual and full simulation steps (D17): the player turns the sight and elevation dials in mils.
+func adjust_gun_dials(delta_azimuth_mil: float, delta_elevation_mil: float, gun_id: String = "gun_105mm_1") -> void:
+	var gun: Dictionary = entities.get(gun_id, {})
+	if gun.is_empty():
+		return
+	gun["azimuth_deg"] = fposmod(float(gun["azimuth_deg"]) + delta_azimuth_mil / Ballistics.MILS_PER_DEG, 360.0)
+	gun["yaw_rad"] = -deg_to_rad(float(gun["azimuth_deg"]))
+	gun["elevation_mil"] = clampf(float(gun["elevation_mil"]) + delta_elevation_mil, Ballistics.MIN_ELEVATION_MIL, Ballistics.MAX_ELEVATION_MIL)
+	gun["target"] = Vector2.INF
+
+func set_gun_charge(charge: int, gun_id: String = "gun_105mm_1") -> String:
+	var gun: Dictionary = entities.get(gun_id, {})
+	if gun.is_empty():
+		return "Artillery piece unavailable."
+	if bool(gun["breech_loaded"]):
+		return "The charge is already in the breech."
+	gun["charge"] = clampi(charge, 1, Ballistics.CHARGE_MPS.size())
+	if not gun_is_manual(gun):
+		_lay_gun(gun, float(gun["azimuth_deg"]), float(gun["range_m"]))
+	return "Charge %d." % int(gun["charge"])
+
+## Only a player on the two harder steps has to do the crew's sums himself. The gun is the same gun.
+func gun_is_manual(gun: Dictionary) -> bool:
+	return gun.get("controller", "AI") == "PLAYER" and GameState.artillery_difficulty >= 2
+
+## Assisted step: pick a target and the crew turns the gun onto it at the speed of the hand wheels.
+func set_gun_target(target: Vector2, gun_id: String = "gun_105mm_1") -> String:
+	var gun: Dictionary = entities.get(gun_id, {})
+	if gun.is_empty():
+		return "Artillery piece unavailable."
+	var reach := target.distance_to(Vector2(gun["pos"].x, gun["pos"].z))
+	if reach < GUN_MIN_RANGE_M or reach > GUN_MAX_RANGE_M:
+		return "Target is outside 105mm range (%.0f m)." % reach
+	gun["target"] = target
+	return "Laying on %s, %.0f m." % [SectorLayout.grid_ref(target), reach]
+
+func gun_is_laying(gun_id: String = "gun_105mm_1") -> bool:
+	return entities.get(gun_id, {}).get("target", Vector2.INF) != Vector2.INF
+
+func _tick_gun_crew(scaled_delta: float) -> void:
+	for gun in entities.values():
+		if gun.get("kind") != "artillery" or gun.get("target", Vector2.INF) == Vector2.INF:
+			continue
+		var off: Vector2 = gun["target"] - Vector2(gun["pos"].x, gun["pos"].z)
+		var turn := wrapf(rad_to_deg(atan2(off.x, -off.y)) - float(gun["azimuth_deg"]), -180.0, 180.0)
+		var reach := off.length() - float(gun["range_m"])
+		var turned := clampf(turn, -GUN_SLEW_DEG_SEC * scaled_delta, GUN_SLEW_DEG_SEC * scaled_delta)
+		var moved := clampf(reach, -GUN_SLEW_RANGE_MPS * scaled_delta, GUN_SLEW_RANGE_MPS * scaled_delta)
+		_lay_gun(gun, float(gun["azimuth_deg"]) + turned, float(gun["range_m"]) + moved)
+		if is_equal_approx(turned, turn) and is_equal_approx(moved, reach):
+			gun["target"] = Vector2.INF
 
 ## Bearing and range from the gun to each *reported* contact, for the firing card (D12, D17).
 func get_reported_fire_solutions(gun_id: String = "gun_105mm_1") -> Array[Dictionary]:
@@ -728,7 +807,9 @@ func get_reported_fire_solutions(gun_id: String = "gun_105mm_1") -> Array[Dictio
 			"reported_clock": rep["reported_clock"],
 			"observed_sim_sec": rep["observed_sim_sec"],
 			"azimuth_deg": fposmod(rad_to_deg(atan2(offset.x, -offset.y)), 360.0),
-			"range_m": offset.length()
+			"range_m": offset.length(),
+			"pos": Vector2(target.x, target.z),
+			"height_m": terrain.base_height_at(target.x, target.z) - gun_pos.y # read off the map's contours
 		})
 	return out
 
@@ -803,12 +884,22 @@ func _launch(shell: Dictionary) -> void:
 
 func compute_gun_impact_point(gun_id: String = "gun_105mm_1") -> Vector3:
 	var gun: Dictionary = entities.get(gun_id, {})
+	if gun_is_manual(gun):
+		var at: Vector3 = _fly_gun(gun)["pos"]
+		return Vector3(at.x, 0.0, at.z)
 	var origin: Vector3 = gun.get("pos", Vector3.ZERO)
 	var az_rad := deg_to_rad(float(gun.get("azimuth_deg", GUN_REGISTRATION_AZIMUTH_DEG)))
 	var rng := float(gun.get("range_m", GUN_REGISTRATION_RANGE_M))
 	# Compass bearing: 0 deg = North (-Z), 90 deg = East (+X), 180 deg = South (+Z)
 	var dir := Vector3(sin(az_rad), 0.0, -cos(az_rad))
 	return Vector3(origin.x + dir.x * rng, 0.0, origin.z + dir.z * rng)
+
+## The player's own lay, flown over the real ground: it can clip the ridge, and at full simulation the
+## wind moves it. A crew has already allowed for ridge, height and wind before it calls "ready".
+func _fly_gun(gun: Dictionary) -> Dictionary:
+	var from: Vector3 = (gun["pos"] as Vector3) + Vector3(0.0, Ballistics.MUZZLE_HEIGHT_M, 0.0)
+	var wind := WeatherModel.wind(GameState.sim_seconds) if GameState.artillery_difficulty >= 3 else Vector2.ZERO
+	return Ballistics.fly(from, float(gun["azimuth_deg"]), float(gun["elevation_mil"]), int(gun.get("charge", 1)), wind, terrain.base_height_at)
 
 func load_gun_shell(gun_id: String = "gun_105mm_1") -> String:
 	if not entities.has(gun_id):
@@ -833,11 +924,19 @@ func fire_gun(gun_id: String = "gun_105mm_1") -> String:
 	gun["breech_loaded"] = false
 	gun["shells_fired"] = int(gun.get("shells_fired", 0)) + 1
 	var rng := float(gun.get("range_m", GUN_REGISTRATION_RANGE_M))
-	# assumption: low-charge 105mm howitzer horizontal time-of-flight ~180 m/s
-	var flight_sec := clampf(rng / 180.0, 1.1, 7.5)
+	var impact := compute_gun_impact_point(gun_id)
+	var flight_sec := 0.0
+	var aim := Vector2(impact.x, impact.z)
+	if gun_is_manual(gun):
+		flight_sec = float(_fly_gun(gun)["time"])
+		aim = gun.get("aim_point", Vector2.INF)
+	else:
+		flight_sec = Ballistics.flight_time(rng, int(gun.get("charge", 1)))
 	if not resting:
 		AudioAcoustics.queue_world_sound("105mm_muzzle", gun["pos"], 1.0)
-	_launch({"impact_pos": compute_gun_impact_point(gun_id), "flight_remaining": flight_sec, "faction": "friendly", "scale": 1.0, "kind": "105mm"})
+	_launch({"impact_pos": impact, "flight_remaining": flight_sec, "faction": "friendly", "scale": 1.0, "kind": "105mm", "aim": aim, "gun_pos": gun["pos"]})
+	if gun_is_manual(gun):
+		return "Shot out. %.0f mils, elevation %.0f, charge %d." % [float(gun["azimuth_deg"]) * Ballistics.MILS_PER_DEG, float(gun["elevation_mil"]), int(gun["charge"])]
 	return "Shot out. Bearing %03.0f°, range %.0f m, %.0f seconds to impact." % [float(gun["azimuth_deg"]), rng, flight_sec]
 
 func _tick_inflight_shells(scaled_delta: float) -> void:
@@ -902,11 +1001,48 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 				nearest = d
 				observer = ent
 	if not observer.is_empty():
-		_pending_reports.append({
+		var miss := _measure_miss(shell, at)
+		var report := {
 			"kind": "splash", "sender": observer["display_name"], "grid": SectorLayout.grid_ref(at),
-			"text": "105mm splash observed at %s (%.0fm E, %.0fm S)." % [SectorLayout.grid_ref(at), at.x, at.y],
+			"text": "105mm splash observed at %s. %s" % [SectorLayout.grid_ref(at), _correction_words(miss)],
 			"crater_index": craters.size() - 1, "deliver_in_sec": maxf(0.0, EraLoader.get_comms_latency_sec())
-		})
+		}
+		if not miss.is_empty():
+			report["miss"] = miss
+		_pending_reports.append(report)
+
+## How far a shell fell long and right of its target, along the line from the gun. The observer measures
+## from the nearest reported enemy, or from the point aimed at, never from an unseen man (D12).
+func _measure_miss(shell: Dictionary, at: Vector2) -> Dictionary:
+	var target: Vector2 = shell.get("aim", Vector2.INF)
+	var nearest := CORRECTION_REACH_M
+	for rep in perceived_contacts.values():
+		var p := Vector2(rep["reported_pos"].x, rep["reported_pos"].z)
+		if p.distance_to(at) < nearest:
+			nearest = p.distance_to(at)
+			target = p
+	if target == Vector2.INF or not shell.has("gun_pos"):
+		return {}
+	var gun_at := Vector2(shell["gun_pos"].x, shell["gun_pos"].z)
+	var line := (target - gun_at).normalized()
+	# assumption: an observer judges distance to the nearest 10 m
+	return {"long": snappedf((at - target).dot(line), 10.0), "right": snappedf((at - target).dot(Vector2(-line.y, line.x)), 10.0)}
+
+## The same in the words of a fire correction: a shell that fell short needs "add".
+func _correction_words(miss: Dictionary) -> String:
+	if miss.is_empty():
+		return "Nothing seen near it."
+	var add := -float(miss["long"])
+	var right := -float(miss["right"])
+	if absf(add) < 10.0 and absf(right) < 10.0:
+		return "On target. Fire for effect."
+	var words: PackedStringArray = []
+	if absf(add) >= 10.0:
+		words.append("%s %.0f" % ["Add" if add > 0.0 else "Drop", absf(add)])
+	if absf(right) >= 10.0:
+		words.append("%s %.0f" % ["right" if right > 0.0 else "left", absf(right)])
+	var said := ", ".join(words)
+	return said[0].to_upper() + said.substr(1) + "."
 
 # ------------------------------------------------------------------ announcements, requests, smoke
 
@@ -1132,12 +1268,23 @@ func _road_waypoint(p: Vector2, goal: Vector2) -> Vector2:
 		return goal
 	return SectorLayout.road_point(s + signf(s_goal - s) * 14.0)
 
+## The enemy lives on finite crates too: his lorry brings some forward while his rear stock lasts (D11).
+func _tick_enemy_supply(scaled_delta: float) -> void:
+	_enemy_convoy_accum += scaled_delta
+	if _enemy_convoy_accum < ENEMY_CONVOY_SEC:
+		return
+	_enemy_convoy_accum -= ENEMY_CONVOY_SEC
+	var load := mini(ENEMY_CONVOY_CRATES, enemy_rear_crates)
+	enemy_rear_crates -= load
+	enemy_forward_crates += load
+
 func _tick_frontline_attrition(scaled_delta: float) -> void:
 	# Ongoing skirmish ammo consumption scales cleanly during Map Table / Bunk fast-forward (D4, D11).
 	_attrition_accum_sec += scaled_delta
 	if _attrition_accum_sec < 45.0:
 		return
 	_attrition_accum_sec -= 45.0
+	enemy_forward_crates = maxi(0, enemy_forward_crates - 1)
 	if GameState.forward_ammo_crates > 0:
 		GameState.forward_ammo_crates -= 1
 		logistics_updated.emit()

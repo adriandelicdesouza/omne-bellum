@@ -60,15 +60,17 @@ You start in the dugout at 07:00. Take the village of Sainte-Aubière and hold i
 ### Controls
 | Key | On foot | Truck | Howitzer |
 | :--- | :--- | :--- | :--- |
-| `WASD` | Move | Drive | Traverse and range |
-| `Shift` / `C` / `Z` | Sprint / crouch / prone | | |
+| `WASD` | Move | Drive | Traverse and range, or the sights in mils on the manual steps |
+| `Shift` / `C` / `Z` | Sprint / crouch / prone | | `Shift`: turn the sights finely |
 | `Q` / `E` | Lean | | |
+| `Alt` | Look around without turning | | |
+| `1`–`9` | | | Pick a target, or a charge |
 | Left mouse or `Space` | Fire | | Fire |
 | Right mouse | Aim | | |
 | `R` | Reload | Load or unload crates at a depot | Load a shell |
 | `F` | Use, dig, treat a casualty, take ammunition | | |
 | `B` / `G` | Bandage / throw smoke | | |
-| `Tab` | Squad orders, when you are the squad leader | | |
+| `Tab` | Squad orders, when you are the squad leader | | Fire-plan map (assisted step) |
 | `V` | Third person | | |
 
 Everywhere: `T` watch and kit · `H` return to HQ · `1–9` pick from an open list · `Esc` step away · `F1` controls · `F3` AI plan inspector
