@@ -1,7 +1,7 @@
 shader_type spatial;
-// Grass that follows the camera: each tuft wraps around it, sits on the simulation's height grid and
+// Grass around the camera, in tiles that VegetationView lays: each tuft sits on the height grid and
 // disappears on roads, yards, trenches and craters.
-render_mode cull_disabled, diffuse_lambert_wrap, specular_disabled, shadows_disabled;
+render_mode world_vertex_coords, cull_disabled, diffuse_lambert_wrap, specular_disabled, shadows_disabled;
 
 uniform sampler2D height_tex : filter_linear, repeat_disable;
 uniform sampler2D surface_tex : filter_nearest, repeat_disable;
@@ -27,8 +27,8 @@ uniform int work_count = 0;
 varying vec3 tint;
 
 void vertex() {
-	vec2 base = MODEL_MATRIX[3].xz;
-	vec2 p = focus + mod(base - focus + patch_m * 0.5, patch_m) - patch_m * 0.5;
+	vec3 root = MODEL_MATRIX[3].xyz;
+	vec2 p = root.xz;
 	float h = textureLod(height_tex, ((p - world_min) / grid_m + 0.5) / grid_n, 0.0).r;
 	float s = texelFetch(surface_tex, ivec2((p - world_min) / 2.0), 0).r * 255.0;
 	float n_big = textureLod(noise_tex, p * 0.0041, 0.0).r;
@@ -45,12 +45,11 @@ void vertex() {
 	}
 	keep *= step(fract(n_fine * 7.3 + n_mid * 3.1), tufts);
 	float tall = (0.55 + 0.9 * n_mid) * keep * (1.0 + 0.5 * growth) * (1.0 - 0.45 * snow);
-	vec3 local = mat3(MODEL_MATRIX) * VERTEX * vec3(1.0, tall, 1.0) * (keep > 0.02 ? 1.0 : 0.0);
+	vec3 local = (VERTEX - root) * vec3(1.0, tall, 1.0) * (keep > 0.02 ? 1.0 : 0.0);
 	float t = TIME * (1.2 + wind) + p.x * 0.35 + p.y * 0.2;
 	local.xz += vec2(1.0, 0.5) * (sin(t) * 0.5 + 0.35) * wind * 0.32 * max(local.y, 0.0);
-	vec3 world = vec3(p.x, h - 0.02, p.y) + local;
-	VERTEX = (inverse(MODEL_MATRIX) * vec4(world, 1.0)).xyz;
-	NORMAL = normalize(inverse(mat3(MODEL_MATRIX)) * vec3(0.0, 1.0, 0.0));
+	VERTEX = vec3(p.x, h - 0.02, p.y) + local;
+	NORMAL = vec3(0.0, 1.0, 0.0);
 	vec3 green = mix(grass_dark, grass_light * 1.13, n_fine) * mix(vec3(1.0), vec3(0.72, 1.28, 0.80), growth);
 	vec3 straw = dry_light * 1.29;
 	tint = mix(green, straw, smoothstep(0.50, 0.66, n_big + (n_mid - 0.5) * 0.25 + dryness * 0.45 - growth * 0.10)) * mix(0.42, 1.05, UV.y);

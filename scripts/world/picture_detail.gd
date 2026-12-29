@@ -8,9 +8,9 @@ enum Level { AUTO, LOW, MEDIUM, HIGH }
 
 # assumption: levels are set by eye and by triangle count, to be tuned with more measurements
 const LOOKS: Dictionary = {
-	Level.LOW: {"msaa": Viewport.MSAA_DISABLED, "fxaa": true, "scale": 0.7, "ssao": false, "grass": 0.25, "shadow_map": 2048, "shadow_m": 80.0, "splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS},
-	Level.MEDIUM: {"msaa": Viewport.MSAA_2X, "fxaa": false, "scale": 0.85, "ssao": false, "grass": 0.5, "shadow_map": 2048, "shadow_m": 110.0, "splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS},
-	Level.HIGH: {"msaa": Viewport.MSAA_4X, "fxaa": false, "scale": 1.0, "ssao": true, "grass": 1.0, "shadow_map": 4096, "shadow_m": 170.0, "splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS}
+	Level.LOW: {"msaa": Viewport.MSAA_DISABLED, "fxaa": true, "scale": 0.7, "ssao": false, "grass": 0.25, "plants_m": 150.0, "shadow_map": 2048, "shadow_m": 80.0, "splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS},
+	Level.MEDIUM: {"msaa": Viewport.MSAA_2X, "fxaa": false, "scale": 0.85, "ssao": false, "grass": 0.5, "plants_m": 240.0, "shadow_map": 2048, "shadow_m": 110.0, "splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS},
+	Level.HIGH: {"msaa": Viewport.MSAA_4X, "fxaa": false, "scale": 1.0, "ssao": true, "grass": 1.0, "plants_m": 420.0, "shadow_map": 4096, "shadow_m": 170.0, "splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS}
 }
 
 static func level() -> Level:
