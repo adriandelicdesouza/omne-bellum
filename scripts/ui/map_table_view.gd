@@ -563,7 +563,7 @@ func _draw_map() -> void:
 	_map.draw_arc(goal, 62.0 * _px_per_m(), 0.0, TAU, 48, Color(PaperKit.RED, 0.75), 2.0, true)
 	_text(goal + Vector2(0, 62.0 * _px_per_m() + 16), SectorLayout.VILLAGE_NAME, 14, PaperKit.RED)
 	for place in SectorLayout.SITES:
-		if place["kind"] in ["farm", "village"] and place["pos"] != SectorLayout.VILLAGE:
+		if place["kind"] in ["farm", "village", "strongpoint"] and place["pos"] != SectorLayout.VILLAGE:
 			_text(_to_px(place["pos"]) + Vector2(0, 26), place["name"], 11, Color(PaperKit.INK, 0.7))
 	_draw_camp()
 	_draw_trenches()

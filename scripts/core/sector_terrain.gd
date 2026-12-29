@@ -31,6 +31,8 @@ static var GRID_N: int = 501 # points across the live sector, and cells of the o
 static var OBS_N: int = 1000
 
 var hedges: Array = []
+var walls: Array = [] # drawn as masonry: around lots and churchyards, each [from, to]
+var fields: Fields = null # how the open ground is parcelled, on a hexagon
 var trees: Array[Vector3] = [] # x, scale, z
 var _heights := PackedFloat32Array()
 var _obstacles := PackedByteArray()
@@ -312,6 +314,8 @@ func _build() -> void:
 		for place in SectorLayout.SITES:
 			if place["kind"] == "farm" or place["kind"] == "village":
 				_stamp_pad(place["pos"], 30.0, 75.0)
+			elif place["kind"] == "strongpoint":
+				_stamp_pad(place["pos"], 24.0, 60.0)
 	else:
 		_build_hills()
 	_stamp_pad(SectorLayout.VILLAGE, 40.0, 95.0)
@@ -323,6 +327,9 @@ func _build() -> void:
 	_stamp_road(SectorLayout.MAIN_ROAD, 4.0, -0.15, 9.0, true)
 	_stamp_pad(SectorLayout.HQ, 26.0, 46.0, 0.0)
 	_stamp_pad(SectorLayout.GUN_PIT, 9.0, 20.0)
+	for y in SectorLayout.YARDS:
+		if y["kind"] == "supply":
+			_stamp_rect(_surface, y["c"], y["s"], deg_to_rad(float(y["yaw"])), Surface.YARD)
 	for yard in [[SectorLayout.HQ, 15.0], [SectorLayout.GUN_PIT, 8.0], [SectorLayout.BACKLINE_DEPOT, 17.0], [SectorLayout.FORWARD_DEPOT, 11.0], [SectorLayout.TRUCK_YARD, 9.0]]:
 		_stamp_disc(_surface, yard[0], yard[1], Surface.YARD)
 	_stamp_buildings()
@@ -351,7 +358,7 @@ func _build_country() -> void:
 		for ix in range(n):
 			line[ix] = world.height(corner.x + (ix - 2) * COARSE_M + inset, z, among) - datum
 		lines[iz] = line
-	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(work, n))
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(work, n, -1, true))
 	var all := PackedFloat32Array()
 	for line in lines:
 		all.append_array(line)
@@ -526,6 +533,17 @@ func _stamp_disc(grid: PackedByteArray, center: Vector2, radius: float, value: i
 				if i >= 0:
 					grid[i] = value
 
+func _stamp_rect(grid: PackedByteArray, center: Vector2, size: Vector2, yaw: float, value: int) -> void:
+	var n := ceili(size.length() * 0.5 / OBS_M)
+	for ix in range(-n, n + 1):
+		for iz in range(-n, n + 1):
+			var off := Vector2(ix, iz) * OBS_M
+			var local := off.rotated(yaw)
+			if absf(local.x) <= size.x * 0.5 and absf(local.y) <= size.y * 0.5:
+				var i := _obs_index(center.x + off.x, center.y + off.y)
+				if i >= 0:
+					grid[i] = value
+
 func _stamp_buildings() -> void:
 	for b in SectorLayout.BUILDINGS:
 		var half: Vector2 = b["s"] * 0.5
@@ -553,6 +571,15 @@ func _stamp_woods() -> void:
 			var p := c + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * r
 			_add_tree(p, rng.randf_range(0.85, 1.35))
 		_stamp_disc(_obstacles, c, r * 0.9, Obstacle.WOOD)
+	for o in SectorLayout.ORCHARDS:
+		for ix in range(int(o[2])):
+			for iz in range(int(o[3])):
+				if rng.randf() < 0.9:
+					_add_tree((o[0] as Vector2) + (Vector2(ix, iz) * float(o[4])).rotated(o[1]), rng.randf_range(0.42, 0.55))
+	for lot in SectorLayout.LOTS: # and a few in people's gardens
+		if rng.randf() < 0.4:
+			var side: Vector2 = ((lot[1] as Vector2) - lot[0]).normalized().orthogonal()
+			_add_tree((lot[0] as Vector2).lerp(lot[1], rng.randf_range(0.35, 1.0)) + side * rng.randf_range(2.0, 7.0), rng.randf_range(0.4, 0.95))
 	if SectorLayout.ORCHARD.is_empty():
 		return
 	var o: Vector2 = SectorLayout.ORCHARD[0]
@@ -568,6 +595,9 @@ func _add_tree(p: Vector2, scale: float) -> void:
 func _stamp_hedges() -> void:
 	for pair in SectorLayout.FRONT_HEDGES:
 		hedges.append([pair[0], pair[1]])
+	if not SectorLayout.PARCELS.is_empty():
+		_stamp_parcels()
+		return
 	# Small irregular bocage fields everywhere else.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SectorLayout.HEDGE_SEED
@@ -591,11 +621,13 @@ func _stamp_hedges() -> void:
 				continue # open country
 			if not _in_front_area(a) and not _in_front_area(b) and not _in_front_area((a + b) * 0.5):
 				hedges.append([a, b])
-	var kind := Obstacle.WALL if SectorLayout.BOUNDARY == "wall" else Obstacle.HEDGE
-	for h in hedges:
+	_stamp_lines(hedges, Obstacle.WALL if SectorLayout.BOUNDARY == "wall" else Obstacle.HEDGE)
+
+func _stamp_lines(lines: Array, kind: int, step: float = 1.0) -> void:
+	for h in lines:
 		var a: Vector2 = h[0]
 		var b: Vector2 = h[1]
-		var n := maxi(1, int(a.distance_to(b)))
+		var n := maxi(1, int(a.distance_to(b) / step))
 		for i in range(n + 1):
 			var p := a.lerp(b, float(i) / n)
 			if hedge_allowed(p):
@@ -604,11 +636,36 @@ func _stamp_hedges() -> void:
 					if c >= 0 and _obstacles[c] == Obstacle.NONE:
 						_obstacles[c] = kind
 
+## The fields, lots and churchyards of a hexagon. Lots in the middle of a town have walls, those further out
+## hedges; where the country has no hedges everything is walled.
+func _stamp_parcels() -> void:
+	fields = Fields.new(SectorLayout.PARCELS, SectorLayout.FIELD_CHANCE)
+	var stone := SectorLayout.BOUNDARY == "wall"
+	(walls if stone else hedges).append_array(fields.edges)
+	var core: float = SectorLayout.PARCELS["reach"] * 0.6
+	for lot in SectorLayout.LOTS:
+		(walls if stone or (lot[0] as Vector2).distance_to(SectorLayout.PARCELS["town"]) < core else hedges).append(lot)
+	for y in SectorLayout.YARDS:
+		if y["kind"] == "cemetery":
+			var half: Vector2 = y["s"] * 0.5
+			var ring: Array = [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1)].map(func(k: Vector2) -> Vector2: return y["c"] + (half * k).rotated(-deg_to_rad(float(y["yaw"]))))
+			for i in range(4):
+				walls.append([ring[i], ring[i + 1]])
+	_stamp_lines(hedges, Obstacle.HEDGE, 1.8)
+	_stamp_lines(walls, Obstacle.WALL, 1.8)
+
 ## Hedges leave gaps for roads, yards and houses.
 func hedge_allowed(p: Vector2) -> bool:
-	for off in [Vector2.ZERO, Vector2(4.0, 0.0), Vector2(-4.0, 0.0), Vector2(0.0, 4.0), Vector2(0.0, -4.0)]:
-		if surface_at(p.x + off.x, p.y + off.y) != Surface.FIELD or obstacle_at(p.x + off.x, p.y + off.y) == Obstacle.BUILDING:
-			return false
+	var ix := floori((p.x - SectorLayout.MIN_X) / OBS_M)
+	var iz := floori((p.y - SectorLayout.MIN_Z) / OBS_M)
+	if ix < 2 or iz < 2 or ix >= OBS_N - 2 or iz >= OBS_N - 2:
+		return true # nothing stands along the very edge
+	var i := iz * OBS_N + ix
+	if _surface[i] != 0 or _surface[i - 2] != 0 or _surface[i + 2] != 0 or _surface[i - 2 * OBS_N] != 0 or _surface[i + 2 * OBS_N] != 0: # 0 is open field
+		return false
+	const HOUSE := Obstacle.BUILDING
+	if _obstacles[i] == HOUSE or _obstacles[i - 2] == HOUSE or _obstacles[i + 2] == HOUSE or _obstacles[i - 2 * OBS_N] == HOUSE or _obstacles[i + 2 * OBS_N] == HOUSE:
+		return false
 	return p.distance_to(SectorLayout.HQ) > 40.0 and p.distance_to(SectorLayout.GUN_PIT) > 26.0
 
 func _in_front_area(p: Vector2) -> bool:

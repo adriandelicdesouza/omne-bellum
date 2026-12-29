@@ -165,7 +165,7 @@ func _build_far_land(world: WorldMap) -> void:
 			heights.append(h)
 			colors.append(c)
 		lines[iz] = [heights, colors]
-	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(work, n))
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(work, n, -1, true))
 	var verts := PackedVector3Array()
 	var tints := PackedColorArray()
 	var normals := PackedVector3Array()
@@ -199,28 +199,36 @@ func _build_far_land(world: WorldMap) -> void:
 
 ## The towns of the regions around this one, as roofs and a landmark on the skyline.
 func _build_far_towns(world: WorldMap) -> void:
-	var here := Vector2i((SectorLayout.ORIGIN / WorldMap.REGION_M).floor())
+	var row := world.row_at(SectorLayout.ORIGIN.y) if world.hex else int(SectorLayout.ORIGIN.y / WorldMap.REGION_M)
+	var here := Vector2i(floori((SectorLayout.ORIGIN.x - world.left_of(row)) / WorldMap.REGION_M), row)
+	var six := WorldMap.around(here)
 	var rng := RandomNumberGenerator.new()
 	var spec: Dictionary = SectorGenerator.BIOMES[world.biome]
 	for dx in [-1, 0, 1]:
 		for dz in [-1, 0, 1]:
 			var at := here + Vector2i(dx, dz)
+			if world.hex and not six.has(at):
+				continue
 			if at == here or at.x < 0 or at.y < 0 or at.x >= world.cols or at.y >= world.rows:
 				continue
-			var town: Vector2 = WorldMap.origin_of(at.x, at.y) + CountryLayout.frame(world, at.x, at.y)["goal"]
+			var town: Vector2 = world.home(at.x, at.y) + CountryLayout.frame(world, at.x, at.y)["goal"]
 			var ground := world.height(town.x, town.y) - SectorSim.terrain.datum
 			rng.seed = at.x * 97 + at.y
 			var kit := MeshKit.new()
 			var walls := MeshKit.STONE if spec["kind"] != "compound" else MeshKit.PLASTER
-			for i in range(SPIRES):
-				var p := Vector2(rng.randf_range(-60.0, 80.0), rng.randf_range(-34.0, 34.0))
+			var style := world.style_of(at.x, at.y) if world.hex else -1
+			var big: Vector2 = {WorldMap.Style.CITY: Vector2(560.0, 520.0), WorldMap.Style.TOWN: Vector2(330.0, 300.0)}.get(style, Vector2(70.0, 34.0))
+			for i in range({WorldMap.Style.CITY: 130, WorldMap.Style.TOWN: 70, WorldMap.Style.ROAD: 9, WorldMap.Style.FIELD: 4}.get(style, SPIRES)):
+				var p := Vector2(rng.randf_range(-60.0, 80.0), rng.randf_range(-34.0, 34.0)) if style < WorldMap.Style.TOWN else Vector2.from_angle(rng.randf() * TAU) * big * pow(rng.randf(), 0.7)
 				var h: float = rng.randf_range(spec["height"].x, spec["height"].y)
 				kit.box(Vector3(p.x, h * 0.5 - 1.0, p.y), Vector3(12.0, h + 2.0, 9.0), MeshKit.shade(walls, rng.randf_range(0.7, 1.0)))
 				if spec["kind"] == "house":
 					kit.push_at(Vector3(p.x, h, p.y), PI * 0.5)
 					kit.gable(Vector3(9.0, 3.6, 12.0), 0.3, MeshKit.SLATE)
 					kit.pop()
-			if spec["landmark"] == "church":
+			if style == WorldMap.Style.FIELD or style == WorldMap.Style.ROAD:
+				pass
+			elif spec["landmark"] == "church":
 				kit.box(Vector3(22.0, 9.0, 0.0), Vector3(5.0, 18.0, 5.0), walls, 0.0)
 				kit.box(Vector3(22.0, 23.0, 0.0), Vector3(5.0, 10.0, 5.0), MeshKit.SLATE, 0.0, 0.95)
 			elif spec["landmark"] == "silo":

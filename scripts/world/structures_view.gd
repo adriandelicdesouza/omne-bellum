@@ -9,14 +9,12 @@ var _crate_stacks: Dictionary = {}
 func build() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 88
-	for b in SectorLayout.BUILDINGS:
+	if SectorLayout.STYLE >= 0:
+		_build_houses()
+		_yards()
+	for b in SectorLayout.BUILDINGS if SectorLayout.STYLE < 0 else ([] as Array[Dictionary]):
 		var kit := MeshKit.new()
-		match String(b["kind"]):
-			"church": _church(kit, b, rng)
-			"compound", "fort": _compound(kit, b, rng)
-			"block": _block(kit, b, rng)
-			"silo": _silo(kit, b, rng)
-			_: _house(kit, b, rng)
+		_raise(kit, b, rng)
 		var c: Vector2 = b["c"]
 		kit.instance(self, String(b["kind"]), Vector3(c.x, _ground_low(b), c.y), deg_to_rad(float(b["yaw"])))
 	_village_clutter(rng)
@@ -28,6 +26,109 @@ func build() -> void:
 	SectorSim.logistics_updated.connect(_update_stacks)
 	SectorSim.sector_reset.connect(_update_stacks)
 	_update_stacks()
+
+func _raise(kit: MeshKit, b: Dictionary, rng: RandomNumberGenerator) -> void:
+	match String(b["kind"]):
+		"church": _church(kit, b, rng)
+		"compound", "fort": _compound(kit, b, rng)
+		"block": _block(kit, b, rng)
+		"silo": _silo(kit, b, rng)
+		_: _house(kit, b, rng)
+
+const NEAR_M: float = 520.0 # beyond this a house in a town is drawn as plain walls and a roof
+
+## Hundreds of houses: worked out on all cores, and drawn simply from far away.
+func _build_houses() -> void:
+	var list := SectorLayout.BUILDINGS
+	var meshes: Array[ArrayMesh] = []
+	meshes.resize(list.size())
+	MeshKit.outdoor_material() # made once, here, before other threads ask for it
+	var work := func(i: int) -> void:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 88 + i
+		var kit := MeshKit.new()
+		_raise(kit, list[i], rng)
+		meshes[i] = kit.commit(true)
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(work, list.size(), -1, true))
+	var plain := {}
+	for i in range(list.size()):
+		var b := list[i]
+		var c: Vector2 = b["c"]
+		var mi := MeshInstance3D.new()
+		mi.name = String(b["kind"])
+		mi.mesh = meshes[i]
+		mi.position = Vector3(c.x, _ground_low(b), c.y)
+		mi.rotation.y = deg_to_rad(float(b["yaw"]))
+		add_child(mi)
+		if b["kind"] in ["church", "fort", "silo"]:
+			continue
+		mi.visibility_range_end = NEAR_M
+		var gable: bool = b["kind"] in ["house", "barn"]
+		var broken := float(b["dmg"]) > 0.4
+		var look := "%s/%d/%s" % [b["kind"], i % 4, broken]
+		if not plain.has(look):
+			plain[look] = _plain(String(b["kind"]), gable, broken, 0.82 + 0.07 * (i % 4))
+		var away := MeshInstance3D.new()
+		away.name = "Plain"
+		away.mesh = plain[look]
+		away.position = mi.position
+		away.rotation = mi.rotation
+		away.scale = Vector3(b["s"].x, float(b["h"]) * (0.6 if broken else 1.0), b["s"].y)
+		away.visibility_range_begin = NEAR_M
+		away.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(away)
+
+## A house one metre each way, to be stretched to size.
+func _plain(kind: String, gable: bool, broken: bool, tone: float) -> ArrayMesh:
+	var kit := MeshKit.new()
+	var wall: Color = {"compound": Color(0.47, 0.37, 0.25, 0.97), "block": Color(0.42, 0.41, 0.39, 0.93), "barn": MeshKit.STONE}.get(kind, MeshKit.PLASTER if tone > 0.95 else MeshKit.STONE)
+	kit.box(Vector3(0.0, 0.5, 0.0), Vector3.ONE, MeshKit.shade(wall, tone * (0.7 if broken else 1.0)), 0.0, 0.0)
+	if gable and not broken:
+		kit.push_at(Vector3(0.0, 1.0, 0.0), PI * 0.5)
+		kit.gable(Vector3(1.05, 0.62, 1.04), 0.0, MeshKit.shade(MeshKit.SLATE if kind == "house" else Color(0.23, 0.14, 0.10, 0.85), tone))
+		for z in [-0.5, 0.5]:
+			for turn in [1.0, -1.0]:
+				kit.tri(Vector3(-0.5 * turn, 0.0, z), Vector3(0.0, 0.62, z), Vector3(0.5 * turn, 0.0, z), MeshKit.shade(wall, tone))
+		kit.pop()
+	return kit.commit(true)
+
+## Churchyards with their stones, and supply yards with what the army leaves standing about.
+func _yards() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 89
+	for y in SectorLayout.YARDS:
+		var kit := MeshKit.new()
+		var half: Vector2 = y["s"] * 0.5
+		var yaw := deg_to_rad(float(y["yaw"]))
+		var spot := func(local: Vector2) -> Vector3:
+			var p: Vector2 = y["c"] + local.rotated(-yaw)
+			return Vector3(p.x, _y(p), p.y)
+		if y["kind"] == "cemetery":
+			for x in range(int(half.x / 1.6) - 1):
+				for z in range(int(half.y / 2.0) - 1):
+					if absi(x * 2 - int(half.x / 1.6) + 1) < 2 or rng.randf() < 0.18:
+						continue # the path down the middle, and gaps
+					var at: Vector3 = spot.call(Vector2(-half.x + 3.6 + x * 3.2 + rng.randf_range(-0.2, 0.2), -half.y + 4.0 + z * 4.0))
+					var stone := MeshKit.shade(MeshKit.STONE, rng.randf_range(0.7, 1.1))
+					kit.push_at(at, yaw + rng.randf_range(-0.08, 0.08), 0.0, rng.randf_range(-0.08, 0.08))
+					if rng.randf() < 0.45:
+						kit.box(Vector3(0.0, 0.55, 0.0), Vector3(0.16, 1.3, 0.14), stone)
+						kit.box(Vector3(0.0, 0.85, 0.0), Vector3(0.62, 0.15, 0.13), stone)
+					else:
+						kit.box(Vector3(0.0, 0.42, 0.0), Vector3(0.66, 1.0, 0.16), stone, 0.0, 0.08)
+					kit.box(Vector3(0.0, 0.06, 1.1), Vector3(0.85, 0.22, 1.9), MeshKit.shade(stone, 0.85))
+					kit.pop()
+		else:
+			for _i in range(16):
+				var at: Vector3 = spot.call(Vector2(rng.randf_range(-half.x + 4.0, half.x - 4.0), (half.y - rng.randf_range(2.5, 5.0)) * (1.0 if rng.randf() < 0.5 else -1.0)))
+				if rng.randf() < 0.55:
+					for k in range(rng.randi_range(2, 7)):
+						kit.box(at + Vector3((k % 3) * 0.95 - 0.9, 0.28 + (k / 3) * 0.56, 0.0).rotated(Vector3.UP, yaw), Vector3(0.9, 0.54, 0.62), MeshKit.shade(MeshKit.TIMBER, rng.randf_range(0.8, 1.15)), yaw + rng.randf_range(-0.06, 0.06))
+				else:
+					for k in range(rng.randi_range(3, 8)):
+						var p := at + Vector3((k % 4) * 0.66, 0.0, (k / 4) * 0.66).rotated(Vector3.UP, yaw)
+						kit.tube(p, p + Vector3(0.0, 0.88, 0.0), 0.29, 0.29, MeshKit.OLIVE, 10)
+		kit.instance(self, String(y["kind"]).capitalize())
 
 func _y(p: Vector2) -> float:
 	return SectorSim.terrain.base_height_at(p.x, p.y)

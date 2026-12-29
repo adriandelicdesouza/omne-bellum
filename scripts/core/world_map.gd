@@ -10,6 +10,16 @@ extends RefCounted
 const REGION_M: float = 4000.0
 ## Where a region's headquarters stands, from the region's north-west corner. Sector coordinates start here.
 const HQ_IN_REGION: Vector2 = Vector2(1400.0, 2000.0)
+## A country of hexagons (docs/12): they stand on a point, REGION_M wide, in rows that interlock.
+const HEX_SIDE_M: float = REGION_M / 1.7320508
+const HEX_ROW_M: float = HEX_SIDE_M * 1.5
+const HQ_FROM_CENTRE: Vector2 = Vector2(-600.0, 0.0)
+enum Style { FIELD, ROAD, TOWN, CITY }
+# assumption: one city for about 32 tiles and one town for about 9, never next to one another
+const TILES_PER_CITY: float = 32.0
+const TILES_PER_TOWN: float = 9.0
+const CITY_GAP: int = 4 # steps from one city to the next, at least
+const TOWN_GAP: int = 2
 const RIVER_STEP_M: float = 50.0
 const BEYOND_M: float = 5000.0 # rivers and land go on past the last regions, so no edge is ever seen
 const VALLEY_M: float = 650.0
@@ -30,6 +40,15 @@ const NAME_PARTS: Dictionary = {
 	"winter_steppe": [["Novo", "Staro", "Verkhne", "Nizhne", "Krasno", "Bilo", "Sukho", "Vysoko", "Chorno", "Dalne"], ["polye", "pillya", "hirsk", "vodne", "kamyanka", "lyman", "sillya", "balka", "dolyna", "stavy"]]
 }
 
+# More beginnings and endings, for a country with over a hundred towns and cities
+const MORE_NAME_PARTS: Dictionary = {
+	"europe_farmland": [["Saint-", "Neuf-", "Beau", "Aigue", "Chante", "Fresne-"], ["loup", "gny", "vaux", "mont", "fontaine", "vigny"]],
+	"mountain_valley": [["Kala-", "Char ", "Now ", "Khar ", "Deh-", "Tang-e "], ["Barak", "Shahr", "Gulan", "Marwand", "Sufian", "Zangar"]],
+	"desert_highway": [["Deir ", "Tal ", "Nahr ", "Kafr ", "Souq ", "Bab "], ["Ramla", "Sidra", "Harith", "Mansur", "Kabir", "Salam"]],
+	"urban_ruins": [["High ", "Great ", "Little ", "King's ", "Canal ", "Station "], ["Market", "Cross", "Fields", "Wharf", "Common", "Park"]],
+	"winter_steppe": [["Bere", "Zelene", "Malo", "Vely", "Pere", "Sosno"], ["hrad", "bir", "luka", "stepne", "mlyn", "zirka"]]
+}
+
 static var _latest: WorldMap = null
 
 var world_seed: int
@@ -38,8 +57,12 @@ var cols: int
 var rows: int
 var size: Vector2
 var land: Dictionary
+var hex: bool = false
+var styles := PackedInt32Array() # Style of every tile, row by row
+var links: Dictionary = {} # border -> true where a highway crosses it
 var coast_side: int = 0 # -1 sea to the north, 1 to the south, 0 none
 var rivers: Array[Dictionary] = []
+var _near_rivers: Dictionary = {} # square of the country -> the rivers that matter there
 var _broad := FastNoiseLite.new()
 var _mid := FastNoiseLite.new()
 var _hills := FastNoiseLite.new()
@@ -49,17 +72,18 @@ var _fields := FastNoiseLite.new()
 var _bend := FastNoiseLite.new()
 
 ## The country for a war. Asking again for the same one costs nothing.
-static func of(new_seed: int, new_biome: String, new_cols: int, new_rows: int) -> WorldMap:
-	if _latest == null or _latest.world_seed != new_seed or _latest.biome != new_biome or _latest.cols != new_cols or _latest.rows != new_rows:
-		_latest = WorldMap.new(new_seed, new_biome, new_cols, new_rows)
+static func of(new_seed: int, new_biome: String, new_cols: int, new_rows: int, new_hex: bool = false) -> WorldMap:
+	if _latest == null or _latest.world_seed != new_seed or _latest.biome != new_biome or _latest.cols != new_cols or _latest.rows != new_rows or _latest.hex != new_hex:
+		_latest = WorldMap.new(new_seed, new_biome, new_cols, new_rows, new_hex)
 	return _latest
 
-func _init(new_seed: int, new_biome: String, new_cols: int, new_rows: int) -> void:
+func _init(new_seed: int, new_biome: String, new_cols: int, new_rows: int, new_hex: bool = false) -> void:
 	world_seed = new_seed
 	biome = new_biome if LANDS.has(new_biome) else "europe_farmland"
 	cols = new_cols
 	rows = new_rows
-	size = Vector2(cols, rows) * REGION_M
+	hex = new_hex
+	size = Vector2((cols + 0.5) * REGION_M, rows * HEX_ROW_M + HEX_SIDE_M * 0.5) if hex else Vector2(cols, rows) * REGION_M
 	land = LANDS[biome]
 	_noise(_broad, 1, 7000.0, 2)
 	_noise(_mid, 2, 1500.0, 2)
@@ -74,6 +98,9 @@ func _init(new_seed: int, new_biome: String, new_cols: int, new_rows: int) -> vo
 	if rng.randf() < float(land["coast"]):
 		coast_side = 1 if rng.randf() < 0.5 else -1
 	_run_rivers(rng)
+	_sort_rivers()
+	if hex:
+		_choose_styles()
 
 func _noise(n: FastNoiseLite, salt: int, wave_m: float, octaves: int) -> void:
 	n.seed = (world_seed * 7 + salt * 1013) & 0x7fffffff
@@ -92,9 +119,155 @@ func dice(what: String) -> RandomNumberGenerator:
 static func origin_of(col: int, row: int) -> Vector2:
 	return Vector2(col, row) * REGION_M + HQ_IN_REGION
 
+## Where the headquarters of a region stands. Sector coordinates count from there.
+func home(col: int, row: int) -> Vector2:
+	return centre(col, row) + HQ_FROM_CENTRE if hex else origin_of(col, row)
+
+func centre(col: int, row: int) -> Vector2:
+	if not hex:
+		return (Vector2(col, row) + Vector2.ONE * 0.5) * REGION_M
+	return Vector2(left_of(row) + (col + 0.5) * REGION_M, HEX_SIDE_M + row * HEX_ROW_M)
+
+## World x where a row begins: every other row of hexagons is shifted by half a tile.
+func left_of(row: int) -> float:
+	return REGION_M * 0.5 if hex and posmod(row, 2) == 1 else 0.0
+
+func row_step() -> float:
+	return HEX_ROW_M if hex else REGION_M
+
+## World z between a row and the one before it.
+func between_rows(row: int) -> float:
+	return centre(0, row).y - row_step() * 0.5
+
+func row_at(z: float) -> int:
+	return clampi(roundi((z - centre(0, 0).y) / row_step()), 0, rows - 1)
+
+func has_tile(at: Vector2i) -> bool:
+	return at.x >= 0 and at.y >= 0 and at.x < cols and at.y < rows
+
+## The six tiles around one, clockwise from the east. Some may lie outside the country.
+static func around(at: Vector2i) -> Array[Vector2i]:
+	var shift := posmod(at.y, 2)
+	return [at + Vector2i(1, 0), at + Vector2i(shift, 1), at + Vector2i(shift - 1, 1), at + Vector2i(-1, 0), at + Vector2i(shift - 1, -1), at + Vector2i(shift, -1)]
+
+## Steps from one hexagon to another.
+static func steps(a: Vector2i, b: Vector2i) -> int:
+	var ax := a.x - (a.y - posmod(a.y, 2)) / 2
+	var bx := b.x - (b.y - posmod(b.y, 2)) / 2
+	var dq := ax - bx
+	var dr := a.y - b.y
+	return (absi(dq) + absi(dr) + absi(dq + dr)) / 2
+
+## The corners of a hexagon around its middle.
+static func corners() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for k in range(6):
+		out.append(Vector2.from_angle(PI / 6.0 + k * PI / 3.0) * HEX_SIDE_M)
+	return out
+
+## How far inside a hexagon a point lies, below 0 outside. `p` counts from its middle.
+static func inside_hex(p: Vector2) -> float:
+	var q := p.abs()
+	return REGION_M * 0.5 - maxf(q.x, q.x * 0.5 + q.y * 0.8660254)
+
+func style_of(col: int, row: int) -> int:
+	return styles[row * cols + col] if hex and has_tile(Vector2i(col, row)) else Style.FIELD
+
+static func border(a: Vector2i, b: Vector2i) -> String:
+	var first := a if a.y < b.y or (a.y == b.y and a.x < b.x) else b
+	var other := b if first == a else a
+	return "%d/%d-%d/%d" % [first.x, first.y, other.x, other.y]
+
+## Cities far apart with the capitals at both ends, towns between them, and highways from city to city.
+## Whatever a highway crosses in open country is a road tile; the rest is fields.
+func _choose_styles() -> void:
+	styles.resize(cols * rows)
+	styles.fill(Style.FIELD)
+	var rng := dice("styles")
+	var middle := rows / 2
+	var cities: Array[Vector2i] = [Vector2i(0, middle), Vector2i(cols - 1, middle)]
+	_scatter(rng, cities, roundi(cols * rows / TILES_PER_CITY), CITY_GAP, [])
+	var towns: Array[Vector2i] = [Vector2i(cols / 2, middle)]
+	if cities.has(towns[0]):
+		cities.erase(towns[0])
+	_scatter(rng, towns, roundi(cols * rows / TILES_PER_TOWN), TOWN_GAP, cities)
+	for c in cities:
+		styles[c.y * cols + c.x] = Style.CITY
+	for c in towns:
+		styles[c.y * cols + c.x] = Style.TOWN
+	for col in range(cols - 1): # the road between the capitals
+		_link(Vector2i(col, middle), Vector2i(col + 1, middle))
+	for c in cities:
+		var others := cities.filter(func(o: Vector2i) -> bool: return o != c)
+		others.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return steps(a, c) * 1000 + a.y * 40 + a.x < steps(b, c) * 1000 + b.y * 40 + b.x)
+		for o in others.slice(0, 2):
+			_highway(c, o)
+
+func _scatter(rng: RandomNumberGenerator, list: Array[Vector2i], want: int, gap: int, keep_off: Array[Vector2i]) -> void:
+	for _try in range(want * 40):
+		if list.size() >= want:
+			return
+		var at := Vector2i(rng.randi() % cols, rng.randi() % rows)
+		if list.all(func(o: Vector2i) -> bool: return steps(at, o) >= gap) and keep_off.all(func(o: Vector2i) -> bool: return steps(at, o) >= 2):
+			list.append(at)
+
+func _highway(from: Vector2i, to: Vector2i) -> void:
+	var at := from
+	while at != to:
+		var next := at
+		var least := INF
+		for n in around(at):
+			var d := centre(n.x, n.y).distance_to(centre(to.x, to.y))
+			if has_tile(n) and d < least:
+				least = d
+				next = n
+		_link(at, next)
+		at = next
+
+func _link(a: Vector2i, b: Vector2i) -> void:
+	links[border(a, b)] = true
+	for at in [a, b]:
+		if styles[at.y * cols + at.x] == Style.FIELD:
+			styles[at.y * cols + at.x] = Style.ROAD
+
+## Where roads leave a hexagon: [{"at": world position, "highway", "side": 0 to 5 as in around()}]. A
+## neighbour works out the same places. West and east always have one: that is the road an army moves along.
+func gates(col: int, row: int) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var here := Vector2i(col, row)
+	var six := around(here)
+	for side in range(6):
+		var key := border(here, six[side])
+		var highway: bool = links.has(key)
+		if side == 0 or side == 3:
+			var c := col + 1 if side == 0 else col
+			out.append({"at": Vector2(left_of(row) + c * REGION_M, road_gate(c, row)), "highway": highway, "side": side})
+			continue
+		var rng := dice("border/" + key)
+		var built := maxi(style_of(col, row), style_of(six[side].x, six[side].y))
+		if not highway and rng.randf() > [0.35, 0.45, 0.8, 1.0][built]: # assumption: more roads lead to bigger places
+			continue
+		var from := centre(col, row)
+		var to := centre(six[side].x, six[side].y)
+		var first: bool = key.begins_with("%d/%d-" % [col, row])
+		var along := (to - from).normalized().orthogonal() * (1.0 if first else -1.0)
+		var best := (from + to) * 0.5
+		var room := -INF
+		for _i in range(5):
+			var p := (from + to) * 0.5 + along * rng.randf_range(-650.0, 650.0)
+			var free := minf(river_distance(p), inland(p.x, p.y) - 250.0)
+			if free > room:
+				room = free
+				best = p
+			if room > 140.0:
+				break
+		if room > 0.0 or highway:
+			out.append({"at": best, "highway": highway, "side": side})
+	return out
+
 ## Where the W-E road of a row crosses the border on the west side of a column, as world z.
 func road_gate(col: int, row: int) -> float:
-	return (row + 0.5) * REGION_M + dice("gate/%d/%d" % [col, row]).randf_range(-520.0, 520.0)
+	return centre(0, row).y + dice("gate/%d/%d" % [col, row]).randf_range(-520.0, 520.0)
 
 ## Where the N-S road of a column crosses the border on the north side of a row, as world x. Looks for dry land.
 func cross_gate(col: int, row: int) -> float:
@@ -115,8 +288,10 @@ func cross_gate(col: int, row: int) -> float:
 func names(count: int, first: Array) -> Array:
 	var out: Array = first.duplicate()
 	var parts: Array = NAME_PARTS[biome]
-	for a in parts[0]:
-		for b in parts[1]:
+	var firsts: Array = parts[0] + (MORE_NAME_PARTS[biome][0] if hex else [])
+	var lasts: Array = parts[1] + (MORE_NAME_PARTS[biome][1] if hex else [])
+	for a in firsts:
+		for b in lasts:
 			out.append(String(a) + String(b))
 	var rng := dice("names")
 	for i in range(out.size() - 1, 0, -1): # Fisher-Yates
@@ -141,8 +316,8 @@ func inland(x: float, z: float) -> float:
 func _raw_height(x: float, z: float) -> float:
 	var h := 30.0 + _broad.get_noise_2d(x, z) * float(land["broad"]) + _mid.get_noise_2d(x, z) * float(land["mid"]) + _hills.get_noise_2d(x, z) * float(land["hills"])
 	# High ground stands between the rows, so every row has a valley an army can move along
-	var off := absf(fposmod(z, REGION_M) - REGION_M * 0.5)
-	h += maxf(0.0, _peaks.get_noise_2d(x, z) + 0.25) * float(land["peaks"]) * smoothstep(560.0, 1500.0, off)
+	var off := absf(fposmod(z - centre(0, 0).y + row_step() * 0.5, row_step()) - row_step() * 0.5)
+	h += maxf(0.0, _peaks.get_noise_2d(x, z) + 0.25) * float(land["peaks"]) * smoothstep(560.0, 1500.0 if not hex else 1700.0, off)
 	h = maxf(h, 3.0)
 	if coast_side != 0:
 		var d := inland(x, z)
@@ -179,12 +354,12 @@ func _run_rivers(rng: RandomNumberGenerator) -> void:
 		var r := {"axis": 1, "from": -BEYOND_M, "half": float(land["river"]), "pos": PackedFloat32Array(), "level": PackedFloat32Array(), "south": coast_side >= 0}
 		var steps := int((size.y + BEYOND_M * 2.0) / RIVER_STEP_M) + 1
 		var course := func(z: float) -> float: return middle + _bend.get_noise_2d(z * 0.22, salt) * 1900.0 + _bend.get_noise_2d(z * 0.9, salt + 200.0) * 330.0
-		var stretches: Array = range(rows).map(func(row: int) -> Vector2: return _free_stretch(course.call((row + 0.5) * REGION_M)))
+		var stretches: Array = range(rows).map(func(row: int) -> Vector2: return _free_stretch(course.call(centre(0, row).y), row))
 		for k in range(steps):
 			var z := -BEYOND_M + k * RIVER_STEP_M
 			var x: float = course.call(z)
-			var row := clampi(floori(z / REGION_M), 0, rows - 1)
-			var pull := 1.0 - smoothstep(600.0, 1600.0, absf(z - (row + 0.5) * REGION_M))
+			var row := row_at(z) if hex else clampi(floori(z / REGION_M), 0, rows - 1)
+			var pull := 1.0 - smoothstep(600.0, 1600.0, absf(z - centre(0, row).y))
 			r["pos"].append(lerpf(x, clampf(x, stretches[row].x, stretches[row].y), pull))
 		_level(r, bool(r["south"]), -INF)
 		_box(r)
@@ -196,7 +371,7 @@ func _run_rivers(rng: RandomNumberGenerator) -> void:
 					_run_stream(rng, rivers[i], row, side)
 
 func _run_stream(rng: RandomNumberGenerator, main: Dictionary, row: int, side: float) -> void:
-	var about := row * REGION_M + rng.randf_range(-600.0, 600.0) # between two rows of headquarters
+	var about := between_rows(row) + rng.randf_range(-600.0, 600.0) # between two rows of headquarters
 	var mouth := near_river(main, 0.0, about).z
 	var length := rng.randf_range(2600.0, 6500.0)
 	var salt := 9000.0 + row * 310.0 + side * 77.0 + float(rivers.size()) * 41.0
@@ -222,9 +397,9 @@ func rivers_in(area: Rect2) -> Array[Dictionary]:
 
 ## A camp, its depot and the first line never lie in a river: beside each row of headquarters it keeps to
 ## the ground behind them, between the lines or beyond the enemy. Returns that stretch as world x.
-func _free_stretch(x: float) -> Vector2:
-	var col := floori(x / REGION_M)
-	var local := x - col * REGION_M - HQ_IN_REGION.x
+func _free_stretch(x: float, row: int) -> Vector2:
+	var col := floori((x - left_of(row)) / REGION_M)
+	var local := x - left_of(row) - col * REGION_M - HQ_IN_REGION.x
 	var best := Vector2.ZERO
 	var least := INF
 	for free in [Vector2(1100.0 - REGION_M, -620.0), Vector2(450.0, 540.0), Vector2(1100.0, REGION_M - 620.0)]:
@@ -279,15 +454,30 @@ func near_river(r: Dictionary, x: float, z: float) -> Vector3:
 ## Metres from a point to the nearest bank, below 0 in the water.
 func river_distance(p: Vector2) -> float:
 	var best := INF
-	for r in rivers:
+	for r in _rivers_near(p) if hex else rivers:
 		best = minf(best, near_river(r, p.x, p.y).x - float(r["half"]))
 	return best
+
+## Which rivers can matter in each square of the country. A big one has hundreds.
+func _sort_rivers() -> void:
+	for r in rivers:
+		var box: Rect2 = r["box"]
+		var lo := Vector2i((box.position / REGION_M).floor())
+		var hi := Vector2i((box.end / REGION_M).floor())
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.y, hi.y + 1):
+				if not _near_rivers.has(Vector2i(x, z)):
+					_near_rivers[Vector2i(x, z)] = []
+				_near_rivers[Vector2i(x, z)].append(r)
+
+func _rivers_near(p: Vector2) -> Array:
+	return _near_rivers.get(Vector2i((p / REGION_M).floor()), [])
 
 ## Level of the water at a point, or -INF on dry land. The sea is at 0.
 func water_level(p: Vector2) -> float:
 	if bool(land["dry"]):
 		return 0.0 if inland(p.x, p.y) < 0.0 else -INF
-	for r in rivers:
+	for r in _rivers_near(p) if hex else rivers:
 		var near := near_river(r, p.x, p.y)
 		if near.x < float(r["half"]) + 5.0:
 			return near.y

@@ -131,6 +131,11 @@ static var BUILDINGS: Array[Dictionary]
 static var SIDE_ROADS: Array # further roads, each a list of points; lorries use only the main road
 static var BRIDGES: Array # {"a", "b": ends, "half": half the width, "level": height of the deck}
 static var SITES: Array # places worth holding: {"pos": Vector2, "kind": village, farm, hill, wood or crossing, "name"}
+static var STYLE: int = -1 # WorldMap.Style of a hexagon, -1 for older ground
+static var LOTS: Array # hedges and walls behind the houses, each [from, to]
+static var ORCHARDS: Array # rows of fruit trees: [corner, angle, along, across, metres apart]
+static var YARDS: Array # cemeteries and supply yards: {"kind", "c", "s", "yaw"}
+static var PARCELS: Dictionary # how the fields lie: {"m", "yaw", "seed"}, empty for older ground
 static var WORLD: WorldMap = null # the country this is a window on, or null for an older sector
 static var ORIGIN: Vector2 # where headquarters stands in that country
 static var FRONT_AREA: Rect2 # laid out for the fight, so no field boundaries are scattered over it
@@ -178,6 +183,11 @@ static func use(layout: Dictionary) -> void:
 	SIDE_ROADS = layout.get("side_roads", [])
 	BRIDGES = layout.get("bridges", [])
 	SITES = layout.get("sites", [])
+	STYLE = layout.get("style", -1)
+	LOTS = layout.get("lots", [])
+	ORCHARDS = layout.get("orchards", [])
+	YARDS = layout.get("yards", [])
+	PARCELS = layout.get("parcels", {})
 	WORLD = null
 	ORIGIN = Vector2.ZERO
 	var generated := layout.has("country")
@@ -192,8 +202,12 @@ static func use(layout: Dictionary) -> void:
 	GRID_COUNT = Vector2i(20, 11) if generated else Vector2i(10, 8)
 	if generated:
 		var c: Dictionary = layout["country"]
-		WORLD = WorldMap.of(c["seed"], c["biome"], c["cols"], c["rows"])
-		ORIGIN = WorldMap.origin_of(c["col"], c["row"])
+		WORLD = WorldMap.of(c["seed"], c["biome"], c["cols"], c["rows"], c.get("hex", false))
+		ORIGIN = WORLD.home(c["col"], c["row"])
+		if WORLD.hex: # the live ground is a square around the hexagon
+			SIZE_M = HEX_SIZE_M
+			MIN_X = -WorldMap.HQ_FROM_CENTRE.x - SIZE_M * 0.5
+			MIN_Z = -SIZE_M * 0.5
 
 static func _points(line: Array) -> Array[Vector2]:
 	var out: Array[Vector2] = []
@@ -204,8 +218,22 @@ static func _points(line: Array) -> Array[Vector2]:
 static func flat3(p: Vector2) -> Vector3:
 	return Vector3(p.x, 0.0, p.y)
 
+const HEX_SIZE_M: float = 4800.0
+
 static func contains(p: Vector2) -> bool:
+	if WORLD != null and WORLD.hex:
+		return WorldMap.inside_hex(p + WorldMap.HQ_FROM_CENTRE) >= 0.0
 	return p.x >= MIN_X and p.y >= MIN_Z and p.x <= MIN_X + SIZE_M and p.y <= MIN_Z + SIZE_M
+
+## The nearest spot to p that is at least `gap` inside the sector's border.
+static func keep_inside(p: Vector2, gap: float) -> Vector2:
+	if WORLD == null or not WORLD.hex:
+		return p.clamp(Vector2(MIN_X, MIN_Z) + Vector2.ONE * gap, Vector2(MIN_X, MIN_Z) + Vector2.ONE * (SIZE_M - gap))
+	var q := p + WorldMap.HQ_FROM_CENTRE
+	for k in range(6): # pushed back from each side it has crossed
+		var out_dir := Vector2.from_angle(k * PI / 3.0)
+		q -= out_dir * maxf(0.0, q.dot(out_dir) - WorldMap.REGION_M * 0.5 + gap)
+	return q - WorldMap.HQ_FROM_CENTRE
 
 ## Grid reference used on the radio, for example "D5". Columns run west to east and rows
 ## north to south over the tactical area the Map Table shows.
