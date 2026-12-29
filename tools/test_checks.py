@@ -127,6 +127,12 @@ class CheckSchemasTests(unittest.TestCase):
         del pack["weapons"]["b"]["reload_sec"], pack["armor"]
         self.assertEqual(unmarked_numbers(pack), ["'assumptions' names 'armor', which has no number"])
 
+    def test_windows_draws_with_direct3d_12(self) -> None:
+        # Vulkan left a black screen in 5 of 7 starts on a Snapdragon X (Adreno X1-85, driver 31.0.148.0)
+        repo_root = Path(__file__).resolve().parent.parent
+        lines = (repo_root / "project.godot").read_text(encoding="utf-8").splitlines()
+        self.assertIn('rendering_device/driver.windows="d3d12"', lines)
+
 
 if __name__ == "__main__":
     unittest.main()

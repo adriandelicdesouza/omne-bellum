@@ -55,6 +55,8 @@ cd omne-bellum
 ```
 Open `project.godot` in **Godot 4.8**, the version it is tested on, and press **Play**. (4.3 is the oldest version the project aims for, but nobody has tried it there.)
 
+On Windows the game draws with Direct3D 12, because Vulkan often shows only a black screen on Snapdragon X chips. If the picture stays black, start `OmneBellum.exe` with `--rendering-driver vulkan` or `--rendering-method mobile`. The log is in `%APPDATA%\Godot\app_userdata\Omne Bellum\logs`.
+
 ### How it plays
 On a first campaign, short notes walk you through the opening: the map table, the first beds, an order, more men, the supply runs, taking over a man in the field, the guns and the attack. They stay until the first town is won, and say how to recover from a failed attack. `O` takes out the operation order again at any time on foot, with the state of the fronts.
 
