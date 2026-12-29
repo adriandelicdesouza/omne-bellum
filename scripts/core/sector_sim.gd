@@ -20,6 +20,7 @@ signal smoke_added(smoke: Dictionary)
 signal soldier_hit(id: String, amount: float)
 signal soldier_down(id: String, dead: bool)
 signal soldier_joined(id: String)
+signal soldier_left(id: String)
 signal player_fell(id: String, text: String)
 signal support_requested(request: Dictionary)
 signal squad_order_changed(squad_id: String)
@@ -69,7 +70,6 @@ const GUN_SLEW_RANGE_MPS: float = 60.0
 const CORRECTION_REACH_M: float = 250.0
 const MORTAR_BOMBS_PER_CRATE: int = 6 # assumption
 const DRESSINGS_PER_CRATE: int = 12 # assumption
-const TRENCH_M_PER_CRATE: float = 12.0 # assumption: revetting timber and sandbags in one crate
 const BARE_DIG_SPEED: float = 0.35 # assumption: digging on without timber or sandbags
 const CRATER_DEPTH_SHARE: float = 0.95 / 2.4 # depth of a crater against its radius
 const PACK_UP_SEC: float = 80.0 # assumption: 20 minutes on the clock to strike the sets and load a lorry
@@ -91,6 +91,8 @@ var theatre: TheatreSim = null
 ## Headquarters on the move (docs/02): where to, and how long the packing still takes.
 var relocation: Dictionary = {}
 var settling_sec: float = 0.0
+var people: HumanLayer
+var sitreps: Array[Dictionary] = []
 var in_transit: bool = false # between two sectors: only the theatre runs
 var BACKLINE_DEPOT_POS: Vector3:
 	get: return SectorLayout.flat3(SectorLayout.BACKLINE_DEPOT)
@@ -110,6 +112,7 @@ var forward_target_ammo: int:
 var _attrition_accum_sec: float = 0.0
 var _acting_cmd_accum_sec: float = 0.0
 var _launcher_accum: float = 0.0
+var _repair_accum: float = 0.0
 
 ## Trench blueprints & excavation progress (D17)
 var trenches: Dictionary = {}
@@ -158,6 +161,11 @@ func _ready() -> void:
 	reset_vertical_slice_state()
 
 func reset_vertical_slice_state(with_units: bool = true) -> void:
+	if people == null:
+		people = HumanLayer.new(self)
+		soldier_down.connect(func(id: String, dead: bool) -> void:
+			if dead and entities.has(id):
+				people.on_death(entities[id], SectorLayout.VILLAGE_NAME, id == possessed_entity_id))
 	terrain = SectorTerrain.shared()
 	terrain.clear_works()
 	infantry = InfantrySim.new(self)
@@ -328,12 +336,19 @@ func start_campaign(campaign_seed: int, biome: String = "europe_farmland") -> vo
 	relocation = {}
 	settling_sec = 0.0
 	in_transit = false
+	sitreps.clear()
 	theatre = TheatreSim.new(self)
 	theatre.open(campaign_seed, biome)
+	watch_theatre()
+	people.open(campaign_seed)
 	GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
 	sector_changed.emit(theatre.active_id)
 	possession_changed.emit("", "hq_commander")
 	campaign_started.emit()
+
+## Connects the parts that follow the whole war. Also called after loading a save.
+func watch_theatre() -> void:
+	theatre.soldier_died.connect(func(ent: Dictionary, sector_name: String) -> void: people.on_death(ent, sector_name, false))
 
 ## Orders headquarters to pack up. Until the lorry is loaded, and for a while after arrival, messages
 ## take longer and orders get garbled (docs/02).
@@ -372,6 +387,7 @@ func travel_step(clock_hours: float) -> void:
 		seconds -= step
 		GameState.sim_seconds += step * GameState.CLOCK_SEC_PER_SECTOR_SEC
 		theatre.tick(step)
+		people.tick(step)
 	resting = false
 
 ## Second half: the destination becomes the live sector.
@@ -471,6 +487,7 @@ func step_simulation(scaled_delta: float) -> void:
 	_tick_requests_and_smoke(scaled_delta)
 	_tick_enemy_supply(scaled_delta)
 	_tick_frontline_attrition(scaled_delta)
+	people.tick(scaled_delta)
 	_tick_objective(scaled_delta)
 	_tick_headquarters(scaled_delta)
 	if theatre != null:
@@ -601,7 +618,8 @@ func issue_squad_order(squad_id: String, order: String, target: Vector2, by_voic
 	if ours:
 		GameState.post_radio("Command", "%s, %s at %s." % [squads[squad_id]["name"], ORDER_WORDS.get(order, order.to_lower()), SectorLayout.grid_ref(target)], "ORDER", SectorLayout.grid_ref(target))
 
-const ORDER_WORDS: Dictionary = {"HOLD": "hold", "ADVANCE": "attack", "FALLBACK": "pull back and hold", "EXCAVATE": "dig in", "FOLLOW": "follow me"}
+const ORDER_WORDS: Dictionary = {"HOLD": "hold", "ADVANCE": "attack", "FALLBACK": "pull back and hold", "EXCAVATE": "dig in", "FOLLOW": "follow me", "REST": "come off the line and get some rest"}
+const REST_AREA := Vector2(-24.0, 22.0) # behind the headquarters dugout
 
 ## Keeps a squad in a loose wedge behind its leader while he moves.
 func update_follow(squad: Dictionary) -> void:
@@ -662,7 +680,8 @@ func _tick_pending_orders(scaled_delta: float) -> void:
 
 func _apply_order(squad_id: String, order: String, target: Vector2) -> void:
 	var squad: Dictionary = squads[squad_id]
-	squad["order"] = order
+	squad["off_line"] = order == "REST"
+	squad["order"] = "FALLBACK" if order == "REST" else order
 	squad["target"] = target
 	assign_slots(squad)
 	squad_order_changed.emit(squad_id)
@@ -680,7 +699,7 @@ func assign_slots(squad: Dictionary) -> void:
 			nearest = off.length()
 			facing = off.normalized()
 	squad["facing"] = facing
-	var trench := _trench_near(center, 14.0)
+	var trench := _post_near(center, 14.0, String(squad["order"]) == "EXCAVATE")
 	var across := facing.orthogonal()
 	var taken: Array[Vector2] = []
 	for i in range(members.size()):
@@ -689,6 +708,8 @@ func assign_slots(squad: Dictionary) -> void:
 			var a: Vector2 = trench["a"]
 			var b: Vector2 = trench["b"]
 			slot = a.lerp(b, (i + 0.5) / members.size())
+			if Fieldworks.kind_of(trench) == "sandbags":
+				slot -= facing * 1.1 # behind the wall, not on it
 		else:
 			slot = terrain.find_cover(center + across * (i - (members.size() - 1) * 0.5) * 6.0, facing)
 			for other in taken:
@@ -846,24 +867,51 @@ func place_trench_blueprint(trench_id: String, label: String, center_pos: Vector
 
 ## Trench line sketched on the Map Table. Returns an empty record when the line is too short.
 func place_trench_line(a: Vector2, b: Vector2) -> Dictionary:
-	if a.distance_to(b) < 4.0:
-		return {}
-	b = a + (b - a).limit_length(TRENCH_MAX_M)
-	var id := "trench_%d" % (trenches.size() + 1)
-	return _add_trench(id, "Trench %d" % (trenches.size() + 1), a, b)
+	return place_work("trench", a, b)
 
-func _add_trench(trench_id: String, label: String, a: Vector2, b: Vector2) -> Dictionary:
+## Why nothing can be built from a to b, in plain words, or "" when it can.
+func work_problem(kind: String, a: Vector2, b: Vector2) -> String:
+	var spec: Dictionary = Fieldworks.KINDS[kind]
+	if not Fieldworks.is_spot(kind) and a.distance_to(b) < float(spec["min"]):
+		return "Too short. Draw at least %d m." % int(spec["min"])
+	b = a + (b - a).limit_length(float(spec["max"]))
+	for i in range(ceili(a.distance_to(b)) + 1):
+		var p := a.move_toward(b, i)
+		if terrain.obstacle_at(p.x, p.y) == SectorTerrain.Obstacle.BUILDING:
+			return "There is a building in the way."
+	return ""
+
+## Any fieldwork sketched on the Map Table or called for on the ground. Pits and bunkers are spots: they
+## take their place from the middle of the line. Empty when work_problem() has something to say.
+func place_work(kind: String, a: Vector2, b: Vector2) -> Dictionary:
+	var spec: Dictionary = Fieldworks.KINDS[kind]
+	if not work_problem(kind, a, b).is_empty():
+		return {}
+	if Fieldworks.is_spot(kind):
+		var half := ((b - a).normalized() if a.distance_to(b) > 0.5 else Vector2.DOWN) * float(spec["max"]) * 0.5
+		var mid := (a + b) * 0.5
+		a = mid - half
+		b = mid + half
+	else:
+		b = a + (b - a).limit_length(float(spec["max"]))
+	var number := 1
+	for bp in trenches.values():
+		if Fieldworks.kind_of(bp) == kind:
+			number += 1
+	return _add_trench("%s_%d" % [kind, trenches.size() + 1], "%s %d" % [spec["label"], number], a, b, kind)
+
+func _add_trench(trench_id: String, label: String, a: Vector2, b: Vector2, kind: String = "trench") -> Dictionary:
 	if trenches.has(trench_id):
 		return trenches[trench_id]
 	var mid := (a + b) * 0.5
 	var bp := {
-		"id": trench_id, "label": label, "a": a, "b": b,
+		"id": trench_id, "label": label, "kind": kind, "integrity": 1.0, "a": a, "b": b,
 		"center": Vector3(mid.x, 0.0, mid.y), "length_m": a.distance_to(b),
-		"progress": 0.0, "excavated": false, "crates_owed": ceili(a.distance_to(b) / TRENCH_M_PER_CRATE)
+		"progress": 0.0, "excavated": false, "crates_owed": Fieldworks.crates_for(kind, a.distance_to(b))
 	}
 	trenches[trench_id] = bp
 	terrain.add_trench(bp)
-	GameState.post_radio("Command", "Trench line marked at %s." % SectorLayout.grid_ref(mid), "ORDER", SectorLayout.grid_ref(mid))
+	GameState.post_radio("Command", "%s marked at %s." % ["Trench line" if kind == "trench" else String(Fieldworks.KINDS[kind]["label"]), SectorLayout.grid_ref(mid)], "ORDER", SectorLayout.grid_ref(mid))
 	trench_updated.emit(trench_id, bp)
 	return bp
 
@@ -873,10 +921,13 @@ func get_active_unexcavated_trench() -> Dictionary:
 			return bp
 	return {}
 
-func _trench_near(p: Vector2, radius: float) -> Dictionary:
+## Nearest work to man or, with `any`, to build. Nobody is posted in the wire.
+func _post_near(p: Vector2, radius: float, any: bool) -> Dictionary:
 	var best: Dictionary = {}
 	var best_dist := radius
 	for bp in trenches.values():
+		if Fieldworks.kind_of(bp) in ["wire", "netting"] and (bool(bp["excavated"]) or not any):
+			continue
 		var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, bp["a"], bp["b"]))
 		if d < best_dist:
 			best_dist = d
@@ -892,6 +943,10 @@ func diggable_trench(ent: Dictionary) -> Dictionary:
 	return {}
 
 func _tick_trench_excavation(scaled_delta: float) -> void:
+	_repair_accum += scaled_delta
+	if _repair_accum >= 10.0:
+		_repair_accum = 0.0
+		_repair_works()
 	if get_active_unexcavated_trench().is_empty():
 		return
 	var men: Dictionary = {}
@@ -905,18 +960,68 @@ func _tick_trench_excavation(scaled_delta: float) -> void:
 			continue
 		var bp := diggable_trench(ent)
 		if not bp.is_empty():
-			men[bp["id"]] = int(men.get(bp["id"], 0)) + 1
+			# Digging is hard work: a tired man gets through half as much (docs/04)
+			men[bp["id"]] = float(men.get(bp["id"], 0.0)) + 1.0 - 0.6 * maxf(0.0, float(ent["fatigue"]) - 0.2)
+			infantry.exert(ent, scaled_delta * 0.0004)
 	for tid in men:
 		var bp: Dictionary = trenches[tid]
 		while int(bp["crates_owed"]) > 0 and draw_crate("friendly", "construction"):
 			bp["crates_owed"] = int(bp["crates_owed"]) - 1
-		var pace := DIG_MPS_PER_MAN * float(men[tid]) * (1.0 if int(bp["crates_owed"]) == 0 else BARE_DIG_SPEED)
+		var pace := DIG_MPS_PER_MAN * float(men[tid]) * (1.0 if int(bp["crates_owed"]) == 0 else BARE_DIG_SPEED) / float(Fieldworks.spec(bp)["effort"])
 		bp["progress"] = clampf(float(bp["progress"]) + pace * scaled_delta / float(bp["length_m"]), 0.0, 1.0)
 		if float(bp["progress"]) >= 1.0:
 			bp["excavated"] = true
 			var grid := SectorLayout.grid_ref(Vector2(bp["center"].x, bp["center"].z))
 			GameState.post_radio("Engineers", "%s finished at %s." % [bp["label"], grid], "SITREP", grid)
+			for squad in squads.values():
+				var mid := Vector2(bp["center"].x, bp["center"].z)
+				if squad["order"] == "EXCAVATE" and (squad["target"] as Vector2).distance_to(mid) < 14.0:
+					if Fieldworks.kind_of(bp) == "wire": # step back from the belt before manning the line
+						squad["target"] = mid - (squad["facing"] as Vector2) * 16.0
+					assign_slots(squad)
 		trench_updated.emit(tid, bp)
+
+## Two or more men resting beside a damaged work mend it. One crate of materials restores half its strength.
+func _repair_works() -> void:
+	for bp in trenches.values():
+		if not bool(bp["excavated"]) or Fieldworks.integrity(bp) > 0.75:
+			continue
+		var hands := 0
+		for ent in entities.values():
+			if ent["kind"] == "infantry" and ent["faction"] == "friendly" and infantry.is_fit(ent) and not ent["moving"] and float(ent["suppression"]) < 0.1:
+				var p := Vector2(ent["pos"].x, ent["pos"].z)
+				if p.distance_to(Geometry2D.get_closest_point_to_segment(p, bp["a"], bp["b"])) < 6.0:
+					hands += 1
+		if hands >= 2 and draw_crate("friendly", "construction"):
+			bp["integrity"] = minf(1.0, Fieldworks.integrity(bp) + Fieldworks.REPAIR_PER_CRATE)
+			trench_updated.emit(bp["id"], bp)
+
+## Shells wear works down and in the end bring them in on whoever is inside.
+func _wear_works(at: Vector2, scale: float) -> void:
+	for bp in trenches.values():
+		if float(bp["progress"]) <= 0.0:
+			continue
+		var loss := Fieldworks.shell_wear(Fieldworks.kind_of(bp), at.distance_to(Geometry2D.get_closest_point_to_segment(at, bp["a"], bp["b"])), scale)
+		if loss <= 0.0:
+			continue
+		bp["integrity"] = Fieldworks.integrity(bp) - loss
+		if float(bp["integrity"]) <= 0.0:
+			_collapse(bp)
+		trench_updated.emit(bp["id"], bp)
+
+func _collapse(bp: Dictionary) -> void:
+	var mid := ((bp["a"] as Vector2) + (bp["b"] as Vector2)) * 0.5
+	if Fieldworks.kind_of(bp) == "bunker" and bool(bp["excavated"]):
+		for ent in entities.values():
+			if ent["kind"] == "infantry" and ent["status"] == "ok" and Vector2(ent["pos"].x, ent["pos"].z).distance_to(mid) < 2.4:
+				infantry.damage(ent, Fieldworks.COLLAPSE_DAMAGE, {}, "buried when the bunker came in")
+	bp["integrity"] = 1.0
+	bp["excavated"] = false
+	bp["progress"] = 0.3 if Fieldworks.kind_of(bp) in ["trench", "pit", "bunker"] else 0.0 # the hole is still there
+	bp["crates_owed"] = ceili(Fieldworks.crates_for(Fieldworks.kind_of(bp), float(bp["length_m"])) * 0.5)
+	bp["collapses"] = int(bp.get("collapses", 0)) + 1
+	var grid := SectorLayout.grid_ref(mid)
+	GameState.post_radio("Engineers", "%s at %s has come down. It can be rebuilt." % [bp["label"], grid], "URGENT", grid)
 
 # ------------------------------------------------------------------ artillery
 
@@ -1189,7 +1294,8 @@ func _resolve_shell_impact(shell: Dictionary) -> void:
 		if dist < CombatModel.BLAST_REACH_M * scale:
 			var toward := (at - p).normalized() if dist > 0.5 else Vector2.ZERO
 			var exposed := CombatModel.stance_exposure(int(ent["stance"])) * (1.0 - terrain.cover_at(p, toward))
-			infantry.damage(ent, CombatModel.blast_damage(dist, exposed, scale))
+			infantry.damage(ent, CombatModel.blast_damage(dist, exposed, scale) * (1.0 - terrain.overhead_at(p)))
+	_wear_works(at, scale)
 
 	if shell["faction"] != "friendly" or shell["kind"] == "grenade":
 		return
@@ -1327,6 +1433,8 @@ func on_soldier_lost(ent: Dictionary) -> void:
 		swap_to_entity("hq_commander")
 		player_fell.emit(ent["id"], text)
 	elif GameState.permadeath_enabled:
+		if theatre != null: # D6: this one death ends the campaign
+			theatre.end_war("defeat", "The Commander was killed at %s. The campaign ends with them." % SectorLayout.VILLAGE_NAME)
 		_decide("defeat", "The Commander is dead.")
 	else:
 		ent["status"] = "ok"

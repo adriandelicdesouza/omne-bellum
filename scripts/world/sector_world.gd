@@ -49,6 +49,8 @@ func _build_ground() -> void:
 	structures.name = "Structures"
 	add_child(structures)
 	structures.build()
+	LandLook.dress(MeshKit.material())
+	_let_snow_settle(structures)
 
 ## Headquarters has moved: another sector's ground, fields and buildings. Takes about a second, so the
 ## HUD does it behind a black screen.
@@ -70,6 +72,7 @@ func _on_vehicle_joined(id: String) -> void:
 	view.entity_id = id
 	view.name = id
 	add_child(view)
+	_let_snow_settle(view)
 	convoy[id] = view
 
 func _on_vehicle_left(id: String) -> void:
@@ -82,3 +85,8 @@ func _on_weather_changed(wind: float, wetness: float) -> void:
 	terrain_view.set_wetness(wetness)
 	vegetation.set_weather(wind, wetness)
 	MeshKit.material().set_shader_parameter("wetness", wetness)
+	LandLook.season(MeshKit.material())
+
+static func _let_snow_settle(root: Node) -> void:
+	for node in root.find_children("*", "GeometryInstance3D", true, false):
+		(node as GeometryInstance3D).set_instance_shader_parameter("outdoors", 1.0)

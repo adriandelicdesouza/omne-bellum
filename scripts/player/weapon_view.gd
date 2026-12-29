@@ -80,7 +80,7 @@ func tick(delta: float, ent: Dictionary, state: Dictionary) -> void:
 	# Pose: hip, sights, or lowered; breathing, walking, recoil and hand work on top
 	_bob += delta * (5.0 + float(state["speed"]) * 1.9)
 	var walk := clampf(float(state["speed"]) / 4.0, 0.0, 1.3) * (1.0 - 0.8 * aim)
-	var shake := 1.0 + float(ent["suppression"]) * 3.0 + float(ent["fatigue"]) * 1.5
+	var shake := 1.0 + float(ent["suppression"]) * 3.0 + float(ent["fatigue"]) * 1.5 + (MedicalModel.aim_factor(ent) - 1.0) * 2.0
 	var t := Time.get_ticks_msec() * 0.001
 	var breathe := Vector2(sin(t * 0.9), sin(t * 1.7 + 0.6)) * 0.0011 * shake * lerpf(2.0, 1.0, aim)
 	_kick = lerpf(_kick, 0.0, 1.0 - exp(-11.0 * delta))

@@ -1,5 +1,5 @@
 shader_type spatial;
-// Wet autumn farmland. Heights come from the same grid the simulation uses (SectorTerrain).
+// Farmland, steppe or desert. Heights come from the same grid the simulation uses (SectorTerrain).
 render_mode diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D height_tex : filter_linear, repeat_disable;
@@ -12,6 +12,15 @@ uniform float wetness : hint_range(0.0, 1.0) = 0.5;
 uniform vec2 world_min = vec2(-700.0, -1000.0);
 uniform float grid_m = 4.0;
 uniform float grid_n = 501.0;
+uniform vec3 grass_dark = vec3(0.085, 0.108, 0.036); // colours of the country, from LandLook
+uniform vec3 grass_light = vec3(0.150, 0.158, 0.058);
+uniform vec3 dry_dark = vec3(0.128, 0.120, 0.052);
+uniform vec3 dry_light = vec3(0.185, 0.155, 0.076);
+uniform float dryness = 0.0;
+uniform float growth = 0.0;
+uniform float snow = 0.0;
+uniform vec3 mud_dark = vec3(0.088, 0.066, 0.044);
+uniform vec3 mud_light = vec3(0.150, 0.118, 0.080);
 
 varying vec3 wpos;
 varying float earth;
@@ -65,12 +74,12 @@ void fragment() {
 	float shade = max(cell_share(obstacle_tex, wob, 1.0), cell_share(obstacle_tex, wob, 4.0));
 
 	// Pasture, stubble and worn patches
-	vec3 pasture = mix(vec3(0.085, 0.108, 0.036), vec3(0.150, 0.158, 0.058), n_fine * 0.7 + n_grit * 0.3);
-	vec3 stubble = mix(vec3(0.185, 0.155, 0.076), vec3(0.128, 0.120, 0.052), n_fine);
-	vec3 grass = mix(pasture, stubble, smoothstep(0.50, 0.66, n_big + (n_mid - 0.5) * 0.25));
+	vec3 pasture = mix(grass_dark, grass_light, n_fine * 0.7 + n_grit * 0.3) * mix(vec3(1.0), vec3(0.72, 1.28, 0.80), growth);
+	vec3 stubble = mix(dry_light, dry_dark, n_fine);
+	vec3 grass = mix(pasture, stubble, smoothstep(0.50, 0.66, n_big + (n_mid - 0.5) * 0.25 + dryness * 0.45 - growth * 0.10));
 	vec3 litter = mix(vec3(0.075, 0.058, 0.032), vec3(0.135, 0.092, 0.040), n_grit);
 	grass = mix(grass, litter, shade * 0.85);
-	vec3 mud = mix(vec3(0.088, 0.066, 0.044), vec3(0.150, 0.118, 0.080), n_fine * 0.6 + n_grit * 0.4);
+	vec3 mud = mix(mud_dark, mud_light, n_fine * 0.6 + n_grit * 0.4);
 	mud *= 0.80 + 0.35 * n_mid;
 
 	float bare = clamp(max(max(road, yard * smoothstep(0.30, 0.55, n_fine + yard * 0.25)), earth), 0.0, 1.0);
@@ -91,6 +100,11 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(mix(wn, vec3(0.0, 1.0, 0.0), puddle), 0.0)).xyz);
 
 	col *= mix(1.0, 0.70, wetness * (0.4 + 0.6 * bare));
+	// Snow lies on open ground, thins under trees and is churned up on roads and diggings
+	float lying = snow * (1.0 - 0.55 * shade) * (1.0 - 0.80 * road) * (1.0 - 0.45 * yard) * (1.0 - 0.85 * earth);
+	float white = smoothstep(0.52, 0.30, n_mid * 0.45 + n_fine * 0.35 + n_grit * 0.20 + (0.55 - lying) * 0.75) * step(0.01, snow);
+	col = mix(col, vec3(0.70, 0.74, 0.80) * (0.86 + 0.20 * n_fine), white * 0.94);
+	puddle *= 1.0 - snow;
 	ALBEDO = mix(col, vec3(0.030, 0.028, 0.024), puddle);
 	ROUGHNESS = mix(mix(0.97, mix(0.95, 0.74, wetness), bare), 0.04, puddle);
 	SPECULAR = mix(0.20, 0.5, max(bare * wetness * 0.35, puddle));

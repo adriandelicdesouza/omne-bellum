@@ -6,6 +6,7 @@ extends Control
 
 signal closed()
 signal controls_wanted()
+signal time_passed(hours: float) # a save was opened with offline persistence on (D6)
 
 const AUTOSAVE_SEC: float = 300.0
 const ON_OFF: Array = [[false, "Off"], [true, "On"]]
@@ -163,6 +164,10 @@ func _load(slot: String) -> void:
 	if not problem.is_empty():
 		_load_page()
 		_box.add_child(PaperKit.label(problem, 14, PaperKit.RED))
+		return
+	var hours := OfflineWar.hours_away(CampaignStore.loaded_utc, int(Time.get_unix_time_from_system()))
+	if GameState.offline_persistence and hours >= OfflineWar.MIN_HOURS and SectorSim.theatre != null and SectorSim.theatre.result.is_empty() and SectorSim.sector_result.is_empty():
+		time_passed.emit(hours)
 
 func _save_page() -> void:
 	_start_page("Save", _home)
@@ -241,7 +246,7 @@ func _setup_rows() -> Array:
 			[2, "Elaborate", "Limb wounds, tourniquets and evacuation."]]],
 		["human_layer_enabled", "The men behind the names", "Letters, rest, morale and a casualty ledger at the personnel desk.", ON_OFF],
 		["permadeath_enabled", "Death is final", "Die in a soldier's body and he is gone. Die as the Commander and the war is over for you.", ON_OFF],
-		["offline_persistence", "The war goes on without you", "Time you spend away is fought through when you return, up to three days, and your side stays careful. Nothing runs while the game is closed.", ON_OFF],
+		["offline_persistence", "The war goes on without you", "Time you spend away is fought through when you return, up to two days, and your side stays careful. Nothing runs while the game is closed.", ON_OFF],
 		["seasonal_drift_enabled", "Seasons", "Over a long campaign autumn turns to winter and back.", ON_OFF]
 	]
 

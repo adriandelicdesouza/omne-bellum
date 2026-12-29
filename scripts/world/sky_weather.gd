@@ -14,6 +14,7 @@ var _env: Environment
 var _sun: DirectionalLight3D
 var _sky: ShaderMaterial
 var _rain: GPUParticles3D
+var _snow: GPUParticles3D
 var _accum: float = 1.0
 
 func _ready() -> void:
@@ -51,6 +52,7 @@ func _ready() -> void:
 	_sun.directional_shadow_blend_splits = true
 	_sun.light_angular_distance = 1.2
 	_build_rain()
+	_build_snow()
 	_apply()
 
 func _build_rain() -> void:
@@ -83,11 +85,45 @@ func _build_rain() -> void:
 	_rain.draw_pass_1 = quad
 	add_child(_rain)
 
+func _build_snow() -> void:
+	_snow = GPUParticles3D.new()
+	_snow.amount = 7000
+	_snow.lifetime = 7.0
+	_snow.preprocess = 7.0
+	_snow.visibility_aabb = AABB(Vector3(-30, -20, -30), Vector3(60, 40, 60))
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(19, 1, 19)
+	pm.direction = Vector3(0.45, -1, 0.2)
+	pm.spread = 12.0
+	pm.initial_velocity_min = 1.1 # assumption: snowflakes fall at one to two metres a second
+	pm.initial_velocity_max = 2.0
+	pm.gravity = Vector3.ZERO
+	pm.turbulence_enabled = true
+	pm.turbulence_noise_strength = 0.35
+	pm.turbulence_noise_scale = 3.0
+	_snow.process_material = pm
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.024, 0.024)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.82, 0.86, 0.92, 0.7)
+	mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	mat.distance_fade_min_distance = 0.6
+	mat.distance_fade_max_distance = 2.0
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	quad.material = mat
+	_snow.draw_pass_1 = quad
+	add_child(_snow)
+
 func _process(delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam != null:
 		_rain.global_position = cam.global_position + Vector3(0.0, 9.0, 0.0)
+		_snow.global_position = cam.global_position + Vector3(-3.0, 7.0, 0.0)
 	_rain.visible = not GameState.is_inside_hq
+	_snow.visible = _rain.visible
 	_accum += delta
 	if _accum >= 0.1:
 		_accum = 0.0
@@ -98,7 +134,9 @@ func _apply() -> void:
 	var hour := WeatherModel.hour_of(t)
 	var day := WeatherModel.daylight(t)
 	var rain := WeatherModel.rain(t)
-	wetness = clampf(0.45 + 0.55 * maxf(rain, WeatherModel.rain(t - 2700.0)), 0.0, 1.0)
+	var damp := LandLook.damp()
+	var freezing := SeasonModel.temperature_c(t) < 0.5
+	wetness = clampf(damp + (0.15 if freezing else 1.0 - damp) * maxf(rain, WeatherModel.rain(t - 2700.0)), 0.0, 1.0)
 	wind = 0.35 + 0.65 * rain
 	# Sun rises in the east (+X), passes the south (+Z) at noon and sets in the west.
 	var arc := (hour - WeatherModel.SUNRISE_HOUR) / (WeatherModel.SUNSET_HOUR - WeatherModel.SUNRISE_HOUR) * PI
@@ -127,5 +165,7 @@ func _apply() -> void:
 	_env.fog_height = 1.5
 	_env.fog_height_density = 0.004 + dawn_mist * 12.0
 	_rain.amount_ratio = rain
-	_rain.emitting = rain > 0.04
+	_rain.emitting = rain > 0.04 and not freezing
+	_snow.amount_ratio = rain
+	_snow.emitting = rain > 0.04 and freezing
 	weather_changed.emit(wind, wetness)

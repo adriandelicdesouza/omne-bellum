@@ -11,6 +11,7 @@ const ACTIONS: Array[Dictionary] = [
 	{"name": "CrawlClear", "cost": 2.0, "pre": {"screened": true}, "eff": {"under_fire": false}},
 	{"name": "BandageWound", "cost": 2.0, "pre": {"has_bandage": true, "in_cover": true}, "eff": {"wounded": false}},
 	{"name": "BandageInOpen", "cost": 8.0, "pre": {"has_bandage": true}, "eff": {"wounded": false}},
+	{"name": "TieTourniquet", "cost": 3.0, "pre": {"limb_bleeding": true, "has_bandage": false}, "eff": {"wounded": false}},
 	{"name": "ReachCasualty", "cost": 2.0, "pre": {}, "eff": {"at_casualty": true}},
 	{"name": "TreatCasualty", "cost": 2.0, "pre": {"at_casualty": true}, "eff": {"casualty_waiting": false}},
 	{"name": "ReachAmmoCache", "cost": 2.0, "pre": {}, "eff": {"at_cache": true}},

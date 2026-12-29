@@ -18,11 +18,15 @@ func build(terrain_view: TerrainView) -> void:
 	_build_hedges()
 	_build_trees()
 	_build_grass(terrain_view)
+	LandLook.dress(foliage_material)
+	LandLook.dress(grass_material)
 
 func set_weather(wind: float, wetness: float) -> void:
 	foliage_material.set_shader_parameter("wind", wind)
 	foliage_material.set_shader_parameter("wetness", wetness)
 	grass_material.set_shader_parameter("wind", wind)
+	LandLook.season(foliage_material)
+	LandLook.season(grass_material)
 
 ## A spray of small leaves and twigs, painted once at start-up.
 static func _leaf_texture() -> ImageTexture:

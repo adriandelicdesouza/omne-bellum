@@ -175,6 +175,8 @@ func _infantry_input(event: InputEvent) -> void:
 		_reload_pressed = true
 	elif event.is_action_pressed("bandage"):
 		_bandage()
+	elif event.is_action_pressed("tourniquet"):
+		_tourniquet()
 	elif event.is_action_pressed("throw_smoke"):
 		_throw_smoke()
 	elif event.is_action_pressed("interact"):
@@ -194,7 +196,7 @@ func _bandage() -> void:
 	var ent := _entity()
 	if not (ent["activity"] as Dictionary).is_empty():
 		return
-	if float(ent["health"]) >= 75.0:
+	if float(ent["health"]) >= 75.0 and MedicalModel.bleeding(ent) <= 0.0:
 		status_feedback.emit("You are not wounded.")
 	elif int(ent["bandages"]) <= 0:
 		status_feedback.emit("No bandages left.")
@@ -202,6 +204,18 @@ func _bandage() -> void:
 		SectorSim.infantry.start_activity(ent, "bandage")
 		get_tree().call_group("sound_bank", "play_local", "cloth", -8.0)
 		status_feedback.emit("Bandaging. Hold still.")
+
+## Only on the elaborate setting, where a limb can bleed faster than a bandage can be tied.
+func _tourniquet() -> void:
+	var ent := _entity()
+	if GameState.medical_realism_level < MedicalModel.ELABORATE or not (ent["activity"] as Dictionary).is_empty():
+		return
+	if MedicalModel.worst(ent, true).is_empty():
+		status_feedback.emit("No arm or leg is bleeding.")
+		return
+	SectorSim.infantry.start_activity(ent, "tourniquet")
+	get_tree().call_group("sound_bank", "play_local", "cloth", -8.0)
+	status_feedback.emit("Tourniquet on. Get to a medic within two hours.")
 
 func _throw_smoke() -> void:
 	var ent := _entity()
@@ -228,7 +242,7 @@ func look_point(max_m: float = 600.0) -> Vector2:
 
 func _nearby_casualty() -> Dictionary:
 	for ent in SectorSim.entities.values():
-		if ent.get("kind") == "infantry" and ent["faction"] == "friendly" and ent["status"] == "down" and (ent["pos"] as Vector3).distance_to(global_position) < 2.3:
+		if ent.get("kind") == "infantry" and ent["faction"] == "friendly" and ent["status"] == "down" and not bool(ent["stable"]) and (ent["pos"] as Vector3).distance_to(global_position) < 2.3:
 			return ent
 	return {}
 
@@ -279,7 +293,7 @@ func get_interact_prompt() -> String:
 			return "" # the keys are written on the firing card
 	var act: Dictionary = ent["activity"]
 	if not act.is_empty():
-		return {"bandage": "Bandaging…", "treat": "Treating the casualty…", "rearm": "Filling your pouches…"}.get(act["kind"], "")
+		return {"bandage": "Bandaging…", "tourniquet": "Tying it off…", "treat": "Treating the casualty…", "rearm": "Filling your pouches…"}.get(act["kind"], "")
 	if _target != null:
 		return String(_target.call("get_prompt"))
 	var hurt := _nearby_casualty()
@@ -289,7 +303,7 @@ func get_interact_prompt() -> String:
 		return "Hold [F] Dig"
 	if _cache_in_reach():
 		return "[F] Take ammunition"
-	if float(ent["health"]) < 60.0 and int(ent["bandages"]) > 0:
+	if (float(ent["health"]) < 60.0 or MedicalModel.bleeding(ent) > 0.0) and int(ent["bandages"]) > 0:
 		return "[B] Bandage your wound"
 	return ""
 
@@ -318,8 +332,7 @@ func _physics_process(delta: float) -> void:
 	top *= 1.0 - 0.45 * float(ent["fatigue"])
 	top *= lerpf(1.0, 0.6, weapon.aim) * (0.0 if busy else 1.0)
 	var here := Vector2(global_position.x, global_position.z)
-	if SectorSim.terrain.obstacle_at(here.x, here.y) == SectorTerrain.Obstacle.HEDGE:
-		top *= InfantrySim.HEDGE_SPEED
+	top *= SectorSim.terrain.speed_at(here) * MedicalModel.speed_factor(ent)
 	if sprinting:
 		SectorSim.infantry.exert(ent, delta * 0.045)
 	elif held.length() < 0.1:
@@ -349,7 +362,7 @@ func _physics_process(delta: float) -> void:
 	_footsteps(delta, ent)
 
 func _is_sprinting(held: Vector2) -> bool:
-	return Input.is_action_pressed("sprint") and held.y < -0.4 and _stance == 0 and float(_entity()["fatigue"]) < 0.9 and weapon.aim < 0.2
+	return Input.is_action_pressed("sprint") and held.y < -0.4 and _stance == 0 and float(_entity()["fatigue"]) < 0.9 and MedicalModel.speed_factor(_entity()) >= 0.99 and weapon.aim < 0.2
 
 func _footsteps(delta: float, ent: Dictionary) -> void:
 	_step_phase += _speed * delta

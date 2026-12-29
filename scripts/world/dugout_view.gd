@@ -74,7 +74,24 @@ func _bunk(kit: MeshKit) -> void:
 	kit.ball(Vector3(-4.12, 0.68, 2.9), Vector3(0.24, 0.09, 0.33), Color(0.46, 0.44, 0.37, 0.98), 5, 10)
 	kit.crate(Vector3(-2.0, 0.05, 3.2), Vector3(0.75, 0.42, 0.42), 0.0, MeshKit.OLIVE)
 
+## Personnel desk under the shelf: in-tray, letters, roll book and a candle stub.
+func _desk(kit: MeshKit, rng: RandomNumberGenerator) -> void:
+	kit.box(Vector3(1.4, 0.76, -3.36), Vector3(1.55, 0.05, 0.72), MeshKit.shade(MeshKit.PLANK, 0.85))
+	for x in [0.70, 2.10]:
+		for z in [-3.64, -3.08]:
+			kit.box(Vector3(x, 0.38, z), Vector3(0.07, 0.76, 0.07), MeshKit.TIMBER)
+	kit.box(Vector3(1.4, 0.64, -3.05), Vector3(1.30, 0.16, 0.03), MeshKit.shade(MeshKit.PLANK, 0.65))
+	kit.box(Vector3(0.90, 0.81, -3.42), Vector3(0.34, 0.05, 0.26), MeshKit.shade(MeshKit.TIMBER, 1.3))
+	for i in range(5):
+		kit.box(Vector3(0.90 + rng.randf_range(-0.03, 0.03), 0.838 + i * 0.006, -3.42), Vector3(0.22, 0.004, 0.15), MeshKit.shade(MeshKit.PAPER, rng.randf_range(0.8, 1.05)), rng.randf_range(-0.25, 0.25))
+	kit.box(Vector3(1.62, 0.80, -3.36), Vector3(0.40, 0.035, 0.28), Color(0.16, 0.085, 0.06, 0.8), 0.12)
+	kit.box(Vector3(1.24, 0.788, -3.22), Vector3(0.21, 0.003, 0.29), MeshKit.PAPER, 0.2)
+	kit.tube(Vector3(1.36, 0.795, -3.14), Vector3(1.44, 0.795, -3.28), 0.006, 0.006, MeshKit.DARK, 6)
+	kit.tube(Vector3(1.96, 0.785, -3.48), Vector3(1.96, 0.86, -3.48), 0.02, 0.018, Color(0.74, 0.70, 0.58, 0.8), 8)
+	kit.crate(Vector3(1.4, 0.05, -2.62), Vector3(0.42, 0.40, 0.42), 0.15)
+
 func _clutter(kit: MeshKit, rng: RandomNumberGenerator) -> void:
+	_desk(kit, rng)
 	# Shelf, rifle rack, stove, ammunition boxes
 	for y in [1.35, 1.95]:
 		kit.box(Vector3(1.4, y, -3.62), Vector3(1.9, 0.05, 0.30), MeshKit.shade(MeshKit.PLANK, 0.7))

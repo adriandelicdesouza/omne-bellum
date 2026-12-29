@@ -392,6 +392,9 @@ func _stand_down(old: Dictionary) -> void:
 		if ent["kind"] == "infantry" and ent["status"] == "ok" and not String(ent["squad"]).is_empty():
 			manpower[ent["faction"]] = float(manpower[ent["faction"]]) + 1.0
 
+func end_war(outcome: String, why: String) -> void:
+	_finish(outcome, why)
+
 func _finish(outcome: String, why: String) -> void:
 	if not result.is_empty():
 		return

@@ -4,14 +4,13 @@ extends Control
 ## from their last status report and enemy sightings with the time they were seen. Orders are drawn
 ## straight onto the sheet: choose a squad, choose an order, then click or drag on the map.
 
-enum Tool { HOLD, ATTACK, FALLBACK, TRENCH, FIRE }
+enum Tool { HOLD, ATTACK, FALLBACK, BUILD, FIRE }
 
 const TOOL_ORDER: Dictionary = {Tool.HOLD: "HOLD", Tool.ATTACK: "ADVANCE", Tool.FALLBACK: "FALLBACK"}
 const TOOL_HINT: Dictionary = {
 	Tool.HOLD: "Click where the squad should take cover and hold.",
 	Tool.ATTACK: "Click where the squad should attack to.",
 	Tool.FALLBACK: "Click where the squad should pull back to.",
-	Tool.TRENCH: "Drag a line on the map. The squad moves there and digs.",
 	Tool.FIRE: "Click a target for the howitzer: three shells."
 }
 
@@ -19,6 +18,8 @@ var _squad: String = "alpha"
 var _theatre: TheatreMapView
 var _show_theatre: bool = false
 var _tool: Tool = Tool.HOLD
+var _work: String = "trench"
+var _building: bool = false # the list of fieldworks is open
 var _actions: Array[Callable] = []
 var _column: VBoxContainer
 var _map: Control
@@ -60,6 +61,7 @@ func _ready() -> void:
 			_note = ""
 			_drag_from = Vector2.INF
 			_show_theatre = false
+			_building = false
 			_rebuild())
 	_lay_out()
 
@@ -110,6 +112,9 @@ func _rebuild() -> void:
 		_theatre.fill(_column, _actions)
 		_foot("Back to the sector map")
 		return
+	if _building:
+		_works_list()
+		return
 	var ours := SectorSim.squad_ids("friendly")
 	if not ours.has(_squad) and not ours.is_empty():
 		_squad = ours[0]
@@ -118,18 +123,43 @@ func _rebuild() -> void:
 			_squad = id
 			_rebuild(), _squad == id)
 	_column.add_child(PaperKit.rule())
-	for t in [[Tool.HOLD, "Hold here"], [Tool.ATTACK, "Attack to here"], [Tool.FALLBACK, "Pull back to here"], [Tool.TRENCH, "Dig a trench line"]]:
+	for t in [[Tool.HOLD, "Hold here"], [Tool.ATTACK, "Attack to here"], [Tool.FALLBACK, "Pull back to here"]]:
 		_pick(t[1], _choose.bind(t[0]), _tool == t[0])
+	_pick("Build: %s" % String(Fieldworks.KINDS[_work]["label"]).to_lower() if _tool == Tool.BUILD else "Build fieldworks", func() -> void:
+		_building = true
+		_rebuild(), _tool == Tool.BUILD)
 	var shells := GameState.artillery_shell_crates
 	_pick("Artillery (%d shells)" % shells, _choose.bind(Tool.FIRE), _tool == Tool.FIRE, shells > 0)
 	_column.add_child(PaperKit.rule())
-	_pick("Stop supply runs" if SectorSim.standing_order_enabled else "Start supply runs", func() -> void:
-		SectorSim.set_standing_logistics_order(not SectorSim.standing_order_enabled, 40)
-		_rebuild(), SectorSim.standing_order_enabled)
+	var off_line: bool = not ours.is_empty() and bool(SectorSim.squads[_squad].get("off_line", false))
+	_pick("Off the line, resting" if off_line else "Send off the line to rest", func() -> void:
+		SectorSim.issue_squad_order(_squad, "REST", SectorSim.REST_AREA)
+		_note = "%s will come back to headquarters and rest. Nobody holds their stretch meanwhile." % SectorSim.squads[_squad]["name"]
+		_rebuild(), off_line, not ours.is_empty() and not off_line)
 	_column.add_child(PaperKit.label("Crates: %d at the rear, %d forward." % [GameState.backline_ammo_crates, GameState.forward_ammo_crates], 13, PaperKit.RED if GameState.forward_ammo_crates < 5 else PaperKit.FADED))
 	_column.add_child(PaperKit.label("Replacements left: %d" % int(SectorSim.reserves["friendly"]), 13, PaperKit.FADED))
-	_column.add_child(PaperKit.label(_note if not _note.is_empty() else TOOL_HINT[_tool], 13, PaperKit.BLUE))
+	_column.add_child(PaperKit.label(_note if not _note.is_empty() else _hint(), 13, PaperKit.BLUE))
 	_foot("Theatre map")
+
+func _hint() -> String:
+	if _tool != Tool.BUILD:
+		return TOOL_HINT[_tool]
+	return "Click where it should stand." if Fieldworks.is_spot(_work) else "Drag a line on the map. The squad moves there and builds."
+
+func _works_list() -> void:
+	_column.add_child(PaperKit.heading("Fieldworks", 17))
+	_column.add_child(PaperKit.label("Building materials: %d crates forward." % int(GameState.forward["construction"]), 13, PaperKit.RED if int(GameState.forward["construction"]) == 0 else PaperKit.FADED))
+	for kind in Fieldworks.ORDER:
+		_pick(Fieldworks.KINDS[kind]["label"], func() -> void:
+			_work = kind
+			_tool = Tool.BUILD
+			_building = false
+			_note = ""
+			_rebuild(), _tool == Tool.BUILD and _work == kind)
+		_column.add_child(PaperKit.label(Fieldworks.KINDS[kind]["about"], 12, PaperKit.FADED))
+	_pick("Back to the orders", func() -> void:
+		_building = false
+		_rebuild())
 
 func _foot(other_sheet: String) -> void:
 	var gap := Control.new()
@@ -169,19 +199,20 @@ func _on_map_input(event: InputEvent) -> void:
 		return
 	var at := _to_world(event.position)
 	if event.pressed:
-		if _tool == Tool.TRENCH:
+		if _tool == Tool.BUILD:
 			_drag_from = at
 			_drag_to = at
 		else:
 			_give(at)
 	elif _drag_from != Vector2.INF:
-		var bp := SectorSim.place_trench_line(_drag_from, at)
+		var problem := SectorSim.work_problem(_work, _drag_from, at)
+		var bp := SectorSim.place_work(_work, _drag_from, at)
 		_drag_from = Vector2.INF
 		if bp.is_empty():
-			_note = "Too short. Drag a longer line."
+			_note = problem
 		else:
 			SectorSim.issue_squad_order(_squad, "EXCAVATE", Vector2(bp["center"].x, bp["center"].z))
-			_note = "%s will dig %.0f m of trench." % [SectorSim.squads[_squad]["name"], float(bp["length_m"])]
+			_note = "%s will build it. %d crate%s of materials." % [SectorSim.squads[_squad]["name"], int(bp["crates_owed"]), "" if int(bp["crates_owed"]) == 1 else "s"]
 		_rebuild()
 
 func _give(at: Vector2) -> void:
@@ -221,9 +252,10 @@ func _draw_map() -> void:
 		_draw_squad(id)
 	if _drag_from != Vector2.INF:
 		var a := _to_px(_drag_from)
-		var b := _to_px(_drag_from + (_drag_to - _drag_from).limit_length(SectorSim.TRENCH_MAX_M))
+		var reach := float(Fieldworks.KINDS[_work]["max"])
+		var b := _to_px(_drag_from + (_drag_to - _drag_from).limit_length(reach))
 		_map.draw_line(a, b, PaperKit.BLUE, 3.0, true)
-		_text(b + Vector2(0, -10), "%.0f m" % _drag_from.distance_to(_drag_from + (_drag_to - _drag_from).limit_length(SectorSim.TRENCH_MAX_M)), 12, PaperKit.BLUE)
+		_text(b + Vector2(0, -10), "%.0f m" % minf(reach, _drag_from.distance_to(_drag_to)), 12, PaperKit.BLUE)
 
 func _draw_grid() -> void:
 	for i in range(10):
@@ -244,11 +276,39 @@ func _draw_trenches() -> void:
 		var a := _to_px(bp["a"])
 		var b := _to_px(bp["b"])
 		var done := float(bp["progress"])
+		var kind := Fieldworks.kind_of(bp)
+		if kind != "trench":
+			_draw_work(kind, a, b, done)
+			continue
 		_map.draw_dashed_line(a, b, Color(PaperKit.BLUE, 0.75), 2.0, 5.0)
 		if done > 0.0:
 			_map.draw_line(a, a.lerp(b, done), PaperKit.BLUE, 4.0, true)
 		if done < 1.0:
 			_text((a + b) * 0.5 + Vector2(20, -6), "%.0f%%" % (done * 100.0), 11, PaperKit.BLUE)
+
+## Pencil signs for the other works: crosses for wire, a box for a bunker, a ring for a pit.
+func _draw_work(kind: String, a: Vector2, b: Vector2, done: float) -> void:
+	var ink := Color(PaperKit.BLUE, lerpf(0.45, 1.0, done))
+	var mid := (a + b) * 0.5
+	match kind:
+		"bunker":
+			_map.draw_rect(Rect2(mid - Vector2(5, 5), Vector2(10, 10)), ink, done >= 1.0, -1.0 if done >= 1.0 else 1.6)
+		"pit":
+			_map.draw_arc(mid, 5.0, 0.0, TAU, 18, ink, 2.4 if done >= 1.0 else 1.3, true)
+		"netting":
+			_map.draw_dashed_line(a, b, ink, 7.0, 2.0)
+		"sandbags":
+			_map.draw_line(a, b, ink, 3.0, true)
+			for i in range(int(a.distance_to(b) / 6.0) + 1):
+				var p := a.move_toward(b, i * 6.0)
+				_map.draw_line(p, p + (b - a).normalized().orthogonal() * 4.0, ink, 1.4, true)
+		"wire":
+			for i in range(int(a.distance_to(b) / 8.0) + 1):
+				var p := a.move_toward(b, i * 8.0)
+				_map.draw_line(p - Vector2(3, 3), p + Vector2(3, 3), ink, 1.5, true)
+				_map.draw_line(p - Vector2(3, -3), p + Vector2(3, -3), ink, 1.5, true)
+	if done < 1.0:
+		_text(mid + Vector2(20, -6), "%.0f%%" % (done * 100.0), 11, PaperKit.BLUE)
 
 func _draw_contacts() -> void:
 	for rep in SectorSim.perceived_contacts.values():

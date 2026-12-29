@@ -13,9 +13,11 @@ const ENTITY_COLUMNS: Array = [
 	["status", "TEXT"], ["health", "REAL"], ["morale", "REAL"], ["rounds", "INTEGER"], ["kills", "INTEGER"]
 ]
 const SQUAD_COLUMNS: Array = [["id", "TEXT"], ["name", "TEXT"], ["faction", "TEXT"], ["order", "TEXT"], ["cache_rounds", "INTEGER"]]
-const TRENCH_COLUMNS: Array = [["id", "TEXT"], ["label", "TEXT"], ["length_m", "REAL"], ["progress", "REAL"]]
+const TRENCH_COLUMNS: Array = [["id", "TEXT"], ["kind", "TEXT"], ["label", "TEXT"], ["integrity", "REAL"], ["length_m", "REAL"], ["progress", "REAL"]]
 const CRATER_COLUMNS: Array = [["faction", "TEXT"], ["radius_m", "REAL"], ["sim_time", "REAL"]]
 const SECTOR_COLUMNS: Array = [["id", "TEXT"], ["name", "TEXT"], ["kind", "TEXT"], ["owner", "TEXT"], ["col", "INTEGER"], ["row", "INTEGER"]]
+const LETTER_COLUMNS: Array = [["id", "INTEGER"], ["kind", "TEXT"], ["from", "TEXT"], ["subject", "TEXT"], ["body", "TEXT"], ["clock", "TEXT"], ["state", "TEXT"], ["answer", "TEXT"]]
+const LEDGER_COLUMNS: Array = [["id", "TEXT"], ["name", "TEXT"], ["role", "TEXT"], ["squad_name", "TEXT"], ["age", "INTEGER"], ["home", "TEXT"], ["clock", "TEXT"], ["place", "TEXT"], ["cause", "TEXT"], ["letter", "TEXT"]]
 const RADIO_COLUMNS: Array = [["id", "TEXT"], ["sender", "TEXT"], ["text", "TEXT"], ["priority", "TEXT"], ["grid", "TEXT"]]
 const STOCKS: Dictionary = {"rear": "friendly rear depot", "front": "friendly forward depot", "enemy_rear": "enemy rear depot", "enemy_forward": "enemy forward depot"}
 const TOGGLES: Array[String] = [
@@ -25,6 +27,7 @@ const TOGGLES: Array[String] = [
 static var folder: String = "user://saves" # tests point this elsewhere
 static var _task: int = -1
 static var _last_error: String = ""
+static var loaded_utc: int = 0 # LastSimulatedUTC of the save opened last (docs/03)
 
 # ------------------------------------------------------------------ gathering and applying state
 
@@ -41,7 +44,8 @@ static func capture(sim: Node) -> Dictionary:
 		},
 		"toggles": toggles, "era": EraLoader.active_era.duplicate(true), "sim_seconds": GameState.sim_seconds, "radio": GameState.radio_queue.slice(0, 200).duplicate(true),
 		"possessed": sim.possessed_entity_id, "relocation": sim.relocation.duplicate(), "settling_sec": sim.settling_sec,
-		"live": sim.capture_state(), "theatre": {} if sim.theatre == null else sim.theatre.capture_theatre()
+		"live": sim.capture_state(), "theatre": {} if sim.theatre == null else sim.theatre.capture_theatre(),
+		"people": sim.people.capture(), "sitreps": sim.sitreps.duplicate(true)
 	}
 	return record
 
@@ -62,11 +66,14 @@ static func apply(sim: Node, record: Dictionary) -> void:
 	else:
 		sim.theatre = TheatreSim.new(sim)
 		sim.theatre.restore_theatre(theatre)
+		sim.watch_theatre()
 		var live_id: String = record["live"].get("layout", SectorLayout.NORMANDY["id"])
 		for id in sim.theatre.sectors:
 			if sim.theatre.sectors[id]["layout"] == live_id:
 				SectorLayout.use(sim.theatre.layout_of(id))
 	sim.restore_state(record["live"])
+	sim.people.restore(record.get("people", {}))
+	sim.sitreps.assign(record.get("sitreps", []))
 	sim.relocation = record.get("relocation", {})
 	sim.settling_sec = float(record.get("settling_sec", 0.0))
 	var body: String = record.get("possessed", "hq_commander")
@@ -99,8 +106,15 @@ static func to_tables(record: Dictionary) -> Array:
 	for key in record["meta"]:
 		meta.append([key, str(record["meta"][key])])
 	var documents: Array = [["live", var_to_bytes(live)], ["theatre", var_to_bytes(theatre)]]
+	var people: Dictionary = (record["people"] as Dictionary).duplicate()
+	var lists := {"letters": [], "ledger": []}
+	for pair in [["letters", LETTER_COLUMNS], ["ledger", LEDGER_COLUMNS]]:
+		for item in people[pair[0]]:
+			lists[pair[0]].append(_to_row(item, pair[1]))
+		people.erase(pair[0])
+	documents.append(["people", var_to_bytes(people)])
 	for key in record:
-		if not (key in ["meta", "live", "theatre", "radio"]):
+		if not (key in ["meta", "live", "theatre", "radio", "people"]):
 			documents.append([key, var_to_bytes(record[key])])
 	var radio: Array = []
 	for msg in record["radio"]:
@@ -114,6 +128,8 @@ static func to_tables(record: Dictionary) -> Array:
 		{"name": "entities", "columns": _with_sector(ENTITY_COLUMNS), "rows": rows["entities"]},
 		{"name": "trenches", "columns": _with_sector(TRENCH_COLUMNS), "rows": rows["trenches"]},
 		{"name": "craters", "columns": _with_sector(CRATER_COLUMNS), "rows": rows["craters"]},
+		{"name": "letters", "columns": _with_extra(LETTER_COLUMNS), "rows": lists["letters"]},
+		{"name": "ledger", "columns": _with_extra(LEDGER_COLUMNS), "rows": lists["ledger"]},
 		{"name": "radio", "columns": _with_extra(RADIO_COLUMNS), "rows": radio}
 	]
 
@@ -164,6 +180,9 @@ static func from_tables(tables: Dictionary) -> Dictionary:
 			theatre["sectors"][rec["id"]] = rec
 	for row in _rows(tables, "radio"):
 		record["radio"].append(_from_row(row))
+	if record.has("people"):
+		for key in ["letters", "ledger"]:
+			record["people"][key] = _rows(tables, key).map(_from_row)
 	return record
 
 static func _take_sector(by_sector: Dictionary, id: String, state: Dictionary) -> void:
@@ -275,6 +294,7 @@ static func load_slot(sim: Node, slot: String) -> String:
 	wait()
 	var record := load_file(path_of(slot))
 	if String(record["error"]).is_empty():
+		loaded_utc = int(record["meta"].get("saved_utc", "0"))
 		apply(sim, record)
 	return record["error"]
 

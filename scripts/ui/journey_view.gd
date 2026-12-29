@@ -4,6 +4,7 @@ extends ColorRect
 ## sector is laid out behind it. Nothing here decides anything; SectorSim and TheatreSim do the moving.
 
 signal finished(sector_id: String)
+signal caught_up(report: Dictionary)
 
 const SLICE_HOURS: float = 0.1
 
@@ -20,6 +21,31 @@ func _ready() -> void:
 	_label.anchor_right = 0.85
 	_label.anchor_top = 0.44
 	add_child(_label)
+
+## Fights through the time the game was closed (D6), a slice per frame, behind a dark screen.
+func catch_up(hours: float) -> void:
+	if busy or SectorSim.theatre == null:
+		return
+	busy = true
+	color.a = 1.0
+	var before := OfflineWar.measure(SectorSim)
+	var home := SectorSim.theatre.active_id
+	var group := SectorSim.leave_sector()
+	var left := hours
+	while left > 0.0001 and SectorSim.theatre.result.is_empty():
+		var until := Time.get_ticks_msec() + 12
+		while left > 0.0001 and Time.get_ticks_msec() < until and SectorSim.theatre.result.is_empty():
+			OfflineWar.step(SectorSim, minf(left, OfflineWar.SLICE_HOURS))
+			left -= OfflineWar.SLICE_HOURS
+		_label.text = "While you were away\n%s" % GameState.get_formatted_clock()
+		await get_tree().process_frame
+	var report := OfflineWar.finish(SectorSim, home, group, before)
+	GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
+	await get_tree().process_frame
+	_label.text = ""
+	busy = false
+	create_tween().tween_property(self, "color:a", 0.0, 1.2)
+	caught_up.emit(report)
 
 func start(to_id: String) -> void:
 	if busy or SectorSim.theatre == null:

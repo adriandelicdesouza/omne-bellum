@@ -50,12 +50,15 @@ func _build_textures() -> void:
 	material.set_shader_parameter("obstacle_tex", obstacle_tex)
 	material.set_shader_parameter("tile_mask", _mask_tex)
 	material.set_shader_parameter("noise_tex", MeshKit.noise())
+	LandLook.dress(material)
 	_tile_material = material.duplicate()
 	_tile_material.set_shader_parameter("displaced", false)
 
 func set_wetness(w: float) -> void:
 	material.set_shader_parameter("wetness", w)
 	_tile_material.set_shader_parameter("wetness", w)
+	LandLook.season(material)
+	LandLook.season(_tile_material)
 
 func _build_chunks() -> void:
 	var plane := PlaneMesh.new()

@@ -31,17 +31,20 @@ const BLANK_SOLDIER: Dictionary = {
 	"controller": "AI", "handoff_grace_sec": 0.0, "status": "ok", "health": 100.0, "bleed_sec": 0.0, "bandages": 2,
 	"suppression": 0.0, "fatigue": 0.1, "morale": START_MORALE, "stance": 1, "cover": 0.0, "moving": false,
 	"weapon": "bolt_rifle", "mag": 5, "rounds": 60, "cooldown": 1.0, "last_shot_sec": -999.0, "visible": [],
-	"spot_timer": 0.5, "fire_target": "", "activity": {}, "kills": 0, "order": "HOLD", "yaw_rad": 0.0
+	"spot_timer": 0.5, "fire_target": "", "activity": {}, "kills": 0, "order": "HOLD", "yaw_rad": 0.0,
+	"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": 7.0 * 3600.0, "saved": 0, "medals": []
 }
 
 var sim: Node
 var rng := RandomNumberGenerator.new()
 var projectiles: Array[Dictionary] = []
+var _carried_off: Array[Dictionary] = []
 var _name_index: int = 0
 var _pending_cache: Array[Dictionary] = []
 var _supply_accum: float = 0.0
 var _status_accum: float = STATUS_REPORT_SEC
 var _replacement_accum: Dictionary = {"friendly": 0.0, "enemy": 0.0}
+var aid_station: Array[Dictionary] = [] # men carried to the rear: {"man": record, "back_at": campaign clock}
 
 func _init(owner_sim: Node) -> void:
 	sim = owner_sim
@@ -50,7 +53,8 @@ func _init(owner_sim: Node) -> void:
 func capture() -> Dictionary:
 	return {
 		"rng_state": rng.state, "name_index": _name_index, "pending_cache": _pending_cache.duplicate(true),
-		"supply_accum": _supply_accum, "status_accum": _status_accum, "replacement_accum": _replacement_accum.duplicate()
+		"supply_accum": _supply_accum, "status_accum": _status_accum, "replacement_accum": _replacement_accum.duplicate(),
+		"aid_station": aid_station.duplicate(true)
 	}
 
 func restore(d: Dictionary) -> void:
@@ -60,6 +64,7 @@ func restore(d: Dictionary) -> void:
 	_supply_accum = d.get("supply_accum", 0.0)
 	_status_accum = d.get("status_accum", STATUS_REPORT_SEC)
 	_replacement_accum = d.get("replacement_accum", {"friendly": 0.0, "enemy": 0.0}).duplicate()
+	aid_station.assign((d.get("aid_station", []) as Array).duplicate(true))
 
 # ------------------------------------------------------------------ records
 
@@ -84,7 +89,8 @@ func make_soldier(id: String, squad_id: String, faction: String, role: String, l
 		"weapon": weapon_id, "mag": int(weapon["magazine_rounds"]), "rounds": int(weapon["carried_rounds"]),
 		"cooldown": rng.randf_range(0.5, 3.0), "last_shot_sec": -999.0,
 		"visible": [], "spot_timer": rng.randf(), "fire_target": "", "activity": {},
-		"kills": 0, "order": "HOLD", "order_target": pos
+		"kills": 0, "order": "HOLD", "order_target": pos,
+		"wounds": [], "stable": false, "evac_sec": 0.0, "weary": 0.0, "joined_sec": GameState.sim_seconds, "saved": 0, "medals": []
 	}
 
 func ground_pos(p: Vector2) -> Vector3:
@@ -108,10 +114,18 @@ func tick_orders_and_movement(dt: float) -> void:
 		if ent.get("kind") != "infantry":
 			continue
 		_tick_activity(ent, dt)
+		if ent["status"] == "ok" and MedicalModel.bleed(ent, dt, GameState.medical_realism_level):
+			_go_down(ent, false)
+			continue
 		if ent["status"] == "down":
+			if bool(ent["stable"]): # a medic has him; he waits for the stretcher
+				ent["evac_sec"] = float(ent["evac_sec"]) - dt
+				if float(ent["evac_sec"]) <= 0.0:
+					_carried_off.append(ent)
+				continue
 			ent["bleed_sec"] = float(ent["bleed_sec"]) - dt
 			if float(ent["bleed_sec"]) <= 0.0:
-				_die(ent)
+				_die(ent, "bled out before a medic reached him")
 			continue
 		if ent["controller"] != "AI" or ent["status"] != "ok":
 			continue
@@ -120,6 +134,9 @@ func tick_orders_and_movement(dt: float) -> void:
 		if ent["id"] == "hq_commander" or float(ent["handoff_grace_sec"]) > 0.0 or not (ent["activity"] as Dictionary).is_empty():
 			continue
 		_move_ai(ent, dt)
+	for ent in _carried_off:
+		_evacuate(ent)
+	_carried_off.clear()
 
 func _move_ai(ent: Dictionary, dt: float) -> void:
 	var has_intent: bool = ent.has("move_to")
@@ -136,6 +153,7 @@ func _move_ai(ent: Dictionary, dt: float) -> void:
 	if pinned:
 		speed = CRAWL_MPS
 	speed *= 1.0 - 0.8 * maxf(0.0, float(ent["fatigue"]) - 0.5)
+	speed *= MedicalModel.speed_factor(ent) * SeasonModel.going(GameState.sim_seconds)
 
 	var pos: Vector3 = ent["pos"]
 	var p := Vector2(pos.x, pos.z)
@@ -151,7 +169,7 @@ func _move_ai(ent: Dictionary, dt: float) -> void:
 		var dir := _steer(p, (target - p) / left)
 		if dir == Vector2.ZERO:
 			break
-		var here := speed * (HEDGE_SPEED if sim.terrain.obstacle_at(p.x, p.y) == SectorTerrain.Obstacle.HEDGE else 1.0)
+		var here: float = speed * sim.terrain.speed_at(p)
 		var stride := minf(minf(left, 2.0), here * budget)
 		p += dir * stride
 		budget -= stride / here
@@ -186,7 +204,7 @@ func tick_cover_and_spotting(dt: float) -> void:
 		if ent["moving"] or float(ent["suppression"]) > 0.1:
 			ent["fatigue"] = clampf(float(ent["fatigue"]) + 0.0003, 0.0, 1.0)
 		else:
-			ent["fatigue"] = clampf(float(ent["fatigue"]) - 0.0004, 0.0, 1.0)
+			ent["fatigue"] = maxf(float(ent["weary"]), float(ent["fatigue"]) - 0.0004)
 		ent["visible"] = _look(ent, visibility)
 
 func _look(ent: Dictionary, visibility: float) -> Array:
@@ -200,6 +218,8 @@ func _look(ent: Dictionary, visibility: float) -> Array:
 		var dist := (other["pos"] as Vector3).distance_to(ent["pos"])
 		var fired: bool = sim.sector_time - float(other["last_shot_sec"]) < 4.0
 		var limit := CombatModel.detection_range(int(other["stance"]), float(other["cover"]), bool(other["moving"]), fired, visibility)
+		if sim.terrain.netted(Vector2(other["pos"].x, other["pos"].z)):
+			limit *= Fieldworks.NET_DETECTION
 		if dist > limit or not sim.terrain.has_line_of_sight(eye, eye_pos(other), sim.smokes):
 			continue
 		seen.append(other["id"])
@@ -249,14 +269,14 @@ func _ai_shoot(ent: Dictionary, target: Dictionary) -> void:
 	ent["rounds"] = int(ent["rounds"]) - burst
 	# Low on ammunition, men slow down and pick their shots (D11).
 	var low := float(ent["rounds"]) < 0.3 * float(weapon["carried_rounds"])
-	ent["cooldown"] = float(weapon["ai_interval_sec"]) * rng.randf_range(0.7, 1.4) * (1.0 + float(ent["suppression"])) * (1.7 if low else 1.0) / morale_factor(ent)
+	ent["cooldown"] = float(weapon["ai_interval_sec"]) * rng.randf_range(0.7, 1.4) * (1.0 + float(ent["suppression"])) * (1.7 if low else 1.0) * weariness_factor(ent) / morale_factor(ent)
 	ent["last_shot_sec"] = sim.sector_time
 	var from := eye_pos(ent)
 	var to := eye_pos(target)
 	ent["yaw_rad"] = sim.yaw_from_direction(to - from)
 	var dist := from.distance_to(to)
 	var exposed := CombatModel.stance_exposure(int(target["stance"])) * (1.0 - float(target["cover"]))
-	var p := CombatModel.hit_probability(dist, float(weapon["dispersion_mrad"]), exposed, float(ent["suppression"]), bool(ent["moving"]))
+	var p := CombatModel.hit_probability(dist, float(weapon["dispersion_mrad"]) * weariness_factor(ent) * MedicalModel.aim_factor(ent), exposed, float(ent["suppression"]), bool(ent["moving"]))
 	var hits := 0
 	for _i in range(burst):
 		if rng.randf() < p:
@@ -353,6 +373,10 @@ func _sweep_round(pr: Dictionary, from: Vector3, to: Vector3) -> bool:
 			stop = i / 4.0
 			kind = "stone"
 			break
+		if sim.terrain.sandbags_stop(q, ground):
+			stop = i / 4.0
+			kind = "dirt"
+			break
 	var victim: Dictionary = {}
 	var head := false
 	for ent in sim.entities.values():
@@ -383,40 +407,80 @@ func _sweep_round(pr: Dictionary, from: Vector3, to: Vector3) -> bool:
 
 # ------------------------------------------------------------------ wounds
 
-func damage(ent: Dictionary, amount: float, attacker: Dictionary = {}) -> void:
+func damage(ent: Dictionary, amount: float, attacker: Dictionary = {}, cause: String = "") -> void:
 	if not is_fit(ent) or amount <= 0.0:
 		return
 	ent["health"] = float(ent["health"]) - amount
 	ent["suppression"] = minf(1.0, float(ent["suppression"]) + 0.4)
+	MedicalModel.add_wound(ent, amount, rng.randf(), GameState.medical_realism_level)
 	sim.soldier_hit.emit(ent["id"], amount)
 	if float(ent["health"]) > 0.0:
 		return
+	if not attacker.is_empty() and attacker["faction"] != ent["faction"]:
+		attacker["kills"] = int(attacker.get("kills", 0)) + 1
+	# D6: with permadeath on, a body the player is wearing gets no second chance
+	var final: bool = GameState.permadeath_enabled and ent["id"] == sim.possessed_entity_id
+	_go_down(ent, final or float(ent["health"]) < -35.0 or rng.randf() < 0.4, cause if not cause.is_empty() else ("killed by small-arms fire" if not attacker.is_empty() else "killed by shellfire"))
+
+func _go_down(ent: Dictionary, dead: bool, cause: String = "") -> void:
 	ent["fire_target"] = ""
 	ent["activity"] = {}
 	ent["moving"] = false
-	if not attacker.is_empty() and attacker["faction"] != ent["faction"]:
-		attacker["kills"] = int(attacker.get("kills", 0)) + 1
-	if float(ent["health"]) < -35.0 or rng.randf() < 0.4:
-		_die(ent)
+	if dead:
+		_die(ent, cause)
 	else:
 		ent["status"] = "down"
 		ent["bleed_sec"] = BLEED_OUT_SEC
+		ent["stable"] = false
 		ent["stance"] = 2
 		sim.soldier_down.emit(ent["id"], false)
 	for mate in sim.get_squad_members(ent.get("squad", "")):
 		mate["suppression"] = minf(1.0, float(mate["suppression"]) + 0.15)
 	sim.on_soldier_lost(ent)
 
-func _die(ent: Dictionary) -> void:
+func _die(ent: Dictionary, cause: String = "") -> void:
 	ent["status"] = "dead"
+	ent["cause"] = cause
 	ent["stance"] = 2
 	ent["fire_target"] = ""
 	sim.soldier_down.emit(ent["id"], true)
 
+## Stretcher bearers take a stabilised man to the rear. He keeps his record and can come back.
+func _evacuate(ent: Dictionary) -> void:
+	sim.entities.erase(ent["id"])
+	ent["stable"] = false
+	if ent["faction"] == "friendly":
+		aid_station.append({"man": ent, "back_at": GameState.sim_seconds + rng.randf_range(MedicalModel.HOSPITAL_DAYS.x, MedicalModel.HOSPITAL_DAYS.y) * 86400.0})
+		GameState.post_radio("Aid post", "%s is on his way to the rear. He should pull through." % ent["person"], "SITREP")
+	else:
+		sim.reserves["enemy"] = int(sim.reserves["enemy"]) + (1 if rng.randf() < 0.5 else 0)
+	sim.soldier_left.emit(ent["id"])
+
+func _tick_aid_station() -> void:
+	var waiting: Array[Dictionary] = []
+	for bed in aid_station:
+		if GameState.sim_seconds < float(bed["back_at"]):
+			waiting.append(bed)
+			continue
+		var man: Dictionary = bed["man"]
+		var squad: Dictionary = sim.squads.get(man["squad"], {})
+		if squad.is_empty() or sim.get_squad_members(man["squad"]).size() >= SQUAD_SIZE or sim.entities.has(man["id"]):
+			sim.reserves["friendly"] = int(sim.reserves["friendly"]) + 1
+			continue
+		man.merge({"status": "ok", "health": 100.0, "wounds": [], "suppression": 0.0, "fatigue": 0.1, "weary": 0.0, "bandages": 2, "controller": "AI", "stance": 1, "activity": {}, "visible": []}, true)
+		if man["role"] == "Squad Leader" and sim.get_squad_members(man["squad"]).any(func(m: Dictionary) -> bool: return m["role"] == "Squad Leader"):
+			man["role"] = "Rifleman" # someone else has the squad now
+		man["pos"] = ground_pos(SectorLayout.FRIENDLY_REPLACEMENTS)
+		sim.entities[man["id"]] = man
+		sim.assign_slots(squad)
+		sim.soldier_joined.emit(man["id"])
+		GameState.post_radio(squad["name"], "%s is back from hospital." % man["person"], "SITREP")
+	aid_station = waiting
+
 # ------------------------------------------------------------------ timed activities
 
 func start_activity(ent: Dictionary, kind: String, target_id: String = "") -> void:
-	var seconds: float = {"bandage": BANDAGE_SEC, "treat": TREAT_SEC, "rearm": REARM_SEC}.get(kind, 3.0)
+	var seconds: float = {"bandage": BANDAGE_SEC, "tourniquet": 2.5, "treat": TREAT_SEC, "rearm": REARM_SEC}.get(kind, 3.0)
 	ent["activity"] = {"kind": kind, "target": target_id, "remaining": seconds, "total": seconds}
 
 func _tick_activity(ent: Dictionary, dt: float) -> void:
@@ -431,15 +495,25 @@ func _tick_activity(ent: Dictionary, dt: float) -> void:
 		"bandage":
 			if int(ent["bandages"]) > 0:
 				ent["bandages"] = int(ent["bandages"]) - 1
-				ent["health"] = maxf(float(ent["health"]), 75.0)
+				MedicalModel.dress(ent, GameState.medical_realism_level)
+		"tourniquet":
+			MedicalModel.tourniquet(ent)
 		"treat":
 			var other: Dictionary = sim.entities.get(act["target"], {})
 			if not other.is_empty() and other["status"] == "down":
 				# Without a dressing from the squad's stock a medic can only stop the worst of it
 				var dressed := use_dressing(ent)
-				other["status"] = "ok"
-				other["health"] = 45.0 if dressed else 25.0
-				other["suppression"] = 0.3
+				var level := GameState.medical_realism_level
+				ent["saved"] = int(ent.get("saved", 0)) + 1
+				for w in MedicalModel.wounds_of(other):
+					w["bleed"] = 0.0
+				if level == MedicalModel.ELABORATE and MedicalModel.needs_hospital(other):
+					other["stable"] = true
+					other["evac_sec"] = MedicalModel.EVAC_SEC
+				else:
+					other["status"] = "ok"
+					other["health"] = (100.0 if level == MedicalModel.BASIC else 45.0) if dressed else 25.0
+					other["suppression"] = 0.3
 		"rearm":
 			rearm_from_cache(ent)
 
@@ -451,9 +525,13 @@ func shift_morale(ent: Dictionary, amount: float) -> void:
 static func morale_factor(ent: Dictionary) -> float:
 	return 0.7 + 0.4 * float(ent.get("morale", START_MORALE))
 
+## 1.0 for a rested man. Tired men are slower and shoot wide (docs/06).
+static func weariness_factor(ent: Dictionary) -> float:
+	return 1.0 + 0.6 * maxf(0.0, float(ent["fatigue"]) - 0.3)
+
 ## Tires a soldier (positive) or lets him recover (negative).
 func exert(ent: Dictionary, amount: float) -> void:
-	ent["fatigue"] = clampf(float(ent["fatigue"]) + amount, 0.0, 1.0)
+	ent["fatigue"] = clampf(float(ent["fatigue"]) + amount, float(ent["weary"]), 1.0)
 
 func rearm_from_cache(ent: Dictionary) -> int:
 	var squad: Dictionary = sim.squads.get(ent.get("squad", ""), {})
@@ -484,6 +562,7 @@ func tick_squads(dt: float) -> void:
 	_status_accum += dt
 	if _status_accum >= STATUS_REPORT_SEC:
 		_status_accum = 0.0
+		_tick_aid_station()
 		for squad in sim.squads.values():
 			sim.queue_squad_status(squad)
 	for faction in ["friendly", "enemy"]:

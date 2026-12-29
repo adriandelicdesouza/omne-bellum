@@ -72,7 +72,8 @@ func observe(ent: Dictionary) -> Dictionary:
 		"in_cover": float(ent["cover"]) >= COVER_ENOUGH,
 		"cover_nearby": _find_cover_spot(ent) != Vector2.INF,
 		"has_smoke": ent["role"] == "Squad Leader" and int(squad.get("smoke", 0)) > 0,
-		"wounded": float(ent["health"]) < 60.0,
+		"wounded": (float(ent["health"]) < 60.0 and GameState.medical_realism_level < MedicalModel.ELABORATE) or MedicalModel.bleeding(ent) > 0.0,
+		"limb_bleeding": GameState.medical_realism_level == MedicalModel.ELABORATE and not MedicalModel.worst(ent, true).is_empty(),
 		"has_bandage": int(ent["bandages"]) > 0,
 		"casualty_waiting": ent["role"] == "Medic" and not _casualty(ent).is_empty(),
 		"at_casualty": ent["role"] == "Medic" and _at_casualty(ent),
@@ -108,7 +109,7 @@ func _casualty(ent: Dictionary) -> Dictionary:
 	var best: Dictionary = {}
 	var nearest := 45.0
 	for mate in SectorSim.get_squad_members(ent["squad"], false):
-		if mate["status"] == "down":
+		if mate["status"] == "down" and not bool(mate["stable"]):
 			var d := _flat(mate["pos"]).distance_to(_flat(ent["pos"]))
 			if d < nearest:
 				nearest = d
@@ -169,6 +170,9 @@ func _carry_out(ent: Dictionary, action: String) -> void:
 		"BandageWound", "BandageInOpen":
 			ent["stance"] = 2 if action == "BandageInOpen" else 1
 			SectorSim.infantry.start_activity(ent, "bandage")
+		"TieTourniquet":
+			ent["stance"] = 2
+			SectorSim.infantry.start_activity(ent, "tourniquet")
 		"ReachCasualty":
 			var mate := _casualty(ent)
 			if not mate.is_empty():

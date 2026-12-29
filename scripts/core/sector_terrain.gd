@@ -59,6 +59,10 @@ func height_at(x: float, z: float) -> float:
 			var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, w["a"], w["b"]))
 			carve = maxf(carve, TRENCH_DEPTH_M * k * (1.0 - smoothstep(TRENCH_FLOOR_HALF_M, TRENCH_FLOOR_HALF_M + TRENCH_WALL_M, d)))
 			bump = maxf(bump, PARAPET_M * k * maxf(0.0, 1.0 - absf(d - 1.75) / 0.75))
+		elif w["type"] != "crater":
+			var moved := Fieldworks.earth(w, p)
+			carve = maxf(carve, moved.x)
+			bump = maxf(bump, moved.y)
 		else:
 			var r: float = w["radius"]
 			var d := p.distance_to(w["c"]) / r
@@ -145,10 +149,8 @@ func cover_at(p: Vector2, threat_dir: Vector2) -> float:
 	var key := Vector2i(floori(p.x / WORK_TILE_M), floori(p.y / WORK_TILE_M))
 	if _works.has(key):
 		for w in _works[key]:
-			if w["type"] == "trench":
-				var k: float = w["progress"]
-				if k > 0.2 and p.distance_to(Geometry2D.get_closest_point_to_segment(p, w["a"], w["b"])) < 1.2:
-					best = maxf(best, 0.35 + 0.5 * k)
+			if w["type"] != "crater":
+				best = maxf(best, Fieldworks.cover(w, p, threat_dir))
 			elif p.distance_to(w["c"]) < float(w["radius"]):
 				best = maxf(best, 0.5)
 	for d in [1.5, 3.0]:
@@ -163,6 +165,43 @@ func cover_at(p: Vector2, threat_dir: Vector2) -> float:
 			Obstacle.WOOD:
 				best = maxf(best, 0.4)
 	return best
+
+func _works_at(p: Vector2) -> Array:
+	return _works.get(Vector2i(floori(p.x / WORK_TILE_M), floori(p.y / WORK_TILE_M)), [])
+
+## Share of a shell's splinters that a roof over p keeps off.
+func overhead_at(p: Vector2) -> float:
+	var best := 0.0
+	for w in _works_at(p):
+		if w["type"] == "bunker":
+			best = maxf(best, Fieldworks.overhead(w, p))
+	return best
+
+func netted(p: Vector2) -> bool:
+	for w in _works_at(p):
+		if w["type"] == "netting" and bool(w["excavated"]) and p.distance_to(Geometry2D.get_closest_point_to_segment(p, w["a"], w["b"])) < 3.2:
+			return true
+	return false
+
+## How fast a man gets on at p, as a share of his speed in the open: hedges, wire and walls hold him up.
+func speed_at(p: Vector2) -> float:
+	var k := InfantrySim.HEDGE_SPEED if obstacle_at(p.x, p.y) == Obstacle.HEDGE else 1.0
+	for w in _works_at(p):
+		if (w["type"] == "wire" or w["type"] == "sandbags") and float(w["progress"]) > 0.3:
+			var wire: bool = w["type"] == "wire"
+			if p.distance_to(Geometry2D.get_closest_point_to_segment(p, w["a"], w["b"])) < (1.6 if wire else 0.5):
+				k = minf(k, lerpf(1.0, Fieldworks.WIRE_SPEED if wire else Fieldworks.WALL_SPEED, float(w["progress"]) * Fieldworks.integrity(w)))
+	return k
+
+## True where a round at q meets a sandbag wall about chest high.
+func sandbags_stop(q: Vector3, ground: float) -> bool:
+	if q.y > ground + 1.1:
+		return false
+	var p := Vector2(q.x, q.z)
+	for w in _works_at(p):
+		if w["type"] == "sandbags" and q.y < ground + 1.1 * float(w["progress"]) and p.distance_to(Geometry2D.get_closest_point_to_segment(p, w["a"], w["b"])) < 0.35:
+			return true
+	return false
 
 ## Best covered standing spot near `desired` against fire from `threat_dir`.
 func find_cover(desired: Vector2, threat_dir: Vector2, radius: float = 9.0) -> Vector2:
@@ -186,10 +225,11 @@ func find_cover(desired: Vector2, threat_dir: Vector2, radius: float = 9.0) -> V
 func clear_works() -> void:
 	_works.clear()
 
-## Registers a trench segment. The dictionary is kept by reference so digging progress shows up here.
+## Registers a trench or other fieldwork. The dictionary is kept by reference, so digging and damage show
+## up here.
 func add_trench(work: Dictionary) -> void:
-	work["type"] = "trench"
-	_index_work(work, (work["a"] as Vector2).min(work["b"]), (work["a"] as Vector2).max(work["b"]), 3.0)
+	work["type"] = Fieldworks.kind_of(work)
+	_index_work(work, (work["a"] as Vector2).min(work["b"]), (work["a"] as Vector2).max(work["b"]), 4.5)
 
 func add_crater(center: Vector2, radius: float, depth: float) -> void:
 	_index_work({"type": "crater", "c": center, "radius": radius, "depth": depth}, center, center, radius * 1.8)

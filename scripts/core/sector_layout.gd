@@ -135,6 +135,7 @@ static func _static_init() -> void:
 static func use(layout: Dictionary) -> void:
 	ID = layout["id"]
 	BIOME = layout["biome"]
+	SeasonModel.biome = BIOME
 	NOISE_SEED = layout["noise_seed"]
 	TREE_SEED = layout["tree_seed"]
 	HEDGE_SEED = layout["hedge_seed"]

@@ -5,7 +5,7 @@ extends CanvasLayer
 
 const RADIO_LINES: int = 3
 const RADIO_SEC: float = 8.0
-const SQUAD_MENU: Array[String] = ["Hold this spot", "Move where I'm looking", "Fire where I'm looking", "Dig in here", "Follow me", "Fall back", "Hold fire / open fire"]
+const SQUAD_MENU: Array[String] = ["Hold this spot", "Move where I'm looking", "Fire where I'm looking", "Dig in here", "Follow me", "Fall back", "Hold fire / open fire", "Put up sandbags here", "Run wire where I'm looking"]
 
 @export var player_path: NodePath
 
@@ -32,6 +32,7 @@ var _card_actions: Array[Callable] = []
 var _board: LogisticsBoardView
 var _journey: JourneyView
 var _folder: CampaignMenu
+var _desk: PersonnelDeskView
 var _gun_card: GunCardView
 var _goap_panel: PanelContainer
 var _goap_text: Label
@@ -60,6 +61,11 @@ func _ready() -> void:
 		SectorSim.theatre.campaign_decided.connect(func(_r: String, _why: String) -> void: _war_over_elsewhere.call_deferred())
 		_after_opening.call_deferred())
 	_folder.controls_wanted.connect(_show_controls)
+	_folder.time_passed.connect(_journey.catch_up)
+	_journey.caught_up.connect(_show_sitrep)
+	SectorSim.people.letter_arrived.connect(func(l: Dictionary) -> void:
+		if GameState.is_inside_hq and not SectorSim.resting and not _folder.visible:
+			_say("There is a letter for you to write, on the personnel desk." if l["kind"] == "due" else "Post on the personnel desk."))
 	if _player != null:
 		_player.status_feedback.connect(_say)
 		_player.folder_wanted.connect(_folder.open)
@@ -131,6 +137,9 @@ func _build() -> void:
 	_board = LogisticsBoardView.new()
 	_board.visible = false
 	add_child(_board)
+	_desk = PersonnelDeskView.new()
+	_desk.visible = false
+	add_child(_desk)
 	_bunk = _paper(0.33, 0.67, 0.28, 0.28)
 	_bunk_box = VBoxContainer.new()
 	_bunk_box.add_theme_constant_override("separation", 7)
@@ -215,6 +224,8 @@ func _input(event: InputEvent) -> void:
 		used = _radio.handle_key(event)
 	elif _board.visible:
 		used = _board.handle_key(event)
+	elif _desk.visible:
+		used = _desk.handle_key(event)
 	elif _bunk.visible:
 		used = PaperKit.press_number(event, _bunk_actions)
 	elif _menu.visible:
@@ -326,13 +337,19 @@ func _give_squad_order(i: int) -> void:
 		4: SectorSim.issue_squad_order(squad_id, "FOLLOW", here, true)
 		5: SectorSim.issue_squad_order(squad_id, "FALLBACK", here - (SectorSim.squads[squad_id]["facing"] as Vector2) * 60.0, true)
 		6: SectorSim.toggle_hold_fire(squad_id)
-	var words: Array[String] = ["Hold here!", "Up there, move!", "Suppress that!", "Dig in here!", "On me!", "Fall back!", "Hold your fire." if bool(SectorSim.squads[squad_id].get("hold_fire", false)) else "Open fire!"]
+		7: _dig_in(squad_id, here, "sandbags")
+		8: _dig_in(squad_id, _player.look_point(60.0), "wire")
+	var words: Array[String] = ["Hold here!", "Up there, move!", "Suppress that!", "Dig in here!", "On me!", "Fall back!", "Hold your fire." if bool(SectorSim.squads[squad_id].get("hold_fire", false)) else "Open fire!", "Get those bags up!", "Wire, over there!"]
 	_say("\"%s\"" % words[i])
 	_close_menu()
 
-func _dig_in(squad_id: String, here: Vector2) -> void:
+func _dig_in(squad_id: String, here: Vector2, kind: String = "trench") -> void:
 	var side := (SectorSim.squads[squad_id]["facing"] as Vector2).orthogonal() * 7.0
-	SectorSim.place_trench_line(here - side, here + side)
+	var problem := SectorSim.work_problem(kind, here - side, here + side)
+	if not problem.is_empty():
+		_say(problem)
+		return
+	SectorSim.place_work(kind, here - side, here + side)
 	SectorSim.issue_squad_order(squad_id, "EXCAVATE", here, true)
 
 # ------------------------------------------------------------------ per frame
@@ -371,8 +388,9 @@ func _pocket_check(ent: Dictionary) -> String:
 			lines.append("Rear depot %.0f m, Forward Depot %.0f m" % [SectorSim.depot_distance(SectorSim.BACKLINE_DEPOT_POS), SectorSim.depot_distance(SectorSim.FORWARD_DEPOT_POS)])
 		"infantry":
 			lines.append(WeaponView.ammo_feel(ent))
-			var hp := float(ent["health"])
-			lines.append("Unhurt" if hp >= 95.0 else ("Bruised and cut" if hp >= 60.0 else "Bleeding. [B] Bandage"))
+			lines.append(MedicalModel.describe(ent, GameState.medical_realism_level))
+			if float(ent["fatigue"]) > 0.4:
+				lines.append(HumanLayer.tiredness_word(ent).capitalize())
 			if not String(ent["squad"]).is_empty():
 				lines.append("%d men on their feet" % SectorSim.get_squad_members(ent["squad"]).size())
 			lines.append("Grid %s, facing %03.0f°" % [SectorLayout.grid_ref(Vector2(ent["pos"].x, ent["pos"].z)), fposmod(-rad_to_deg(float(ent["yaw_rad"])), 360.0)])
@@ -412,8 +430,9 @@ func _on_mode_changed(mode: GameState.Mode) -> void:
 	_map.visible = mode == GameState.Mode.MAP_TABLE
 	_radio.visible = mode == GameState.Mode.RADIO_DESK
 	_board.visible = mode == GameState.Mode.LOGISTICS_BOARD
+	_desk.visible = mode == GameState.Mode.PERSONNEL_DESK
 	_bunk.visible = mode == GameState.Mode.BUNK
-	_radio_box.visible = not (mode in [GameState.Mode.RADIO_DESK, GameState.Mode.MAP_TABLE, GameState.Mode.LOGISTICS_BOARD])
+	_radio_box.visible = not (mode in [GameState.Mode.RADIO_DESK, GameState.Mode.MAP_TABLE, GameState.Mode.LOGISTICS_BOARD, GameState.Mode.PERSONNEL_DESK])
 	if _bunk.visible:
 		_build_bunk()
 
@@ -485,6 +504,8 @@ func _close_card() -> void:
 	if _card_kind == "end":
 		SectorSim.start_new_sector()
 		_show_orders()
+	elif _card_kind == "sitrep" and SectorSim.theatre != null and not SectorSim.theatre.result.is_empty():
+		_show_war_over()
 
 func _show_orders() -> void:
 	_open_card("orders")
@@ -498,9 +519,15 @@ func _show_orders() -> void:
 	_card_box.add_child(PaperKit.label("%s hold the line on the ridge, %.0f m east. Two enemy squads face them. Expect them to probe us within minutes." % [" and ".join(names), snappedf(SectorLayout.ALPHA_START.x, 10.0)], 15))
 	if SectorSim.theatre != null:
 		_card_box.add_child(PaperKit.label("This is one of three fronts. The war is won when their capital falls, and lost when ours does.", 15))
-	_card_box.add_child(PaperKit.label("Map table: order squads, sketch trenches, call artillery, run the other fronts.\nRadio desk: answer calls, or take over a squad leader, the truck or the howitzer.\nLogistics board: what goes forward. Bunk: sleep and let time pass.", 14))
+	_card_box.add_child(PaperKit.label("Map table: order squads, sketch trenches, call artillery, run the other fronts.\nRadio desk: answer calls, or take over a squad leader, the truck or the howitzer.\nLogistics board: what goes forward. Personnel desk: letters and the roll.\nBunk: sleep and let time pass.", 14))
 	_card_box.add_child(PaperKit.label("The Forward Depot has %d crates. When it runs dry, the line stops shooting." % GameState.forward_ammo_crates, 14, PaperKit.RED))
 	_card_box.add_child(PaperKit.label("[F] Put it down      [F1] Controls", 13, PaperKit.FADED))
+
+## D6: opens after time away, before anything else can be touched.
+func _show_sitrep(report: Dictionary) -> void:
+	_open_card("sitrep")
+	PersonnelDeskView.fill_sitrep(_card_box, report)
+	_card_box.add_child(PaperKit.label("[F] Put it down", 13, PaperKit.FADED))
 
 func _show_controls() -> void:
 	if not (GameState.current_mode in [GameState.Mode.HQ_ON_FOOT, GameState.Mode.FIELD_PERSONA]):
@@ -510,7 +537,7 @@ func _show_controls() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 14)
-	for row in [["WASD", "Move"], ["Shift", "Sprint"], ["C / Z", "Crouch / prone"], ["Q / E", "Lean"], ["Left mouse", "Fire"], ["Right mouse", "Aim"], ["R", "Reload, load"], ["F", "Use, dig, treat"], ["B", "Bandage"], ["G", "Smoke"], ["Tab", "Squad orders"], ["T", "Watch and kit"], ["V", "Third person"], ["H", "Return to HQ"], ["F3", "AI plans"], ["Esc", "Step away, menu"], ["Alt", "Look around"]]:
+	for row in [["WASD", "Move"], ["Shift", "Sprint"], ["C / Z", "Crouch / prone"], ["Q / E", "Lean"], ["Left mouse", "Fire"], ["Right mouse", "Aim"], ["R", "Reload, load"], ["F", "Use, dig, treat"], ["B", "Bandage"], ["N", "Tourniquet"], ["G", "Smoke"], ["Tab", "Squad orders"], ["T", "Watch and kit"], ["V", "Third person"], ["H", "Return to HQ"], ["F3", "AI plans"], ["Esc", "Step away, menu"], ["Alt", "Look around"]]:
 		var k := PaperKit.label(row[0], 14, PaperKit.RED)
 		k.autowrap_mode = TextServer.AUTOWRAP_OFF
 		grid.add_child(k)
@@ -521,7 +548,7 @@ func _show_controls() -> void:
 	_card_box.add_child(PaperKit.label("[F] Close", 13, PaperKit.FADED))
 
 func _on_decided(result: String, reason: String) -> void:
-	if _map.visible or _radio.visible or _bunk.visible or _board.visible:
+	if _map.visible or _radio.visible or _bunk.visible or _board.visible or _desk.visible:
 		GameState.set_mode(GameState.Mode.HQ_ON_FOOT)
 	_open_card("end")
 	_card_box.add_child(PaperKit.heading("Sector won" if result == "victory" else "Sector lost", 28))

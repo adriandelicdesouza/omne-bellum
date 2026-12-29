@@ -11,6 +11,10 @@ var _show_player: bool = false
 func _ready() -> void:
 	add_to_group("soldier_views")
 	SectorSim.soldier_joined.connect(_add)
+	SectorSim.soldier_left.connect(func(id: String) -> void:
+		if _views.has(id):
+			_views[id].queue_free()
+			_views.erase(id))
 	SectorSim.sector_reset.connect(_rebuild)
 	SectorSim.shot_fired.connect(_on_shot)
 	SectorSim.soldier_down.connect(func(_id: String, _dead: bool) -> void: _trim_bodies())

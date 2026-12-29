@@ -8,6 +8,15 @@ extends SceneTree
 ## Newer tests live in tests/suites/suite_<name>.gd. Everything runs by default; to run parts side by
 ## side, name them after a double dash: `... --script res://tests/run_tests.gd -- base` or `-- gunnery`.
 
+## Counts script errors. One stops a test halfway, and without this the checks that never ran would go
+## unnoticed and the suite would still call itself green.
+class ErrorWatch extends Logger:
+	var count: int = 0
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String, _notify: bool, error_type: int, _traces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_SCRIPT:
+			count += 1
+
+var _watch := ErrorWatch.new()
 var _failures: int = 0
 var _assertions: int = 0
 var _arrived_events: Array[Dictionary] = []
@@ -23,6 +32,7 @@ func _process(_delta: float) -> bool:
 
 func _run_all() -> void:
 	print("=== Omne Bellum Headless Invariant Suite ===")
+	OS.add_logger(_watch)
 	root.get_node("AIDirector").enabled = false
 	var wanted := OS.get_cmdline_user_args()
 	if wanted.is_empty() or wanted.has("base"):
@@ -35,6 +45,8 @@ func _run_all() -> void:
 		if suite != null and suite.can_instantiate():
 			root.get_node("AIDirector").enabled = false
 			await suite.new().run(self)
+	OS.remove_logger(_watch)
+	check(_watch.count == 0, "%d script errors while testing" % _watch.count)
 	if _failures > 0:
 		push_error("FAILED: %d/%d assertions failed." % [_failures, _assertions])
 		quit(1)

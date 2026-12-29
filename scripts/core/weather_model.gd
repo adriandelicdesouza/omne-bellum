@@ -18,7 +18,7 @@ static func daylight(sim_seconds: float) -> float:
 static func rain(sim_seconds: float) -> float:
 	var h := sim_seconds / 3600.0
 	var wave := sin(h * 0.83 - 0.9) * 0.6 + sin(h * 0.31 - 0.9) * 0.5 # assumption: rhythm of the showers
-	return smoothstep(0.25, 0.85, wave)
+	return smoothstep(0.25, 0.85, wave) * SeasonModel.rainfall()
 
 ## Wind near the ground as the way it blows, in m/s on the XZ plane. Mostly out of the south-west,
 ## stronger in rain. assumption: 2.5 to 9 m/s and a slow swing of about 35 degrees either way.
