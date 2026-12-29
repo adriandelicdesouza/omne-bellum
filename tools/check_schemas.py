@@ -95,9 +95,7 @@ def _number_paths(val: Any, path: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
 
 
 def unmarked_numbers(data: dict[str, Any]) -> list[str]:
-    """D8: a shipped pack says of every number that it is an estimate, until a source for it is cited.
-
-    When a number gets a source, name the source in its entry instead."""
+    """D8: a shipped pack says of every number where it comes from, or that it is an estimate."""
     numbers = _number_paths(data) - {("year",)}
     marks = data.get("assumptions", {})
     marks = [tuple(key.split(".")) for key in marks] if isinstance(marks, dict) else []

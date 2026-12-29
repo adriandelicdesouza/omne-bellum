@@ -668,7 +668,7 @@
     },
     "assumptions": {
       "type": "object",
-      "description": "Numbers without a cited source: a field's path (* stands for any name, and a path covers everything below it) and why the value was chosen. The game ignores this.",
+      "description": "Where each number comes from: a field's path (* stands for any name, and a path covers everything below it), then its source, or that it is an estimate. The game ignores this.",
       "additionalProperties": {
         "type": "string",
         "minLength": 1
