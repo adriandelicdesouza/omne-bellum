@@ -242,6 +242,8 @@ func reset_vertical_slice_state(with_units: bool = true, opening: Array = SLICE_
 		var side: Array = starts[row[2]]
 		var alone := opening.filter(func(r: Array) -> bool: return r[2] == row[2]).size() == 1
 		_add_squad(row[0], row[1], row[2], ((side[0] as Vector2) + side[1]) * 0.5 if alone else side[squad_ids(row[2]).size()])
+	if opening == OUTPOST_SQUADS:
+		base.open_outpost() # before the views look, so that they draw the first crews and the depot
 	sector_reset.emit()
 
 func make_gun(gun_id: String, at: Vector2) -> Dictionary:

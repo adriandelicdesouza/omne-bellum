@@ -571,7 +571,7 @@ func found_problem(branch: String) -> String:
 	var spec: Dictionary = Formations.BRANCHES[branch]
 	var ready := Formations.waiting(sim.entities).size()
 	if ready < int(spec["least"]):
-		return "Needs %d trained men in camp. There %s %d." % [spec["least"], "is" if ready == 1 else "are", ready]
+		return "Needs %d trained %s in camp. %s ready." % [spec["least"], "man" if int(spec["least"]) == 1 else "men", "None is" if ready == 0 else ("One is" if ready == 1 else "%d are" % ready)]
 	if branch != "line":
 		return ""
 	if line_squads().size() >= squad_limit():

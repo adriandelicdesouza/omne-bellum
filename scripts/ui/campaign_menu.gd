@@ -307,6 +307,9 @@ func _setup_rows() -> Array:
 	return [
 		["era", "Era", "Weapons, radios, supply lines and the way both armies fight.", EraLoader.choices()],
 		["biome", "Country", "The ground the war is fought over. Any era can be fought anywhere.", BIOME_WORDS],
+		["quiet_hours", "Time to build up", "Both sides begin with a handful of men and a small camp. This is how long before anybody attacks.", [
+			[1.0, "Hardly any", "An hour on the clock."], [3.0, "A morning", "Three hours: enough for beds and a second squad."],
+			[8.0, "A day's work", "Eight hours. He uses them as well."]]],
 		["artillery_difficulty", "Artillery", "How much of the gunner's work is yours.", [
 			[0, "Assisted", "Pick a target; the crew lays the gun."], [1, "Standard", "Cranks and a bearing and range card."],
 			[2, "Manual", "Dial mils on the sight from the spotter's corrections."], [3, "Full simulation", "Charges, wind, height and bracketing."]]],
@@ -373,28 +376,41 @@ func _new_page() -> void:
 		var era := EraLoader.current_id()
 		if EraLoader.pack(era).is_empty(): # loaded from a save whose pack is no longer there
 			era = String(EraLoader.choices()[0][0])
-		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false}
+		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false, "quiet_hours": 3.0}
 		for key in CampaignStore.TOGGLES:
 			_setup[key] = GameState.get(key)
 	_start_page("New campaign", _home)
 	if running():
 		_box.add_child(PaperKit.label("The present campaign is saved first.", 13, PaperKit.FADED))
+	_setup_lines(["era", "biome", "quiet_hours"], _new_page)
+	_pick(_box, "How real it should be", _rules_page)
+	_box.add_child(PaperKit.label(", ".join(_setup_rows().slice(3).map(func(r: Array) -> String: return "%s: %s" % [r[1], String(_word(r[3], _setup[r[0]])).to_lower()])) + ".", 12, PaperKit.FADED))
+	_box.add_child(PaperKit.rule())
+	_pick(_box, "Begin the war", _begin)
+	_footer("Back [Esc]")
+
+func _rules_page() -> void:
+	_start_page("How real it should be", _new_page)
+	_setup_lines(["artillery_difficulty", "medical_realism_level", "human_layer_enabled", "permadeath_enabled", "offline_persistence", "seasonal_drift_enabled"], _rules_page)
+	_footer("Back [Esc]")
+
+## One line for each choice; picking one opens its list beside the sheet.
+func _setup_lines(keys: Array, page: Callable) -> void:
 	for row in _setup_rows():
+		if not keys.has(row[0]):
+			continue
 		var mixed: bool = row[0] == "era" and not _setup["swaps"].is_empty()
 		_pick(_box, "%s: %s%s" % [row[1], _word(row[3], _setup[row[0]]), ", mixed" if mixed else ""], func() -> void:
 			if row[0] == "era":
 				_era_page()
 				return
-			_new_page()
-			_back = _new_page
+			page.call()
+			_back = page
 			_choices(row[1], row[2], row[3], _setup[row[0]], func(v: Variant) -> void:
 				_setup[row[0]] = v
 				if row[0] == "biome":
 					_setup["own_biome"] = true
-				_new_page()))
-	_box.add_child(PaperKit.rule())
-	_pick(_box, "Begin the war", _begin)
-	_footer("Back [Esc]")
+				page.call()))
 
 func _begin() -> void:
 	if running() and can_save().is_empty():
@@ -402,7 +418,7 @@ func _begin() -> void:
 	EraLoader.use(_setup["era"], _setup["swaps"])
 	for key in CampaignStore.TOGGLES:
 		GameState.set(key, _setup[key])
-	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"])
+	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"], {"opening": "outpost", "quiet_hours": _setup["quiet_hours"]})
 
 func _quit() -> void:
 	if can_save().is_empty():

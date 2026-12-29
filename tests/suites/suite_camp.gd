@@ -29,6 +29,7 @@ func run(t: SceneTree) -> void:
 	_test_enemy_grows(t)
 	_test_marches(t)
 	brains.enabled = true
+	_test_quiet_hours(t)
 	_test_enemy_plan(t)
 	_test_old_opening(t)
 	_sim.theatre = null
@@ -415,6 +416,18 @@ func _test_marches(t: SceneTree) -> void:
 	t.check(not th.send_squad("alpha", "c2r0").contains("two hours"), "docs/11: the last squad can't be sent away")
 
 ## The enemy commander leads as many squads as he has (docs/06).
+## With every brain running, as in the real game.
+func _test_quiet_hours(t: SceneTree) -> void:
+	_open(2.0)
+	var shots := [0]
+	var count := func(_shot: Dictionary) -> void: shots[0] += 1
+	_sim.shot_fired.connect(count)
+	_step(470.0, 0.25)
+	_sim.shot_fired.disconnect(count)
+	t.check(shots[0] == 0 and _sim.squad_ids("enemy").all(func(id: String) -> bool: return _sim.squads[id]["order"] == "HOLD"), "docs/11: nobody starts anything during the quiet hours (%d shots)" % shots[0])
+	_step(260.0, 0.25)
+	t.check(_sim.squads.values().any(func(q: Dictionary) -> bool: return q["faction"] == "enemy" and q["order"] != "HOLD"), "docs/11: and the enemy comes once they are over")
+
 func _test_enemy_plan(t: SceneTree) -> void:
 	_open(0.0)
 	for i in range(3):

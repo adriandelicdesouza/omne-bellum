@@ -138,7 +138,6 @@ func open(new_seed: int, new_biome: String, setup: Dictionary = {}) -> void:
 	GameState.reset_stocks()
 	sim.reset_vertical_slice_state(true, sim.OUTPOST_SQUADS if small else sim.SLICE_SQUADS)
 	if small:
-		sim.base.open_outpost()
 		sim.supply.enabled = true
 		sim.reserves = OUTPOST_RESERVES.duplicate()
 		sim.quiet_until = quiet
@@ -706,7 +705,7 @@ func _reserves_of(id: String) -> Dictionary:
 ## Our bases in sectors we are not in go on building and taking men in, and every base still has the use
 ## of what stands in the sector behind it.
 func _keep_bases() -> void:
-	for id in contested_ids():
+	for id in _feeding_order("friendly"):
 		var row: int = sectors[id]["row"]
 		var ours: Array = []
 		for col in range(int(sectors[id]["col"])):

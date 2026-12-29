@@ -4,7 +4,10 @@ extends Control
 ## from their last status report and enemy sightings with the time they were seen. Orders are drawn
 ## straight onto the sheet: choose a squad, choose an order, then click or drag on the map.
 
-enum Tool { HOLD, ATTACK, FALLBACK, BUILD, FIRE, WATCH, STRIKE }
+enum Tool { HOLD, ATTACK, FALLBACK, BUILD, FIRE, WATCH, STRIKE, CAMP }
+
+const SQUADS_SHOWN: int = 2 # on the first sheet; a bigger army is chosen from a list of its own
+const PER_PAGE: int = 6
 
 const TOOL_ORDER: Dictionary = {Tool.HOLD: "HOLD", Tool.ATTACK: "ADVANCE", Tool.FALLBACK: "FALLBACK"}
 const TOOL_HINT: Dictionary = {
@@ -22,6 +25,17 @@ var _show_theatre: bool = false
 var _tool: Tool = Tool.HOLD
 var _work: String = "trench"
 var _building: bool = false # the list of fieldworks is open
+var _page: String = "" # another list: "build", a group of buildings, "projects", "project" or "squads"
+var _from: int = 0
+var _platoon: int = 0 # orders go to all of it
+var _camp_kind: String = "tent"
+var _yaw: float = 0.0
+var _zoom: float = 1.0
+var _corner: Vector2 = Vector2.ZERO # the part of the sheet at the top left, from 0 to 1
+var _at_camp: bool = false # opened close in by itself, and goes back out the same way
+var _labels: Array[Rect2] = [] # taken by words this frame
+var _project: String = ""
+var _mouse: Vector2 = Vector2.INF
 var _flying: bool = false # the list of guns and aircraft is open
 var _actions: Array[Callable] = []
 var _column: VBoxContainer
@@ -44,6 +58,7 @@ func _ready() -> void:
 	_map.draw.connect(_draw_map)
 	_map.gui_input.connect(_on_map_input)
 	_map.mouse_default_cursor_shape = Control.CURSOR_CROSS
+	_map.clip_contents = true
 	add_child(_map)
 	_theatre = TheatreMapView.new()
 	_theatre.visible = false
@@ -77,6 +92,9 @@ func _ready() -> void:
 			_show_theatre = false
 			_building = false
 			_flying = false
+			_page = ""
+			_mouse = Vector2.INF
+			_look_at_all()
 			_rebuild())
 	_lay_out()
 
@@ -99,7 +117,30 @@ func _process(delta: float) -> void:
 		_rebuild()
 
 func handle_key(event: InputEvent) -> bool:
+	if event.is_action_pressed("exit_station") and (_building or _flying or not _page.is_empty()):
+		_back()
+		return true
 	return PaperKit.press_number(event, _actions)
+
+## One sheet back: from a project to the list, from a list to the orders.
+func _back() -> void:
+	var was := _page
+	_flying = false
+	_page = ""
+	if _building and SectorSim.base.active or was in Buildings.GROUPS.map(func(g: Array) -> String: return g[0]) or was == "projects":
+		_page = "build"
+	elif was == "project":
+		_page = "projects"
+	_building = false
+	_from = 0
+	_note = ""
+	_rebuild()
+
+func _turn_to(page: String) -> void:
+	_page = page
+	_from = 0
+	_note = ""
+	_rebuild()
 
 # ------------------------------------------------------------------ order sheet
 
@@ -108,6 +149,7 @@ func _pick(text: String, callback: Callable, chosen: bool = false, enabled: bool
 	_column.add_child(PaperKit.wrapped(PaperKit.pick(_actions.size(), text, callback, enabled, chosen)))
 
 func _rebuild() -> void:
+	_mind_the_view()
 	_actions.clear()
 	for box in [_column, _foot_box]:
 		for c in box.get_children():
@@ -125,6 +167,7 @@ func _rebuild() -> void:
 	_theatre.visible = _show_theatre and SectorSim.theatre != null
 	_map.visible = not _theatre.visible
 	if _theatre.visible:
+		_theatre.squad = _squad
 		_theatre.fill(_column, _actions)
 		_foot("Back to the sector map")
 		return
@@ -134,19 +177,39 @@ func _rebuild() -> void:
 	if _flying:
 		_air_list()
 		return
+	var base: BaseSim = SectorSim.base
 	var ours := SectorSim.squad_ids("friendly")
 	if not ours.has(_squad) and not ours.is_empty():
 		_squad = ours[0]
-	for id in ours:
-		_pick(_squad_line(id), func() -> void:
-			_squad = id
-			_rebuild(), _squad == id)
+	if base.platoon(_platoon).is_empty():
+		_platoon = 0
+	match _page:
+		"": pass
+		"build": return _build_list()
+		"projects": return _project_list()
+		"project": return _project_sheet()
+		"squads": return _squad_list(ours)
+		_: return _camp_list()
+	if ours.size() <= SQUADS_SHOWN:
+		for id in ours:
+			_pick(_squad_line(id), func() -> void:
+				_squad = id
+				_rebuild(), _squad == id)
+	else:
+		_pick("%s Platoon, %d squads" % [Formations.ordinal(_platoon), base.platoon(_platoon).size()] if _platoon > 0 else _squad_line(_squad), _turn_to.bind("squads"), true)
+		_column.add_child(PaperKit.label("%d squads in this sector. Click to choose another, or right-click one on the map. The wheel zooms." % ours.size(), 12, PaperKit.FADED))
 	_column.add_child(PaperKit.rule())
 	for t in [[Tool.HOLD, "Hold here"], [Tool.ATTACK, "Attack to here"], [Tool.FALLBACK, "Pull back to here"]]:
 		_pick(t[1], _choose.bind(t[0]), _tool == t[0])
-	_pick("Build: %s" % String(Fieldworks.KINDS[_work]["label"]).to_lower() if _tool == Tool.BUILD else "Build fieldworks", func() -> void:
-		_building = true
-		_rebuild(), _tool == Tool.BUILD)
+	var placing := ""
+	if _tool == Tool.BUILD:
+		placing = String(Fieldworks.KINDS[_work]["label"]).to_lower()
+	elif _tool == Tool.CAMP:
+		placing = String(Buildings.KINDS[_camp_kind]["label"]).to_lower()
+	_pick("Build: %s" % placing if not placing.is_empty() else ("Build" if base.active else "Build fieldworks"), func() -> void:
+		_building = not base.active
+		_page = "build" if base.active else ""
+		_rebuild(), not placing.is_empty())
 	var shells := GameState.artillery_shell_crates
 	if EraLoader.air("recon").is_empty() and EraLoader.air("strike").is_empty():
 		_pick("Artillery (%d shells)" % shells, _choose.bind(Tool.FIRE), _tool == Tool.FIRE, shells > 0)
@@ -161,15 +224,132 @@ func _rebuild() -> void:
 		_note = "%s will come back to headquarters and rest. Nobody holds their stretch meanwhile." % SectorSim.squads[_squad]["name"]
 		_rebuild(), off_line, not ours.is_empty() and not off_line)
 	_column.add_child(PaperKit.label("Crates: %d at the rear, %d forward." % [GameState.backline_ammo_crates, GameState.forward_ammo_crates], 13, PaperKit.RED if GameState.forward_ammo_crates < 5 else PaperKit.FADED))
-	_column.add_child(PaperKit.label("Replacements left: %d" % int(SectorSim.reserves["friendly"]), 13, PaperKit.FADED))
+	if base.active:
+		_column.add_child(PaperKit.label(WarWords.camp(), 13, PaperKit.FADED))
+	else:
+		_column.add_child(PaperKit.label("Replacements left: %d" % int(SectorSim.reserves["friendly"]), 13, PaperKit.FADED))
 	_column.add_child(PaperKit.label(WarWords.objective(), 13))
 	_column.add_child(PaperKit.label(_note if not _note.is_empty() else _hint(), 13, PaperKit.BLUE))
 	_foot("Theatre map")
 
 func _hint() -> String:
+	if _tool == Tool.CAMP:
+		return "Drag a line on the map." if Buildings.is_line(_camp_kind) else "Click where it should stand. A right click turns it. The wheel zooms, and holding it down slides the map."
 	if _tool != Tool.BUILD:
 		return TOOL_HINT[_tool]
 	return "Click where it should stand." if Fieldworks.is_spot(_work) else "Drag a line on the map. The squad moves there and builds."
+
+# ------------------------------------------------------------------ the camp
+
+func _build_list() -> void:
+	var base: BaseSim = SectorSim.base
+	_column.add_child(PaperKit.heading("Build", 17))
+	_column.add_child(PaperKit.label("Building materials: %d crates. Engineers: %d." % [base.materials(), base.trade("engineers").size()], 13, PaperKit.RED if base.materials() == 0 else PaperKit.FADED))
+	for g in Buildings.GROUPS:
+		_pick(g[1], _turn_to.bind(g[0]))
+	_pick("Fieldworks, dug by a squad", func() -> void:
+		_building = true
+		_page = ""
+		_rebuild())
+	var waiting := base.sites().size()
+	_pick("What we have, and what is being built (%d)" % waiting if waiting > 0 else "What we have", _turn_to.bind("projects"), false, not base.buildings.is_empty())
+	_column.add_child(PaperKit.rule())
+	_column.add_child(PaperKit.label(WarWords.camp(), 13, PaperKit.FADED))
+	_pick("Back to the orders", _back)
+
+func _camp_list() -> void:
+	for g in Buildings.GROUPS:
+		if g[0] == _page:
+			_column.add_child(PaperKit.heading(g[1], 17))
+	_column.add_child(PaperKit.label("Building materials: %d crates." % SectorSim.base.materials(), 13, PaperKit.FADED))
+	for kind in Buildings.of_group(_page):
+		var spec: Dictionary = Buildings.KINDS[kind]
+		var price := "1 crate for %d m" % int(spec["crate_m"]) if Buildings.is_line(kind) else "%d crates" % int(spec["crates"])
+		_pick("%s, %s" % [spec["label"], price], func() -> void:
+			_camp_kind = kind
+			_tool = Tool.CAMP
+			_page = ""
+			_note = ""
+			_rebuild(), _tool == Tool.CAMP and _camp_kind == kind)
+		_column.add_child(PaperKit.label(spec["about"], 12, PaperKit.FADED))
+	_pick("Back", _back)
+
+static func state_of(b: Dictionary) -> String:
+	if not bool(b["built"]):
+		return "%d%%%s" % [int(float(b["progress"]) * 100.0), "" if String(b["held"]).is_empty() else ", " + b["held"]]
+	if float(b["integrity"]) < BaseSim.REPAIR_BELOW:
+		return "damaged"
+	return "working" if SectorSim.base.staffed(b) else "needs %s" % String(Formations.BRANCHES[Buildings.KINDS[b["kind"]]["staff"][0]]["label"]).to_lower()
+
+## Numbered rows with one key for the next page.
+func _paged(items: Array, row: Callable) -> void:
+	if _from >= items.size():
+		_from = 0
+	for item in items.slice(_from, _from + PER_PAGE):
+		row.call(item)
+	if items.size() > PER_PAGE:
+		_pick("More (%d of %d)" % [_from / PER_PAGE + 1, ceili(items.size() / float(PER_PAGE))], func() -> void:
+			_from += PER_PAGE
+			_rebuild())
+
+func _project_list() -> void:
+	var base: BaseSim = SectorSim.base
+	_column.add_child(PaperKit.heading("Our buildings", 17))
+	_column.add_child(PaperKit.label("The crews work down this list from the top.", 12, PaperKit.FADED))
+	var items: Array = base.sites()
+	items.append_array(base.buildings.values().filter(func(b: Dictionary) -> bool: return not items.has(b)))
+	_paged(items, func(b: Dictionary) -> void:
+		_pick("%s, %s: %s" % [b["label"], SectorLayout.grid_ref(b["pos"]), state_of(b)], func() -> void:
+			_project = b["id"]
+			_turn_to("project")))
+	_pick("Back", _back)
+
+func _project_sheet() -> void:
+	var base: BaseSim = SectorSim.base
+	var b: Dictionary = base.buildings.get(_project, {})
+	if b.is_empty():
+		_back()
+		return
+	_column.add_child(PaperKit.heading(b["label"], 17))
+	_column.add_child(PaperKit.label("%s, %s." % [SectorLayout.grid_ref(b["pos"]), state_of(b)], 14))
+	_column.add_child(PaperKit.label(Buildings.KINDS[b["kind"]]["about"], 12, PaperKit.FADED))
+	if not bool(b["built"]):
+		_column.add_child(PaperKit.label("Materials: %d of %d crates on the site." % [int(b["crates_in"]), int(b["crates_need"])], 13))
+	elif not (b["stock"] as Dictionary).is_empty():
+		_column.add_child(PaperKit.label("In store: %s." % (Stores.describe(b["stock"]) if Stores.total(b["stock"]) > 0 else "nothing yet"), 13))
+	_pick("Build this first", func() -> void:
+		base.hurry(_project)
+		_back(), false, base.sites().has(b))
+	_pick("Take it down" if bool(b["built"]) else "Call it off", func() -> void:
+		var said := base.remove(_project)
+		_back()
+		_note = said)
+	_pick("Back", _back)
+
+func _squad_list(ours: Array[String]) -> void:
+	_column.add_child(PaperKit.heading("Who gets the order", 17))
+	var rows: Array = []
+	for n in range(1, SectorSim.base.platoon_limit() + 1):
+		if not SectorSim.base.platoon(n).is_empty():
+			rows.append(n)
+	rows.append_array(ours)
+	_paged(rows, func(row: Variant) -> void:
+		if row is int:
+			_pick("%s Platoon: %s" % [Formations.ordinal(row), ", ".join(SectorSim.base.platoon(row).map(func(id: String) -> String: return SectorSim.squads[id]["name"]))], func() -> void:
+				_platoon = row
+				_back(), _platoon == row)
+		else:
+			_pick(_squad_line(row), func() -> void:
+				_squad = row
+				_platoon = 0
+				_back(), _platoon == 0 and _squad == row))
+	_pick("Back to the orders", _back)
+
+## Everybody the next order goes to.
+func _receivers() -> Array[String]:
+	if _platoon > 0:
+		return SectorSim.base.platoon(_platoon)
+	return [_squad] if SectorSim.squads.has(_squad) else []
 
 func _works_list() -> void:
 	_column.add_child(PaperKit.heading("Fieldworks", 17))
@@ -182,9 +362,7 @@ func _works_list() -> void:
 			_note = ""
 			_rebuild(), _tool == Tool.BUILD and _work == kind, EraLoader.allows_work(kind))
 		_column.add_child(PaperKit.label(Fieldworks.KINDS[kind]["about"] if EraLoader.allows_work(kind) else "Not used by this army.", 12, PaperKit.FADED))
-	_pick("Back to the orders", func() -> void:
-		_building = false
-		_rebuild())
+	_pick("Back", _back)
 
 ## Guns, watchers and strike drones, for eras that have aircraft (D8).
 func _air_list() -> void:
@@ -238,24 +416,72 @@ func _choose(t: Tool) -> void:
 
 # ------------------------------------------------------------------ drawing on the map
 
+const ZOOM_MOST: float = 6.0
+const ZOOM_CAMP: float = 4.5
+
 func _to_px(p: Vector2) -> Vector2:
-	return MapSheet.to_uv(p) * _map.size
+	return (MapSheet.to_uv(p) - _corner) * _map.size * _zoom
 
 func _to_world(px: Vector2) -> Vector2:
-	return MapSheet.from_uv(px / _map.size)
+	return MapSheet.from_uv(px / (_map.size * _zoom) + _corner)
+
+func _px_per_m() -> float:
+	return _map.size.x * _zoom / MapSheet.AREA.size.x
+
+func _look_at_all() -> void:
+	_zoom = 1.0
+	_corner = Vector2.ZERO
+	_at_camp = false
+
+## Zooms with this place on the sheet staying where it is under the pointer.
+func _zoom_to(z: float, px: Vector2) -> void:
+	var under := px / (_map.size * _zoom) + _corner
+	_zoom = clampf(z, 1.0, ZOOM_MOST)
+	_slide_to(under - px / (_map.size * _zoom))
+	_at_camp = false
+
+func _slide_to(corner: Vector2) -> void:
+	_corner = corner.clamp(Vector2.ZERO, Vector2.ONE * (1.0 - 1.0 / _zoom))
+
+## Placing a building is close work, so the sheet opens on the camp and goes back out afterwards.
+func _mind_the_view() -> void:
+	var close: bool = _tool == Tool.CAMP or not _page in ["", "squads"]
+	if close and is_equal_approx(_zoom, 1.0):
+		_zoom = ZOOM_CAMP
+		_slide_to(MapSheet.to_uv(SectorLayout.HQ + Vector2(-40.0, 0.0)) - Vector2.ONE * 0.5 / _zoom)
+		_at_camp = true
+	elif not close and _at_camp:
+		_look_at_all()
 
 func _on_map_input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		_mouse = _to_world(event.position)
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_zoom_to(_zoom * (1.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8), event.position)
+		elif event.button_index == MOUSE_BUTTON_RIGHT and _tool == Tool.CAMP:
+			_yaw = wrapf(_yaw + PI / 8.0, -PI, PI)
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			_choose_near(event.position)
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
+		_slide_to(_corner - event.relative / (_map.size * _zoom))
 	if event is InputEventMouseMotion and _drag_from != Vector2.INF:
 		_drag_to = _to_world(event.position)
 	if not (event is InputEventMouseButton) or event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	var at := _to_world(event.position)
 	if event.pressed:
-		if _tool == Tool.BUILD:
+		if _tool == Tool.BUILD or _tool == Tool.CAMP and Buildings.is_line(_camp_kind):
 			_drag_from = at
 			_drag_to = at
+		elif _tool == Tool.CAMP:
+			_put_up(at)
 		else:
 			_give(at)
+	elif _drag_from != Vector2.INF and _tool == Tool.CAMP:
+		var from := _drag_from
+		_drag_from = Vector2.INF
+		_put_up(from, at)
 	elif _drag_from != Vector2.INF:
 		var problem := SectorSim.work_problem(_work, _drag_from, at)
 		var bp := SectorSim.place_work(_work, _drag_from, at)
@@ -267,6 +493,26 @@ func _on_map_input(event: InputEvent) -> void:
 			_note = "%s will build it. %d crate%s of materials." % [SectorSim.squads[_squad]["name"], int(bp["crates_owed"]), "" if int(bp["crates_owed"]) == 1 else "s"]
 		_rebuild()
 
+func _put_up(at: Vector2, to: Vector2 = Vector2.INF) -> void:
+	var base: BaseSim = SectorSim.base
+	_note = base.site_problem(_camp_kind, at, to, _yaw)
+	if _note.is_empty():
+		var b := base.place(_camp_kind, at, to, _yaw)
+		get_tree().call_group("sound_bank", "play_local", "paper", -12.0)
+		_note = "%s marked at %s. It takes %d crate%s." % [b["label"], SectorLayout.grid_ref(b["pos"]), int(b["crates_need"]), "" if int(b["crates_need"]) == 1 else "s"]
+	_rebuild()
+
+## A right click on the map picks the squad whose sign is there.
+func _choose_near(px: Vector2) -> void:
+	var best := 26.0
+	for id in SectorSim.squad_ids("friendly"):
+		var d := _to_px(_reported_at(id)).distance_to(px)
+		if d < best:
+			best = d
+			_squad = id
+			_platoon = 0
+	_rebuild()
+
 func _give(at: Vector2) -> void:
 	get_tree().call_group("sound_bank", "play_local", "paper", -12.0)
 	if _tool == Tool.FIRE:
@@ -277,26 +523,36 @@ func _give(at: Vector2) -> void:
 	elif _tool == Tool.STRIKE:
 		_note = SectorSim.air.strike_at("friendly", at)
 	else:
-		SectorSim.issue_squad_order(_squad, TOOL_ORDER[_tool], at)
-		_note = "Order on its way to %s, %s." % [SectorSim.squads[_squad]["name"], SectorLayout.grid_ref(at)]
+		var to := _receivers()
+		for i in range(to.size()): # a platoon goes in side by side
+			SectorSim.issue_squad_order(to[i], TOOL_ORDER[_tool], at + Vector2(0.0, 26.0 * (i - (to.size() - 1) * 0.5)))
+		if not to.is_empty():
+			_note = "Order on its way to %s, %s." % ["%s Platoon" % Formations.ordinal(_platoon) if _platoon > 0 else SectorSim.squads[_squad]["name"], SectorLayout.grid_ref(at)]
 	_rebuild()
 
 func _text(at: Vector2, text: String, px: int, color: Color, centred: bool = true) -> void:
 	var font := PaperKit.typewriter()
 	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
-	_map.draw_string(font, at - Vector2(w * 0.5 if centred else 0.0, 0.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, color)
+	var room := Rect2(at - Vector2(w * 0.5 if centred else 0.0, px), Vector2(w, px + 1.0))
+	for i in range(5): # words that would lie on others move down a line
+		if not _labels.any(func(r: Rect2) -> bool: return r.intersects(room)):
+			break
+		room.position.y += px + 1.0
+	_labels.append(room)
+	_map.draw_string(font, room.position + Vector2(0.0, px), text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, color)
 
 func _draw_map() -> void:
-	_map.draw_rect(Rect2(Vector2(5, 7), _map.size), Color(0, 0, 0, 0.4))
-	_map.draw_texture_rect(MapSheet.texture(), Rect2(Vector2.ZERO, _map.size), false)
+	_labels.clear()
+	_map.draw_texture_rect(MapSheet.texture(), Rect2(-_corner * _map.size * _zoom, _map.size * _zoom), false)
 	_draw_grid()
 	for site in [[SectorLayout.HQ, "HQ"], [SectorLayout.BACKLINE_DEPOT, "Rear depot"], [SectorLayout.FORWARD_DEPOT, "Forward depot"], [SectorLayout.GUN_PIT, "Battery"]]:
 		var p := _to_px(site[0])
 		_map.draw_rect(Rect2(p - Vector2(5, 5), Vector2(10, 10)), PaperKit.BLUE, false, 2.0)
 		_text(p + Vector2(0, 21), site[1], 12, PaperKit.BLUE)
 	var goal := _to_px(SectorLayout.VILLAGE)
-	_map.draw_arc(goal, 62.0 * _map.size.x / MapSheet.AREA.size.x, 0.0, TAU, 48, Color(PaperKit.RED, 0.75), 2.0, true)
-	_text(goal + Vector2(0, 62.0 * _map.size.x / MapSheet.AREA.size.x + 16), SectorLayout.VILLAGE_NAME, 14, PaperKit.RED)
+	_map.draw_arc(goal, 62.0 * _px_per_m(), 0.0, TAU, 48, Color(PaperKit.RED, 0.75), 2.0, true)
+	_text(goal + Vector2(0, 62.0 * _px_per_m() + 16), SectorLayout.VILLAGE_NAME, 14, PaperKit.RED)
+	_draw_camp()
 	_draw_trenches()
 	for c in SectorSim.craters:
 		if bool(c["reported"]):
@@ -309,10 +565,52 @@ func _draw_map() -> void:
 	_draw_machines()
 	if _drag_from != Vector2.INF:
 		var a := _to_px(_drag_from)
-		var reach := float(Fieldworks.KINDS[_work]["max"])
+		var reach := float(Buildings.KINDS[_camp_kind]["max"] if _tool == Tool.CAMP else Fieldworks.KINDS[_work]["max"])
 		var b := _to_px(_drag_from + (_drag_to - _drag_from).limit_length(reach))
 		_map.draw_line(a, b, PaperKit.BLUE, 3.0, true)
 		_text(b + Vector2(0, -10), "%.0f m" % minf(reach, _drag_from.distance_to(_drag_to)), 12, PaperKit.BLUE)
+
+## Our buildings as an engineer would pencil them in, and the outline of the one about to be placed.
+func _draw_camp() -> void:
+	for b in SectorSim.base.buildings.values():
+		var done := bool(b["built"])
+		var ink := PaperKit.RED if done and float(b["integrity"]) < BaseSim.REPAIR_BELOW else PaperKit.BLUE
+		if Buildings.is_line(b["kind"]):
+			var a := _to_px(b["a"])
+			var z := _to_px(b["b"])
+			if done:
+				_map.draw_line(a, z, Color(0.34, 0.27, 0.18), 3.0, true)
+			else:
+				_map.draw_dashed_line(a, z, Color(ink, 0.7), 2.0, 5.0)
+			continue
+		var shape := _outline(b["kind"], b["pos"], float(b["yaw"]))
+		if done:
+			_map.draw_colored_polygon(shape, Color(ink, 0.45))
+		shape.append(shape[0])
+		_map.draw_polyline(shape, Color(ink, 1.0 if done else 0.6), 1.4, true)
+		if not done:
+			_text(_to_px(b["pos"]) + Vector2(0, 4), "%d%%" % int(float(b["progress"]) * 100.0), 11, ink)
+		elif _zoom > 3.0 or _mouse != Vector2.INF and Buildings.distance(b, _mouse) < 6.0:
+			var low := 0.0
+			for corner in shape:
+				low = maxf(low, corner.y)
+			_text(Vector2(_to_px(b["pos"]).x, low + 13.0), b["label"], 12, ink)
+	if _tool == Tool.CAMP and _mouse != Vector2.INF and not Buildings.is_line(_camp_kind) and _map.get_global_rect().has_point(_map.get_global_mouse_position()):
+		var problem: String = SectorSim.base.site_problem(_camp_kind, _mouse, Vector2.INF, _yaw)
+		var shape := _outline(_camp_kind, _mouse, _yaw)
+		shape.append(shape[0])
+		_map.draw_polyline(shape, PaperKit.BLUE if problem.is_empty() else PaperKit.RED, 2.0, true)
+		if not problem.is_empty():
+			_text(_to_px(_mouse) + Vector2(0, 26), problem, 12, PaperKit.RED)
+
+## Drawn no smaller than a sign that can be seen on the sheet.
+func _outline(kind: String, at: Vector2, yaw: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var half: Vector2 = Buildings.KINDS[kind]["size"] * 0.5
+	var scale := maxf(1.0, 5.0 / (minf(half.x, half.y) * _px_per_m()))
+	for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		out.append(_to_px(at + (half * corner * scale).rotated(-yaw)))
+	return out
 
 func _draw_grid() -> void:
 	for i in range(10):
@@ -394,7 +692,7 @@ func _draw_machines() -> void:
 			_text(p + Vector2(0, 20), "damaged", 11, PaperKit.RED)
 	var spot: Vector2 = SectorSim.air.spot["friendly"]
 	if spot != Vector2.INF and not EraLoader.air("recon").is_empty():
-		_map.draw_arc(_to_px(spot), float(EraLoader.air("recon")["view_m"]) * _map.size.x / MapSheet.AREA.size.x, 0.0, TAU, 40, Color(PaperKit.BLUE, 0.5), 1.2, true)
+		_map.draw_arc(_to_px(spot), float(EraLoader.air("recon")["view_m"]) * _px_per_m(), 0.0, TAU, 40, Color(PaperKit.BLUE, 0.5), 1.2, true)
 	for f in SectorSim.air.flights:
 		if f["side"] != "friendly":
 			continue
@@ -408,11 +706,14 @@ func _draw_machines() -> void:
 			_map.draw_circle(p, 4.0, PaperKit.RED)
 			_text(p + Vector2(0, -9), "bomb", 11, PaperKit.RED)
 
+## Where a squad last said it was, or where it was told to be before its first report.
+func _reported_at(id: String) -> Vector2:
+	return SectorSim.squad_reports.get(id, {}).get("pos", SectorSim.squads[id]["target"])
+
 func _draw_squad(id: String) -> void:
 	var squad: Dictionary = SectorSim.squads[id]
 	var rep: Dictionary = SectorSim.squad_reports.get(id, {})
-	var at: Vector2 = rep.get("pos", SectorLayout.ALPHA_START if SectorSim.squad_ids("friendly").find(id) == 0 else SectorLayout.BRAVO_START)
-	var p := _to_px(at)
+	var p := _to_px(_reported_at(id))
 	var pending := SectorSim.get_pending_order(id)
 	var goal: Vector2 = pending["target"] if not pending.is_empty() else squad["target"]
 	var g := _to_px(goal)
@@ -423,7 +724,7 @@ func _draw_squad(id: String) -> void:
 		_map.draw_line(g, g + back.rotated(-0.45), PaperKit.BLUE, 2.0, true)
 	var box := Rect2(p - Vector2(14, 9), Vector2(28, 18))
 	_map.draw_rect(box, Color(PaperKit.PAPER, 0.92))
-	_map.draw_rect(box, PaperKit.BLUE, false, 3.0 if id == _squad else 1.6)
+	_map.draw_rect(box, PaperKit.BLUE, false, 3.0 if _receivers().has(id) else 1.6)
 	_map.draw_line(box.position, box.end, PaperKit.BLUE, 1.2, true)
 	_map.draw_line(Vector2(box.position.x, box.end.y), Vector2(box.end.x, box.position.y), PaperKit.BLUE, 1.2, true)
 	_text(p + Vector2(0, -14), "%s %s" % [squad["name"], "" if rep.is_empty() else str(int(rep["strength"]))], 13, PaperKit.BLUE)

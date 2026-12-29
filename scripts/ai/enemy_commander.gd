@@ -42,8 +42,11 @@ func tick(dt: float) -> void:
 	_remember()
 
 func _decide() -> void:
-	_mortars()
 	var now := SectorSim.sector_time
+	if now < SectorSim.quiet_until and not _threat_near(SectorLayout.VILLAGE, 160.0):
+		_next_move = maxf(_next_move, SectorSim.quiet_until)
+		return # the build-up, unless we come for him first
+	_mortars()
 	var mine := SectorSim.squad_ids("enemy")
 	if mine.is_empty():
 		return

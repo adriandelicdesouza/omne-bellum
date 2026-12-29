@@ -125,6 +125,7 @@ All entries locked 2026-12-28.
 
 ## Answered questions
 
+- **Growing an army.** Decided by Adrian on 2026-12-29: the game has **no fixed number of squads, no starting army and no fixed series of objectives**. The player starts small and builds, recruits, organizes and supplies an army, and autonomous personnel do the building in the physical world. [11-bases-and-formations.md](11-bases-and-formations.md) describes it, and it wins where an older page speaks of two squads a side.
 - **O2. Terrain heightmap for spline trenching (Phase 1 M3).** Answered by Adrian on 2026-12-28: a **built-in chunked height grid in plain GDScript, with no terrain add-on**. The grid lives in `scripts/core/sector_terrain.gd`; trenches and craters are cut into it, and the 3D view, the soldiers and sight lines all read the same heights.
 - **O1. SQLite for campaign saves (Phase 2).** Answered by Adrian on 2026-12-28: a **small SQLite file reader and writer in plain GDScript, with no add-on**. Saves are ordinary `.sqlite` files that any SQLite tool can open. Each save rewrites the whole file, and the game runs no SQL queries. The code lives in `scripts/core/sqlite_file.gd`.
 

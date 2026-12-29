@@ -5,7 +5,9 @@ extends PanelContainer
 
 const STEPS: Array = [
 	["map", "Walk to the map table and press [F]. [WASD] moves, the mouse looks round."],
+	["camp", "Beds come first. At the map table pick \"Build\", \"Quarters and care\", \"Tents\", and click near headquarters. The engineers do the rest."],
 	["order", "Pick a squad, pick \"Hold here\", then click on the map. Orders take a moment to get through."],
+	["grow", "Recruits come by lorry while there are beds. At the personnel desk, open \"The army\" and form a squad when six men are ready. A training ground makes them ready sooner."],
 	["supply", "Step away with [Esc]. On the logistics board, start the supply runs, or the line runs dry within the day."],
 	["swap", "At the radio desk you can take over a squad leader, the lorry or the howitzer. Try one."],
 	["back", ""], # worded for the post he took
@@ -46,6 +48,8 @@ func _is_done(step: String) -> bool:
 		"map": return GameState.current_mode == GameState.Mode.MAP_TABLE
 		"order": return SectorSim.theatre != null and int(SectorSim.theatre.tally.get("orders", 0)) > 0
 		"supply": return SectorSim.supply.enabled
+		"camp": return not SectorSim.base.active or SectorSim.base.buildings.size() > 1 or SectorSim.theatre.active_id != "c2r1"
+		"grow": return not SectorSim.base.active or int(SectorSim.theatre.tally.get("formations", 0)) > 0
 		"swap": return post != "hq_commander"
 		"back": return post == "hq_commander"
 		"guns": return SectorSim.fire_missions_ordered > 0
@@ -63,12 +67,12 @@ static func attack_words() -> String:
 		var q: Dictionary = SectorSim.squads[id]
 		going = going or (q["order"] == "ADVANCE" and (q["target"] as Vector2).distance_to(SectorLayout.VILLAGE) < 90.0)
 	if men <= TOO_FEW:
-		return "You have %d men left. Pull both squads back to the ridge. Replacements walk up every few minutes; attack again with ten." % men
+		return "You have %d men left. %s" % [men, "Pull them back to the ridge and fill them up from camp." if SectorSim.base.active else "Pull both squads back to the ridge. Replacements walk up every few minutes; attack again with ten."]
 	if going:
 		return "They are going in. Keep the guns on the newest red marks. Three men alone in the town for ten minutes win the sector."
 	if men < ENOUGH_MEN:
-		return "Hold the ridge until you have ten men again, and keep shelling what they report. You have %d." % men
-	return "Shell the newest red marks about five times, then order both squads to attack the town together. It often takes a second attack. Time runs faster at the map table and in the bunk."
+		return "Hold the ridge until you have at least ten men in the line, and keep shelling what they report. You have %d." % men
+	return "Shell the newest red marks about five times, then order every squad to attack the town together. It often takes a second attack. Time runs faster at the map table and in the bunk."
 
 ## Called every frame by the HUD, which says whether anything more important covers the view.
 func tick(covered: bool) -> void:

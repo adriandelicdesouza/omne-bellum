@@ -25,6 +25,7 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 - [08 — WW2 Vertical Slice & Roadmap](docs/08-vertical-slice-roadmap.md)
 - [09 — Tech Stack, GOAP AI & AI Asset Pipeline](docs/09-tech-ai-assets.md)
 - [10 — Issue Templates](docs/10-issue-templates.md)
+- [11 — Bases and Formations](docs/11-bases-and-formations.md)
 
 ## Development Conventions & CI Gates
 - [CLAUDE.md](CLAUDE.md) — Binding rules & issue workflow
@@ -54,14 +55,14 @@ cd omne-bellum
 Open `project.godot` in **Godot 4.8**, the version it is tested on, and press **Play**. (4.3 is the oldest version the project aims for, but nobody has tried it there.)
 
 ### How it plays
-On a first campaign, short notes walk you through the opening: the map table, an order, the supply runs, taking over a man in the field, the guns and the attack. They stay until the first town is won, and say how to recover from a failed attack. `O` takes out the operation order again at any time on foot, with the state of all three fronts.
+On a first campaign, short notes walk you through the opening: the map table, the first beds, an order, a second squad, the supply runs, taking over a man in the field, the guns and the attack. They stay until the first town is won, and say how to recover from a failed attack. `O` takes out the operation order again at any time on foot, with the state of all three fronts.
 
-The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the country and how hard the guns, wounds and seasons should be. Your headquarters stands in one of fifteen sectors. Get three men into the town in front of you, clear it and hold it for ten minutes on the clock, then move headquarters and go on towards the enemy's capital. The war ends when a capital falls, or when an army has no men left to send and no will to go on. The last report then gives the totals, and you can begin again.
+The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the country, how long both sides have to build up, and how hard the guns, wounds and seasons should be. You begin with one rifle squad, a few engineers and carriers, a lorry, a howitzer and a dugout. Everything else you build: beds bring recruits, recruits become squads, and buildings let you lead, supply, heal and arm more of them. The enemy grows the same way. Your headquarters stands in one of fifteen sectors. Get three men into the town in front of you, clear it and hold it for ten minutes on the clock, then move headquarters and go on towards the enemy's capital. The war ends when a capital falls, or when an army has no men left to send and no will to go on. The last report then gives the totals, and you can begin again.
 
-1. **Map table:** pick a squad, pick an order, click the map. Drag to draw a trench or another fieldwork. Call artillery on what has been reported. In later eras, send the watcher and the strike drones from the same sheet. The theatre map shows the other fronts, and lets you choose which one is fed with men and convoys first.
-2. **Radio desk:** answer squads that call for help, or take over a squad leader, the supply lorry or the howitzer.
+1. **Map table:** pick a squad or a platoon, pick an order, click the map. Under Build, choose a building and click where it should stand. Engineers and carriers then put it up. The mouse wheel zooms, holding it down slides the map, and a right click turns the building. Drag to draw a trench or another fieldwork. Call artillery on what has been reported. In later eras, send the watcher and the strike drones from the same sheet. The theatre map shows the other fronts, and lets you choose which one is fed with men and convoys first.
+2. **Radio desk:** answer squads that call for help, or take over a squad leader, a lorry or a howitzer.
 3. **Logistics board:** start the supply runs, set how much of each crate the front should hold, and give convoys an escort. Where bombs are buried in the road, order it swept.
-4. **Personnel desk:** read and answer letters, and see the roll, the losses and past sitreps.
+4. **Personnel desk:** run the army: recruits, new squads and sections, platoons, lorries and guns. Move men between units and name leaders. Also read and answer letters, and see the roll, the losses and past sitreps.
 5. **In the field:** shoot, dig, treat the wounded and give orders on the spot. Carry a crate by hand from the depot or a lorry to a squad, a building site or the gun. `H` brings you back to the dugout.
 6. **Bunk:** sleep and let the front fight on. The Forward Depot runs dry in about ten minutes unless crates move.
 
