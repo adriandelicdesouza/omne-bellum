@@ -49,7 +49,7 @@ static func home(rng: RandomNumberGenerator, taken: Array[Vector2], sites: Array
 		choice.push_front(SectorLayout.VILLAGE)
 	for p in choice:
 		var at := p + Vector2(rng.randf_range(-12.0, 12.0), rng.randf_range(-12.0, 12.0))
-		if taken.all(func(t: Vector2) -> bool: return t.distance_to(at) > APART_M) and SectorTerrain.shared().obstacle_at(at.x, at.y) != SectorTerrain.Obstacle.BUILDING:
+		if taken.all(func(t: Vector2) -> bool: return t.distance_to(at) > APART_M) and SectorTerrain.shared().obstacle_at(at.x, at.y) != SectorTerrain.Obstacle.BUILDING and SectorTerrain.shared().depth_at(at) <= 0.0:
 			return at
 	return choice[0] + Vector2(30.0 * taken.size(), 20.0)
 

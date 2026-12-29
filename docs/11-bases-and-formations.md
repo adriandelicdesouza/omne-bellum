@@ -8,7 +8,7 @@ The same day he added: *you are making assumptions about unit counts and squad s
 
 ## How a war opens
 - The player loads the lorries of the first trip: men (16 to a lorry), building materials, ammunition and weapons, food and medical stores. He picks four, six or nine lorries. What is on them is what he has, next to a dugout, one lorry of the army's own and one howitzer. Nobody belongs to a unit yet.
-- The commanders of our other two fronts and every enemy commander load lorries of their own (`Deployment.draw`), decide how many men build and carry, and split the rest as they like, from one strong force to many small ones.
+- The commanders of our other fronts and every enemy commander load lorries of their own (`Deployment.draw`), decide how many men build and carry, and split the rest as they like, from one strong force to many small ones.
 - Where the enemy's men lie, what their commander is like and when he first stirs are drawn for every war. Nobody on our side is told any of it, and he may hold the town or leave it empty ([D12](00-decisions.md#d12)). The player only picks how tense the front is.
 - Wars saved before this change go on under their old rules, without a camp.
 

@@ -28,22 +28,27 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	if visible:
-		_map.custom_minimum_size.y = _map.size.x * MapSheet.AREA.size.y / MapSheet.AREA.size.x
+		_map.custom_minimum_size.y = _map.size.x * _shown().size.y / _shown().size.x
 		_map.queue_redraw()
 
+## The part of the sheet the gun can reach. The sheet of an older sector is no larger than that.
+static func _shown() -> Rect2:
+	return MapSheet.AREA if SectorLayout.WORLD == null else Rect2(-250.0, -434.5, 1580.0, 869.0)
+
 func _px(p: Vector2) -> Vector2:
-	return MapSheet.to_uv(p) * _map.size
+	return (p - _shown().position) / _shown().size * _map.size
 
 func _on_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		target_chosen.emit(MapSheet.from_uv(event.position / _map.size))
+		target_chosen.emit(_shown().position + event.position / _map.size * _shown().size)
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _draw_plan() -> void:
-	_map.draw_texture_rect(MapSheet.texture(), Rect2(Vector2.ZERO, _map.size), false)
+	var part := Rect2(MapSheet.to_uv(_shown().position) * Vector2(MapSheet.PIXELS), _shown().size / MapSheet.AREA.size * Vector2(MapSheet.PIXELS))
+	_map.draw_texture_rect_region(MapSheet.texture(), Rect2(Vector2.ZERO, _map.size), part)
 	var gun := SectorSim.get_entity(GunCardView.gun_id())
 	var at := Vector2(gun["pos"].x, gun["pos"].z)
-	var scale := _map.size.x / MapSheet.AREA.size.x
+	var scale := _map.size.x / _shown().size.x
 	_map.draw_arc(_px(at), SectorSim.GUN_MAX_RANGE_M * scale, -0.9, 0.9, 40, Color(PaperKit.BLUE, 0.5), 1.5, true)
 	_map.draw_line(_px(at), _px(at + Vector2.from_angle(deg_to_rad(float(gun["azimuth_deg"]) - 90.0)) * float(gun["range_m"])), PaperKit.BLUE, 1.5, true)
 	for rep in SectorSim.perceived_contacts.values():

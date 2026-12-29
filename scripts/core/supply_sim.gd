@@ -5,7 +5,8 @@ extends RefCounted
 ## on a truck or in a squad's cache. SectorSim owns one of these and steps it.
 
 const SHELL_DUMP: Vector2 = Vector2(34.0, 20.0) # beside the gun pit, reached from the yard
-const CONVOY_ENTRY_X: float = -684.0
+static var CONVOY_ENTRY_X: float: # where the road from the rear comes in
+	get: return SectorLayout.MIN_X + 16.0
 const TRUCK_RANGE_M: float = 14000.0 # assumption: one fuel crate holds what a 2.5 t truck burns in 14 km
 const EMPTY_TANK_SPEED: float = 0.25 # assumption: crawling on scrounged petrol, so a truck is never stuck for good
 const OFF_ROAD_SPEED: float = 0.5 # assumption: a loaded lorry over wet pasture, which is what a road saves

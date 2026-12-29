@@ -3,8 +3,6 @@ extends RefCounted
 ## The state of the war in plain words, for the watch, the operation order and the last report. Built
 ## from delivered reports and our own books only (D12).
 
-const FRONTS: Array[String] = ["the northern front", "the main road", "the southern front"]
-
 static func objective() -> String:
 	var town := SectorLayout.VILLAGE_NAME
 	var left := maxi(1, ceili((SectorSim.CAPTURE_SEC - SectorSim.village_hold_sec) * GameState.CLOCK_SEC_PER_SECTOR_SEC / 60.0))
@@ -41,14 +39,26 @@ static func vehicle(ent: Dictionary) -> String:
 		"HAUL_SHELLS": "bringing shells to the gun pit", "HAUL_SITE": "bringing crates to our own buildings", "REPAIRING": "broken down", "HOLD_GRACE": "waiting"
 	}.get(ent["order"], "on the road")
 
+## Which of the roads across the country a front is on, counted from the main road.
+static func road(row: int) -> String:
+	var th := SectorSim.theatre
+	var off := row - th.capital_row
+	if off == 0:
+		return "the main road"
+	var last := th.capital_row if off < 0 else th.rows - 1 - th.capital_row
+	var side := "north" if off < 0 else "south"
+	if absi(off) == last:
+		return "the %sern front" % side if last == 1 else "the far %s" % side
+	return "the %s road %s of the main one" % [["first", "second", "third", "fourth"][mini(absi(off), 4) - 1], side]
+
 ## One line for a front, whichever tier it is being fought in.
 static func front(id: String) -> String:
 	var th := SectorSim.theatre
 	var rec: Dictionary = th.sectors[id]
 	if id == th.active_id:
-		return "%s, %s: headquarters is here" % [rec["name"], FRONTS[int(rec["row"])]]
+		return "%s, %s: headquarters is here" % [rec["name"], road(int(rec["row"]))]
 	var snap: Dictionary = rec["state"]
-	return "%s, %s: %d of ours, %s" % [rec["name"], FRONTS[int(rec["row"])], TacticalSim.fit_men(snap, "friendly").size(), theirs(snap)]
+	return "%s, %s: %d of ours, %s" % [rec["name"], road(int(rec["row"])), TacticalSim.fit_men(snap, "friendly").size(), theirs(snap)]
 
 ## What a front away from headquarters believes it is facing.
 static func theirs(snap: Dictionary) -> String:

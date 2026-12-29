@@ -8,6 +8,7 @@ const CHUNK_M: float = 100.0
 const TILE_M: float = SectorTerrain.WORK_TILE_M
 const TILE_STEP_M: float = 0.5
 const TILE_N: int = 65
+const MASK_N: int = 160 # tiles across the mask, with tile (0, 0) in the middle; the shader has the same middle
 const REBUILD_BUDGET_USEC: int = 3500
 
 var material: ShaderMaterial
@@ -41,10 +42,12 @@ func _build_textures() -> void:
 	height_tex = ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RF, t.height_grid().to_byte_array()))
 	surface_tex = ImageTexture.create_from_image(Image.create_from_data(SectorTerrain.OBS_N, SectorTerrain.OBS_N, false, Image.FORMAT_R8, t.surface_grid()))
 	var obstacle_tex := ImageTexture.create_from_image(Image.create_from_data(SectorTerrain.OBS_N, SectorTerrain.OBS_N, false, Image.FORMAT_R8, t.obstacle_grid()))
-	_mask = Image.create_empty(80, 80, false, Image.FORMAT_R8)
+	_mask = Image.create_empty(MASK_N, MASK_N, false, Image.FORMAT_R8)
 	_mask_tex = ImageTexture.create_from_image(_mask)
 	material = ShaderMaterial.new()
 	material.shader = load("res://shaders/terrain.gdshader")
+	material.set_shader_parameter("world_min", Vector2(SectorLayout.MIN_X, SectorLayout.MIN_Z))
+	material.set_shader_parameter("grid_n", float(n))
 	material.set_shader_parameter("height_tex", height_tex)
 	material.set_shader_parameter("surface_tex", surface_tex)
 	material.set_shader_parameter("obstacle_tex", obstacle_tex)
@@ -67,12 +70,20 @@ func _build_chunks() -> void:
 	plane.subdivide_depth = plane.subdivide_width
 	plane.material = material
 	var count := int(SectorLayout.SIZE_M / CHUNK_M)
+	var grid := SectorSim.terrain.height_grid()
+	var cells := int(CHUNK_M / SectorTerrain.GRID_M)
 	for ix in range(count):
 		for iz in range(count):
 			var mi := MeshInstance3D.new()
 			mi.mesh = plane
 			mi.position = Vector3(SectorLayout.MIN_X + (ix + 0.5) * CHUNK_M, 0.0, SectorLayout.MIN_Z + (iz + 0.5) * CHUNK_M)
-			mi.custom_aabb = AABB(Vector3(-CHUNK_M * 0.5, -16.0, -CHUNK_M * 0.5), Vector3(CHUNK_M, 40.0, CHUNK_M))
+			var low := INF
+			var high := -INF
+			for k in range(0, cells * cells + cells + 1, 4): # every fourth point is near enough with 8 m to spare
+				var h := grid[(iz * cells + k / (cells + 1)) * SectorTerrain.GRID_N + ix * cells + k % (cells + 1)]
+				low = minf(low, h)
+				high = maxf(high, h)
+			mi.custom_aabb = AABB(Vector3(-CHUNK_M * 0.5, low - 8.0, -CHUNK_M * 0.5), Vector3(CHUNK_M, high - low + 16.0, CHUNK_M))
 			add_child(mi)
 
 # ------------------------------------------------------------------ dug and shelled ground
@@ -171,6 +182,6 @@ func _finish_tile(job: Dictionary) -> void:
 		mi.position = Vector3(key.x * TILE_M, 0.0, key.y * TILE_M)
 		add_child(mi)
 		_tiles[key] = mi
-		_mask.set_pixel(key.x + 32, key.y + 32, Color.WHITE)
+		_mask.set_pixel(key.x + MASK_N / 2, key.y + MASK_N / 2, Color.WHITE)
 		_mask_tex.update(_mask)
 	_tiles[key].mesh = mesh
