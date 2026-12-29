@@ -49,7 +49,10 @@ cd omne-bellum
 ```
 Open `project.godot` in **Godot 4.3+** and press **Play**.
 
-### Current Controls (Vertical Slice Skeleton)
-- `WASD` Move · `Q`/`E` Lean · `C` Crouch · `Z` Prone
-- `F` Interact with HQ Station (**Map Table**, **Radio Desk**, **Bunk**) · `Esc` Step Away
-- `V` Toggle 1st / 3rd Person · `T` Check Pocket Watch & Acoustics · `F3` GOAP Plan Inspector
+### Current Controls (Vertical Slice M1)
+- `WASD` Move / Drive Truck / Crank 105mm Aim · `Q`/`E` Lean · `C` Crouch · `Z` Prone
+- `F` Interact with HQ Station (**Map Table**, **Radio Desk**, **Bunk**) or Board **Logi Truck** / Man **105mm Howitzer**
+- `1–9` Pick option in open HQ Station list · `Esc` Step Away
+- `R` Load/Unload Truck Ammo Crates (at depots) or Load 105mm Shell · `Space` Fire 105mm Howitzer
+- `H` Return to HQ Commander (triggers 5s AI Hold/Resume grace window)
+- `V` Toggle 1st / 3rd Person · `T` Check Pocket Watch / Convoy Manifest / 105mm Firing Card · `F3` GOAP Plan Inspector
