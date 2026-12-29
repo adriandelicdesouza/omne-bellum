@@ -6,12 +6,10 @@ extends RefCounted
 ## the picture can never disagree with the simulation.
 
 enum Obstacle { NONE, HEDGE, BUILDING, WALL, WOOD }
-enum Surface { FIELD, ROAD, YARD }
+enum Surface { FIELD, ROAD, YARD, WATER }
 
 const GRID_M: float = 4.0
-const GRID_N: int = 501
 const OBS_M: float = 2.0
-const OBS_N: int = 1000
 const WORK_TILE_M: float = 32.0
 
 const TRENCH_DEPTH_M: float = 1.2 # assumption: depth at the fire step, so a standing man fires over the parapet
@@ -19,12 +17,18 @@ const TRENCH_FLOOR_HALF_M: float = 0.7
 const TRENCH_WALL_M: float = 0.4
 const PARAPET_M: float = 0.4
 const TRACK_SPEED: float = 1.25 # assumption: a firm road against wet pasture
+const WADE_M: float = 1.5 # assumption: deeper than this a loaded man can't stand
+const WADE_SPEED: float = 0.32 # assumption: waist deep with a rifle over his head
+const COARSE_M: float = 16.0 # a generated country is worked out on this grid, then drawn finer
 const LOS_STEP_M: float = 2.5
 const OBSTACLE_HEIGHT_M: Array[float] = [0.0, 3.2, 7.0, 1.4, 6.0]
 
 ## The base grid of a sector never changes, so every reset shares one copy.
 static var _shared: SectorTerrain = null
 static var _shared_id: String = ""
+
+static var GRID_N: int = 501 # points across the live sector, and cells of the obstacle grid
+static var OBS_N: int = 1000
 
 var hedges: Array = []
 var trees: Array[Vector3] = [] # x, scale, z
@@ -33,10 +37,14 @@ var _obstacles := PackedByteArray()
 var _surface := PackedByteArray()
 var _works: Dictionary = {} # Vector2i tile -> Array of earthworks
 var _covered: Dictionary = {} # obstacle cell -> what was there before we built on it
+var datum: float = 0.0 # height of headquarters above the sea; sector heights count from there
+var _has_water: bool = false
 var _tracks: Array = [] # roads laid by engineers, as [from, to]
 
 static func shared() -> SectorTerrain:
 	if _shared == null or _shared_id != SectorLayout.ID:
+		GRID_N = int(SectorLayout.SIZE_M / GRID_M) + 1
+		OBS_N = int(SectorLayout.SIZE_M / OBS_M)
 		_shared = SectorTerrain.new()
 		_shared._build()
 		_shared_id = SectorLayout.ID
@@ -103,6 +111,12 @@ func obstacle_at(x: float, z: float) -> int:
 func surface_at(x: float, z: float) -> int:
 	var i := _obs_index(x, z)
 	return _surface[i] if i >= 0 else Surface.FIELD
+
+## How deep the water is at p, 0 on dry ground.
+func depth_at(p: Vector2) -> float:
+	if not _has_water or surface_at(p.x, p.y) != Surface.WATER:
+		return 0.0
+	return maxf(0.0, SectorLayout.WORLD.water_level(SectorLayout.ORIGIN + p) - datum - height_at(p.x, p.y))
 
 ## Read-only copies of the grids for the renderer.
 func height_grid() -> PackedFloat32Array:
@@ -189,6 +203,8 @@ func netted(p: Vector2) -> bool:
 ## How fast a man gets on at p, as a share of his speed in the open: hedges, wire and walls hold him up.
 func speed_at(p: Vector2) -> float:
 	var k := InfantrySim.HEDGE_SPEED if obstacle_at(p.x, p.y) == Obstacle.HEDGE else (TRACK_SPEED if not _tracks.is_empty() and on_track(p) else 1.0)
+	if _has_water and surface_at(p.x, p.y) == Surface.WATER:
+		k *= lerpf(1.0, WADE_SPEED, smoothstep(0.15, 1.0, depth_at(p)))
 	for w in _works_at(p):
 		if (w["type"] == "wire" or w["type"] == "sandbags") and float(w["progress"]) > 0.3:
 			var wire: bool = w["type"] == "wire"
@@ -289,11 +305,21 @@ func _build() -> void:
 	_heights.resize(GRID_N * GRID_N)
 	_obstacles.resize(OBS_N * OBS_N)
 	_surface.resize(OBS_N * OBS_N)
-	_build_hills()
+	if SectorLayout.WORLD != null:
+		_build_country()
+		_cut_rivers()
+		_flood()
+		for place in SectorLayout.SITES:
+			if place["kind"] == "farm" or place["kind"] == "village":
+				_stamp_pad(place["pos"], 30.0, 75.0)
+	else:
+		_build_hills()
 	_stamp_pad(SectorLayout.VILLAGE, 40.0, 95.0)
 	_stamp_pad(SectorLayout.BACKLINE_DEPOT, 22.0, 45.0)
 	_stamp_pad(SectorLayout.FORWARD_DEPOT, 14.0, 30.0)
 	_stamp_road(SectorLayout.SUNKEN_LANE, 2.0, -1.7, 7.0, false)
+	for line in SectorLayout.SIDE_ROADS:
+		_stamp_road(SectorLayout._points(line), 2.6, -0.1, 7.0, true)
 	_stamp_road(SectorLayout.MAIN_ROAD, 4.0, -0.15, 9.0, true)
 	_stamp_pad(SectorLayout.HQ, 26.0, 46.0, 0.0)
 	_stamp_pad(SectorLayout.GUN_PIT, 9.0, 20.0)
@@ -302,6 +328,105 @@ func _build() -> void:
 	_stamp_buildings()
 	_stamp_woods()
 	_stamp_hedges()
+
+# ------------------------------------------------------------------ a window on a generated country
+
+## The land itself. Worked out every 16 m on all cores and smoothed to the 4 m grid, because asking the
+## country a million times over would keep the player waiting.
+func _build_country() -> void:
+	var world := SectorLayout.WORLD
+	var origin := SectorLayout.ORIGIN
+	datum = world.height(origin.x, origin.y)
+	var corner := origin + Vector2(SectorLayout.MIN_X, SectorLayout.MIN_Z)
+	var among := world.rivers_in(Rect2(corner, Vector2.ONE * SectorLayout.SIZE_M))
+	var n := int(SectorLayout.SIZE_M / COARSE_M) + 5
+	var ratio := int(COARSE_M / GRID_M)
+	var inset := COARSE_M * 0.5 - GRID_M * 0.5 # lines the finer picture's points up with the grid
+	var lines: Array[PackedFloat32Array] = []
+	lines.resize(n)
+	var work := func(iz: int) -> void:
+		var line := PackedFloat32Array()
+		line.resize(n)
+		var z := corner.y + (iz - 2) * COARSE_M + inset
+		for ix in range(n):
+			line[ix] = world.height(corner.x + (ix - 2) * COARSE_M + inset, z, among) - datum
+		lines[iz] = line
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(work, n))
+	var all := PackedFloat32Array()
+	for line in lines:
+		all.append_array(line)
+	var img := Image.create_from_data(n, n, false, Image.FORMAT_RF, all.to_byte_array())
+	img.resize(n * ratio, n * ratio, Image.INTERPOLATE_CUBIC)
+	_heights = img.get_region(Rect2i(2 * ratio, 2 * ratio, GRID_N, GRID_N)).get_data().to_float32_array()
+	for r in SectorLayout.RIDGES: # both lines stand a little higher than what lies between them
+		var reach := float(r[2]) * 2.6
+		var middle := Vector2(r[0], r[3])
+		var lo := _grid_cell(middle - Vector2(reach, 420.0))
+		var hi := _grid_cell(middle + Vector2(reach, 420.0))
+		for iz in range(lo.y, hi.y + 1):
+			var fade := float(r[1]) * (1.0 - smoothstep(150.0, 400.0, absf(SectorLayout.MIN_Z + iz * GRID_M - middle.y)))
+			for ix in range(lo.x, hi.x + 1):
+				_heights[iz * GRID_N + ix] += fade * exp(-pow((SectorLayout.MIN_X + ix * GRID_M - middle.x) / float(r[2]), 2.0))
+
+## Beds and banks. A river can be waded at a walk through deep mud; a bridge is the quick way over.
+func _cut_rivers() -> void:
+	var world := SectorLayout.WORLD
+	var origin := SectorLayout.ORIGIN
+	var dry := bool(world.land["dry"])
+	for r in world.rivers_in(Rect2(origin + Vector2(SectorLayout.MIN_X, SectorLayout.MIN_Z), Vector2.ONE * SectorLayout.SIZE_M)):
+		var half: float = r["half"]
+		var bed := minf(1.15, half * 0.16) # assumption: a stream is knee deep, a river chest deep
+		for c in _river_cells(r, half + 14.0, GRID_M, GRID_N, 0.0):
+			var level := float(c.z) - datum
+			var floor_y := level - (2.0 if dry else bed) * (1.0 - 0.45 * pow(minf(1.0, c.y / half), 2.0))
+			var i := int(c.x)
+			_heights[i] = lerpf(minf(floor_y, _heights[i]), _heights[i], smoothstep(half - 1.0, half + 11.0, c.y))
+		if not dry:
+			_has_water = true
+			for c in _river_cells(r, half + 6.0, OBS_M, OBS_N, 0.5):
+				var ix := int(c.x) % OBS_N
+				var iz := int(c.x) / OBS_N
+				if base_height_at(SectorLayout.MIN_X + (ix + 0.5) * OBS_M, SectorLayout.MIN_Z + (iz + 0.5) * OBS_M) < float(c.z) - datum - 0.05:
+					_surface[int(c.x)] = Surface.WATER
+
+## Cells of a grid within `reach` of a river's middle, as [index, distance, water level above the sea].
+func _river_cells(r: Dictionary, reach: float, cell: float, n: int, half_cell: float) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var world := SectorLayout.WORLD
+	var corner := SectorLayout.ORIGIN + Vector2(SectorLayout.MIN_X, SectorLayout.MIN_Z)
+	var vertical := int(r["axis"]) == 1
+	for k in range(n):
+		var along := (corner.y if vertical else corner.x) + (k + half_cell) * cell
+		var here := world.near_river(r, corner.x if vertical else along, along if vertical else corner.y).z
+		var across := (here - (corner.x if vertical else corner.y)) / cell - half_cell
+		var spread := ceili(reach * 2.4 / cell)
+		for m in range(maxi(0, int(across) - spread), mini(n, int(across) + spread + 1)):
+			var p := Vector2((m + half_cell) * cell, (k + half_cell) * cell) if vertical else Vector2((k + half_cell) * cell, (m + half_cell) * cell)
+			var near := world.near_river(r, corner.x + p.x, corner.y + p.y)
+			if near.x < reach:
+				out.append(Vector3(k * n + m if vertical else m * n + k, near.x, near.y))
+	return out
+
+## Everything below sea level near the coast is sea.
+func _flood() -> void:
+	var world := SectorLayout.WORLD
+	if world.coast_side == 0:
+		return
+	var origin := SectorLayout.ORIGIN
+	var by := GRID_N / 8
+	var shore := false
+	for i in range(9):
+		var x := origin.x + SectorLayout.MIN_X + i * SectorLayout.SIZE_M / 8.0
+		shore = shore or minf(world.inland(x, origin.y + SectorLayout.MIN_Z), world.inland(x, origin.y + SectorLayout.MIN_Z + SectorLayout.SIZE_M)) < 200.0
+	if not shore or by == 0:
+		return
+	_has_water = true
+	for iz in range(GRID_N - 1):
+		for ix in range(GRID_N - 1):
+			if _heights[iz * GRID_N + ix] < -datum:
+				var c := iz * 2 * OBS_N + ix * 2
+				for k in [c, c + 1, c + OBS_N, c + OBS_N + 1]:
+					_surface[k] = Surface.WATER
 
 func _build_hills() -> void:
 	var noise := FastNoiseLite.new()
@@ -355,7 +480,8 @@ func _stamp_road(line: Array[Vector2], half_width: float, offset: float, outer: 
 			points.append(line[i].lerp(line[i + 1], float(k) / n))
 	var levels := PackedFloat32Array()
 	for p in points:
-		levels.append(base_height_at(p.x, p.y))
+		var over := _deck_at(p) if not SectorLayout.BRIDGES.is_empty() else -INF
+		levels.append(over if over > -INF else base_height_at(p.x, p.y))
 	var best: Dictionary = {} # cell index -> [distance, level]
 	for i in range(points.size()):
 		var smooth_level := 0.0
@@ -364,6 +490,9 @@ func _stamp_road(line: Array[Vector2], half_width: float, offset: float, outer: 
 			smooth_level += levels[k]
 			count += 1
 		smooth_level /= count
+		var deck := _deck_at(points[i]) if not SectorLayout.BRIDGES.is_empty() else -INF
+		if deck > -INF:
+			smooth_level = deck - offset
 		var lo := _grid_cell(points[i] - Vector2(outer, outer))
 		var hi := _grid_cell(points[i] + Vector2(outer, outer))
 		for iz in range(lo.y, hi.y + 1):
@@ -378,6 +507,15 @@ func _stamp_road(line: Array[Vector2], half_width: float, offset: float, outer: 
 			_stamp_disc(_surface, points[i], half_width, Surface.YARD)
 	for c in best:
 		_heights[c] = lerpf(best[c][1], _heights[c], smoothstep(half_width, outer, best[c][0]))
+
+const DECK_OVER_WATER_M: float = 1.5
+
+## Height of the bridge at p, or -INF where there is none.
+func _deck_at(p: Vector2) -> float:
+	for b in SectorLayout.BRIDGES:
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, b["a"], b["b"])) < 1.5:
+			return float(b["water"]) - datum + DECK_OVER_WATER_M
+	return -INF
 
 func _stamp_disc(grid: PackedByteArray, center: Vector2, radius: float, value: int) -> void:
 	var n := ceili(radius / OBS_M)
@@ -411,7 +549,7 @@ func _stamp_woods() -> void:
 	for w in SectorLayout.WOODS:
 		var c: Vector2 = w[0]
 		var r: float = w[1]
-		for _i in range(int(r * r * 0.05)):
+		for _i in range(int(r * r * (0.05 if SectorLayout.WORLD == null else 0.03))):
 			var p := c + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * r
 			_add_tree(p, rng.randf_range(0.85, 1.35))
 		_stamp_disc(_obstacles, c, r * 0.9, Obstacle.WOOD)
@@ -435,6 +573,7 @@ func _stamp_hedges() -> void:
 	rng.seed = SectorLayout.HEDGE_SEED
 	var spacing := 142.0
 	var count := int(SectorLayout.SIZE_M / spacing) + 1
+	var world := SectorLayout.WORLD
 	var nodes: Dictionary = {}
 	for ix in range(count):
 		for iz in range(count):
@@ -448,6 +587,8 @@ func _stamp_hedges() -> void:
 				continue
 			var a: Vector2 = nodes[key]
 			var b: Vector2 = nodes[key + step]
+			if world != null and not world.enclosed(SectorLayout.ORIGIN.x + a.x, SectorLayout.ORIGIN.y + a.y):
+				continue # open country
 			if not _in_front_area(a) and not _in_front_area(b) and not _in_front_area((a + b) * 0.5):
 				hedges.append([a, b])
 	var kind := Obstacle.WALL if SectorLayout.BOUNDARY == "wall" else Obstacle.HEDGE
@@ -471,4 +612,4 @@ func hedge_allowed(p: Vector2) -> bool:
 	return p.distance_to(SectorLayout.HQ) > 40.0 and p.distance_to(SectorLayout.GUN_PIT) > 26.0
 
 func _in_front_area(p: Vector2) -> bool:
-	return p.x > 190.0 and p.x < 730.0 and absf(p.y) < 215.0
+	return SectorLayout.FRONT_AREA.has_point(p)

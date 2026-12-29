@@ -50,7 +50,7 @@ func _is_done(step: String) -> bool:
 		"order": return SectorSim.theatre != null and int(SectorSim.theatre.tally.get("orders", 0)) > 0
 		"supply": return SectorSim.supply.enabled
 		"form": return not SectorSim.base.active or not SectorSim.base.formations().is_empty()
-		"camp": return not SectorSim.base.active or SectorSim.base.buildings.size() > 1 or SectorSim.theatre.active_id != "c2r1"
+		"camp": return not SectorSim.base.active or SectorSim.base.buildings.size() > 1 or SectorSim.theatre.active_id != SectorSim.theatre.start_id()
 		"grow": return not SectorSim.base.active or int(SectorSim.base.st["drafted"]) > 0
 		"swap": return post != "hq_commander"
 		"back": return post == "hq_commander"

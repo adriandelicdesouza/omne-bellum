@@ -11,7 +11,7 @@ signal campaign_decided(result: String, reason: String)
 signal battle_heard(kind: String, pos: Vector3, strength: float)
 signal soldier_died(ent: Dictionary, sector_name: String)
 
-const COLS: int = 5
+const COLS: int = 5 # of a war without a generated country; ask `cols` and `rows` for this war's
 const ROWS: int = 3
 const FLOW_SEC: float = 45.0 # D10: 30-60 s strategic tick
 const PLAN_SEC: float = 60.0
@@ -47,7 +47,11 @@ const SECTOR_KINDS: Array = [ # by row, west to east
 	["capital", "railhead", "town", "railhead", "capital"],
 	["refinery", "town", "town", "town", "refinery"]
 ]
-const KIND_LABELS: Dictionary = {"mine": "Mine", "capital": "Capital and factory", "refinery": "Refinery", "railhead": "Railhead", "town": "Town"}
+## What a region in the middle of a generated country gives whoever holds all of it, per flow.
+# assumption: about half of what an army's own mine or refinery gives
+const HELD_ORE: Dictionary = {"mine": 2.0, "port": 1.5}
+const HELD_OIL: Dictionary = {"refinery": 2.0, "port": 1.0}
+const KIND_LABELS: Dictionary = {"port": "Port", "mine": "Mine", "capital": "Capital and factory", "refinery": "Refinery", "railhead": "Railhead", "town": "Town"}
 const REAR_POLICY: Dictionary = {
 	"small_arms": Vector2i(30, 70), "heavy": Vector2i(4, 10), "shells": Vector2i(8, 20), "medical": Vector2i(6, 16),
 	"construction": Vector2i(12, 40), "fuel": Vector2i(8, 20), "rations": Vector2i(10, 30)
@@ -63,6 +67,10 @@ const HQ_GROUP: Array[String] = ["hq_commander", "logi_truck_1", "gun_105mm_1"]
 var sim: Node
 var rng := RandomNumberGenerator.new()
 var campaign_seed: int = 0
+var cols: int = COLS
+var rows: int = ROWS
+var generated: bool = false # the regions are windows on a WorldMap (docs/12)
+var capital_row: int = CAPITAL_ROW
 var biome: String = "europe_farmland"
 var sectors: Dictionary = {}
 var front_col: Array[int] = [2, 2, 2]
@@ -105,7 +113,8 @@ static func sector_id(col: int, row: int) -> String:
 # ------------------------------------------------------------------ opening a campaign
 
 ## `setup`: {"opening": "outpost" or "", "tension": clock hours before the enemy usually stirs, drawn anew for
-## every front, or "quiet_hours": exactly that long, "lift": what the player loaded, see Deployment}.
+## every front, or "quiet_hours": exactly that long, "lift": what the player loaded, see Deployment, "country": Vector2i(columns, rows) for a generated
+## country of that size}.
 func open(new_seed: int, new_biome: String, setup: Dictionary = {}) -> void:
 	opening = String(setup.get("opening", ""))
 	var small := opening == "outpost"
@@ -116,42 +125,29 @@ func open(new_seed: int, new_biome: String, setup: Dictionary = {}) -> void:
 	biome = new_biome if SectorGenerator.known(new_biome) else "europe_farmland"
 	rng.seed = new_seed
 	lots.seed = new_seed * 977 + 5
-	var names: Array = SectorGenerator.NAMES[biome].duplicate()
-	for i in range(names.size() - 1, 0, -1): # Fisher-Yates with the campaign's own generator
-		var k := rng.randi() % (i + 1)
-		var swap: String = names[i]
-		names[i] = names[k]
-		names[k] = swap
-	for row in range(ROWS):
-		for col in range(COLS):
-			var id := sector_id(col, row)
-			sectors[id] = {
-				"id": id, "col": col, "row": row, "name": names[row * COLS + col], "kind": SECTOR_KINDS[row][col],
-				"owner": "friendly" if col < 2 else ("enemy" if col > 2 else "contested"),
-				"layout": id, "seed": campaign_seed * 31 + row * 100 + col, "state": {}
-			}
-			orders[id] = "HOLD"
-	if biome == "europe_farmland":
-		sectors["c2r1"]["layout"] = SectorLayout.NORMANDY["id"]
-		sectors["c2r1"]["name"] = SectorLayout.NORMANDY["name"]
+	_lay_out_sectors(setup.get("country", Vector2i.ZERO))
 	for side in TacticalSim.SIDES:
 		industry[side] = {"ore": 18.0, "oil": 9.0, "focus": "", "yard": Stores.from({"small_arms": 30, "heavy": 6, "shells": 14, "medical": 8, "construction": 14, "fuel": 12, "rations": 12})}
-		manpower[side] = OUTPOST_MANPOWER if small else START_MANPOWER
+		for kind in industry[side]["yard"]:
+			industry[side]["yard"][kind] = roundi(int(industry[side]["yard"][kind]) * breadth())
+		manpower[side] = (OUTPOST_MANPOWER if small else START_MANPOWER) * breadth()
 		morale[side] = 0.75
-	active_id = "c2r1"
+	active_id = start_id()
 	SectorLayout.use(layout_of(active_id))
 	GameState.reset_stocks()
 	sim.reset_vertical_slice_state(true, sim.NO_SQUADS if small else sim.SLICE_SQUADS, _set_down.bind(setup.get("lift", Deployment.USUAL), until.call()))
 	if small:
 		sim.supply.enabled = true
 	sim.infantry.rng.seed = campaign_seed * 131 + 1944 # or every war's first battle would go the same way
-	for row in [0, 2]:
-		var rec: Dictionary = sectors[sector_id(2, row)]
+	for row in range(rows):
+		if row == capital_row:
+			continue
+		var rec: Dictionary = sectors[sector_id(cols / 2, row)]
 		var snap := _blank_contest()
 		if not small:
 			for i in range(2):
-				_raise_squad(snap, SQUAD_NAMES[row * 2 + i], "friendly")
-				_raise_squad(snap, ENEMY_SQUADS[row * 2 + i], "enemy")
+				_raise_squad(snap, squad_title("friendly", row, i), "friendly")
+				_raise_squad(snap, squad_title("enemy", row, i), "enemy")
 		else: # each front has a commander of its own, who loaded his lorries as he saw fit
 			var ours := Deployment.draw(lots, "")
 			_open_camp(snap, row, int(ours["hands"]), int(ours["held"]))
@@ -173,8 +169,82 @@ func open(new_seed: int, new_biome: String, setup: Dictionary = {}) -> void:
 			snap["tier2"]["estimate"] = {"friendly": lots.randi_range(4, 30), "enemy": lots.randi_range(4, 30)} # guesses, and nobody says so aloud
 			snap["tier2"]["rest_until"] = {"friendly": 0.0, "enemy": quiet}
 		rec["state"] = snap
-	_note("The front opens at %s." % ", ".join([sectors["c2r0"]["name"], sectors["c2r1"]["name"], sectors["c2r2"]["name"]]))
+	_note("The front opens at %s." % ", ".join(contested_ids().map(func(id: String) -> String: return sectors[id]["name"])))
 	changed.emit()
+
+## Every sector's record. A generated country has as many regions as were asked for; without one the war
+## has the fifteen sectors of older campaigns, and saves of those keep their ground.
+func _lay_out_sectors(size: Vector2i) -> void:
+	generated = size.x > 0 and size.y > 0
+	if generated:
+		cols = clampi(size.x | 1, 3, 11) # odd, so there is a middle for the war to begin in
+		rows = clampi(size.y | 1, 1, 7)
+		capital_row = rows / 2
+	front_col.assign(range(rows).map(func(_row: int) -> int: return cols / 2))
+	var names: Array = SectorGenerator.NAMES[biome].duplicate()
+	if generated:
+		names = WorldMap.of(campaign_seed, biome, cols, rows).names(cols * rows, names)
+	else:
+		for i in range(names.size() - 1, 0, -1): # Fisher-Yates with the campaign's own generator
+			var k := rng.randi() % (i + 1)
+			var swap: String = names[i]
+			names[i] = names[k]
+			names[k] = swap
+	var middle := cols / 2
+	for row in range(rows):
+		for col in range(cols):
+			var id := sector_id(col, row)
+			sectors[id] = {
+				"id": id, "col": col, "row": row, "name": names[row * cols + col], "kind": _region_kind(col, row) if generated else SECTOR_KINDS[row][col],
+				"owner": "friendly" if col < middle else ("enemy" if col > middle else "contested"),
+				"layout": "%s@%d" % [id, campaign_seed] if generated else id, "seed": campaign_seed * 31 + row * 100 + col, "state": {}
+			}
+			orders[id] = "HOLD"
+	if biome == "europe_farmland" and not generated:
+		sectors["c2r1"]["layout"] = SectorLayout.NORMANDY["id"]
+		sectors["c2r1"]["name"] = SectorLayout.NORMANDY["name"]
+
+## What a region is good for. The capitals face each other along the middle row with the industry of each
+## side behind it; what lies between depends on the land.
+func _region_kind(col: int, row: int) -> String:
+	var home := col == 0 or col == cols - 1
+	if row == capital_row:
+		return "capital" if home else ("railhead" if absi(col - cols / 2) == 1 else "town")
+	if home:
+		return "mine" if (row < capital_row) == ((capital_row - row) % 2 != 0) else "refinery"
+	var world := WorldMap.of(campaign_seed, biome, cols, rows)
+	if col == cols / 2:
+		return "town"
+	if world.coast_side != 0 and row == (rows - 1 if world.coast_side > 0 else 0) and world.dice("port/%d" % col).randf() < 0.5:
+		return "port"
+	var chance := world.dice("kind/%d/%d" % [col, row]).randf()
+	return "mine" if chance < 0.2 else ("refinery" if chance < 0.34 else "town")
+
+## The sector the war begins in.
+func start_id() -> String:
+	return sector_id(cols / 2, capital_row)
+
+## How much more a broad country produces and drafts than one with three fronts.
+func breadth() -> float:
+	return rows / float(ROWS)
+
+## How much longer a deep country takes to cross, and so how long its people go on.
+func depth() -> float:
+	return maxf(1.0, cols / float(COLS))
+
+## What one sector means to an army: in a country with three times as many, a third.
+func weight() -> float:
+	return minf(1.0, COLS * ROWS / float(cols * rows))
+
+static func squad_title(side: String, row: int, i: int) -> Array:
+	if row < ROWS:
+		return (SQUAD_NAMES if side == "friendly" else ENEMY_SQUADS)[row * 2 + i]
+	var n := (row - ROWS) * 2 + i
+	var called: String = Formations.NAMES[(SQUAD_NAMES.size() + n) % Formations.NAMES.size()] if side == "friendly" else "%s-%d" % [_quarter(row), n % 2 + 3]
+	return [called.to_lower().replace("-", "_"), called]
+
+static func _quarter(row: int) -> String:
+	return ["North", "East", "South", "West", "Centre", "Reserve", "Coast"][row % 7]
 
 ## The first trip to the sector headquarters opens in: the player's own load, and the enemy who is there.
 func _set_down(lift: Dictionary, quiet: float) -> void:
@@ -213,6 +283,8 @@ func _enemy_title(row: int) -> Array:
 
 func layout_of(id: String) -> Dictionary:
 	var rec: Dictionary = sectors[id]
+	if generated:
+		return CountryLayout.make(rec["layout"], rec["name"], {"seed": campaign_seed, "biome": biome, "cols": cols, "rows": rows, "col": rec["col"], "row": rec["row"]}, rec["kind"])
 	return SectorGenerator.make(rec["layout"], rec["name"], biome, rec["seed"])
 
 func _blank_contest() -> Dictionary:
@@ -280,8 +352,8 @@ func _recruit(snap: Dictionary, squad: Dictionary) -> void:
 
 func contested_ids() -> Array[String]:
 	var out: Array[String] = []
-	for row in range(ROWS):
-		if front_col[row] >= 0 and front_col[row] < COLS:
+	for row in range(rows):
+		if front_col[row] >= 0 and front_col[row] < cols:
 			out.append(sector_id(front_col[row], row))
 	return out
 
@@ -439,8 +511,8 @@ func capture(id: String, side: String) -> void:
 	rec["owner"] = side
 	orders[id] = "HOLD"
 	count("sectors_won" if side == "friendly" else "sectors_lost")
-	morale[side] = minf(1.0, float(morale[side]) + 0.08)
-	morale[loser] = maxf(0.0, float(morale[loser]) - 0.10)
+	morale[side] = minf(1.0, float(morale[side]) + 0.08 * weight())
+	morale[loser] = maxf(0.0, float(morale[loser]) - 0.10 * weight())
 	for ent in old["entities"].values():
 		if ent["kind"] == "infantry":
 			ent["morale"] = clampf(float(ent["morale"]) + (0.06 if ent["faction"] == side else -0.08), 0.0, 1.0)
@@ -453,7 +525,7 @@ func capture(id: String, side: String) -> void:
 	if rec["kind"] == "capital":
 		_finish("victory" if side == "friendly" else "defeat", "%s, %s capital, has fallen." % [rec["name"], "the enemy's" if side == "friendly" else "our"])
 	var next_col: int = front_col[row]
-	if next_col < 0 or next_col >= COLS:
+	if next_col < 0 or next_col >= cols:
 		_stand_down(old)
 	else:
 		var next: Dictionary = sectors[sector_id(next_col, row)]
@@ -463,7 +535,7 @@ func capture(id: String, side: String) -> void:
 	enemy_camps.erase(id)
 	if id == active_id: # its men are on the books of the next sector now (D10)
 		active_id = ""
-	if (next_col < 0 or next_col >= COLS) and result.is_empty():
+	if (next_col < 0 or next_col >= cols) and result.is_empty():
 		lost_rows[row] = time
 	changed.emit()
 
@@ -476,14 +548,14 @@ func _counter_attacks() -> void:
 		if float(manpower[loser]) < InfantrySim.SQUAD_SIZE * 2 or float(manpower[TacticalSim.other(loser)]) < 4.0:
 			continue
 		lost_rows.erase(row)
-		front_col[row] = clampi(front_col[row], 0, COLS - 1)
+		front_col[row] = clampi(front_col[row], 0, cols - 1)
 		var rec: Dictionary = sectors[sector_id(front_col[row], row)]
 		var ground: Dictionary = rec["state"]
 		var snap := _blank_contest()
 		snap["craters"] = ground.get("craters", [])
 		snap["trenches"] = ground.get("trenches", {})
 		for i in range(2 if opening != "outpost" else 0):
-			for pair in [[SQUAD_NAMES[row * 2 + i], "friendly"], [ENEMY_SQUADS[row * 2 + i], "enemy"]]:
+			for pair in [[squad_title("friendly", row, i), "friendly"], [squad_title("enemy", row, i), "enemy"]]:
 				var side: String = pair[1]
 				var squad: Dictionary = sim.make_squad(pair[0][0], pair[0][1], side, Vector2.ZERO)
 				squad["next_number"] = _highest_number(pair[0][0])
@@ -594,7 +666,7 @@ const SETTLE_IN_SEC: float = 480.0 # assumption: two hours before either side is
 ## the player to sort them; the enemy's commander splits his as he likes.
 # assumption: a seventh or so of the depots for a town, twice that for a capital
 func _call_up(snap: Dictionary, side: String, col: int) -> void:
-	var deep := 2 if col == (COLS - 1 if side == "enemy" else 0) else 1
+	var deep := 2 if col == (cols - 1 if side == "enemy" else 0) else 1
 	var men := int(float(manpower[side]) * lots.randf_range(0.12, 0.2) * deep)
 	manpower[side] = float(manpower[side]) - men
 	if side == "friendly":
@@ -625,7 +697,7 @@ func _scatter_enemy(snap: Dictionary, id: String) -> void:
 
 func _enemy_name(row: int) -> String:
 	tally["enemy_squads"] = int(tally.get("enemy_squads", 0 if opening == "outpost" else 6)) + 1
-	return "%s-%d" % [["North", "East", "South"][row], int(tally["enemy_squads"])]
+	return "%s-%d" % [_quarter(row), int(tally["enemy_squads"])]
 
 func _stand_down(old: Dictionary) -> void:
 	for squad in old["squads"].values():
@@ -679,7 +751,7 @@ func arrive(wanted: String, group: Dictionary) -> String:
 	var id := wanted
 	if sectors.get(id, {}).get("owner", "") != "contested":
 		var row: int = sectors[wanted]["row"]
-		id = sector_id(clampi(front_col[row], 0, COLS - 1), row)
+		id = sector_id(clampi(front_col[row], 0, cols - 1), row)
 		if sectors[id]["owner"] != "contested":
 			id = contested_ids()[0]
 	active_id = id
@@ -708,17 +780,25 @@ func arrive(wanted: String, group: Dictionary) -> String:
 
 func owns(side: String, kind: String) -> bool:
 	for rec in sectors.values():
-		if rec["kind"] == kind and int(rec["col"]) == (0 if side == "friendly" else COLS - 1):
-			return rec["owner"] != TacticalSim.other(side)
+		if rec["kind"] == kind and int(rec["col"]) == (0 if side == "friendly" else cols - 1) and rec["owner"] != TacticalSim.other(side):
+			return true
 	return false
+
+## What regions beyond a side's own rear add, by the table given.
+func held(side: String, worth: Dictionary) -> float:
+	var sum := 0.0
+	for rec in sectors.values():
+		if generated and rec["owner"] == side and int(rec["col"]) != (0 if side == "friendly" else cols - 1):
+			sum += float(worth.get(rec["kind"], 0.0))
+	return sum
 
 func _flow() -> void:
 	for side in TacticalSim.SIDES:
 		var ind: Dictionary = industry[side]
 		var yard: Dictionary = ind["yard"]
-		ind["ore"] = minf(90.0, float(ind["ore"]) + (MINE_ORE if owns(side, "mine") else SCRAP_ORE))
-		ind["oil"] = minf(60.0, float(ind["oil"]) + (WELL_OIL if owns(side, "refinery") else 1.0))
-		var made := mini(FACTORY_CRATES, int(ind["ore"]))
+		ind["ore"] = minf(90.0 * breadth(), float(ind["ore"]) + (MINE_ORE if owns(side, "mine") else SCRAP_ORE) * breadth() + held(side, HELD_ORE))
+		ind["oil"] = minf(60.0 * breadth(), float(ind["oil"]) + (WELL_OIL if owns(side, "refinery") else 1.0) * breadth() + held(side, HELD_OIL))
+		var made := mini(roundi(FACTORY_CRATES * breadth()), int(ind["ore"]))
 		var endless := Stores.empty()
 		for kind in YARD_POLICY:
 			endless[kind] = 999
@@ -728,20 +808,20 @@ func _flow() -> void:
 		var batch := Stores.plan_load(yard, plan, endless, made)
 		Stores.add(yard, batch)
 		ind["ore"] = float(ind["ore"]) - Stores.total(batch)
-		var barrels := mini(2, int(float(ind["oil"]) / 2.0))
-		if int(yard["fuel"]) < 40:
+		var barrels := mini(roundi(2.0 * breadth()), int(float(ind["oil"]) / 2.0))
+		if int(yard["fuel"]) < 40.0 * breadth():
 			yard["fuel"] = int(yard["fuel"]) + barrels
 			ind["oil"] = float(ind["oil"]) - barrels * 2.0
-		manpower[side] = float(manpower[side]) + RECRUITS_PER_FLOW * recruiting()
-		if time >= RECRUITS_END_SEC:
-			manpower[side] = maxf(0.0, float(manpower[side]) - SPENT_PER_FLOW)
+		manpower[side] = float(manpower[side]) + RECRUITS_PER_FLOW * breadth() * recruiting()
+		if time >= RECRUITS_END_SEC * depth():
+			manpower[side] = maxf(0.0, float(manpower[side]) - SPENT_PER_FLOW * breadth())
 		if side == "enemy" and opening == "outpost":
 			_grow_enemy()
 		_send_men(side)
 		_send_convoys(side)
 		morale[side] = move_toward(float(morale[side]), will_to_fight(side), HEART_PER_FLOW)
 	for at in [RECRUITS_THIN_SEC, RECRUITS_END_SEC]:
-		if time >= at and time < at + FLOW_SEC:
+		if time >= at * depth() and time < at * depth() + FLOW_SEC:
 			report("Division", "Fewer recruits are coming in, for them as well as for us." if at == RECRUITS_THIN_SEC else "There are no more recruits. The men in the depots are the last, on both sides.", "SITREP")
 	if opening == "outpost":
 		_keep_bases()
@@ -757,12 +837,13 @@ func _flow() -> void:
 func will_to_fight(side: String) -> float:
 	return clampf(lerpf(0.15, 0.7, clampf(float(manpower[side]) / 40.0, 0.0, 1.0)) + HEART_PER_SECTOR * ground_gained(side), 0.0, 1.0)
 
-## Sectors taken from the other side since the war began, less those lost. Contested ones count half.
+## Sectors taken from the other side since the war began, less those lost. Contested ones count half,
+## and in a big country each one weighs less.
 func ground_gained(side: String) -> float:
 	var net := 0
 	for rec in sectors.values():
 		net += int(rec["owner"] == side) - int(rec["owner"] == TacticalSim.other(side))
-	return net * 0.5
+	return net * 0.5 * weight()
 
 ## An army short of recruits only attacks where it is clearly stronger.
 func saves_men(side: String) -> bool:
@@ -770,7 +851,7 @@ func saves_men(side: String) -> bool:
 
 ## Share of the usual recruits that still come forward.
 func recruiting() -> float:
-	return 1.0 - clampf((time - RECRUITS_THIN_SEC) / (RECRUITS_END_SEC - RECRUITS_THIN_SEC), 0.0, 1.0)
+	return 1.0 - clampf((time / depth() - RECRUITS_THIN_SEC) / (RECRUITS_END_SEC - RECRUITS_THIN_SEC), 0.0, 1.0)
 
 func _reserves_of(id: String) -> Dictionary:
 	return sim.reserves if id == active_id else sectors[id]["state"]["reserves"]
@@ -989,9 +1070,9 @@ func _send_convoys(side: String) -> void:
 ## Sectors a convoy passes through: out of the capital, then along the row to the front.
 func path_to(side: String, id: String) -> Array[String]:
 	var rec: Dictionary = sectors[id]
-	var home := 0 if side == "friendly" else COLS - 1
+	var home := 0 if side == "friendly" else cols - 1
 	var step := 1 if side == "friendly" else -1
-	var path: Array[String] = [sector_id(home, CAPITAL_ROW)]
+	var path: Array[String] = [sector_id(home, capital_row)]
 	var col := home
 	while col != int(rec["col"]):
 		col += step
@@ -1044,7 +1125,7 @@ func _tick_marches(dt: float) -> void:
 			continue
 		var id: String = m["to"]
 		if sectors[id]["owner"] != "contested": # the front has moved; they catch up with it
-			id = sector_id(clampi(front_col[sectors[id]["row"]], 0, COLS - 1), sectors[id]["row"])
+			id = sector_id(clampi(front_col[sectors[id]["row"]], 0, cols - 1), sectors[id]["row"])
 		if sectors[id]["owner"] != "contested":
 			id = contested_ids()[0]
 		if id == active_id:
@@ -1086,7 +1167,7 @@ func _convoy_arrives(c: Dictionary) -> void:
 		if sectors[id]["owner"] != side:
 			_note("A convoy bound for %s is lost with the town." % sectors[id]["name"])
 			return
-		id = sector_id(clampi(front_col[sectors[id]["row"]], 0, COLS - 1), sectors[id]["row"])
+		id = sector_id(clampi(front_col[sectors[id]["row"]], 0, cols - 1), sectors[id]["row"])
 		if sectors[id]["owner"] != "contested":
 			Stores.add(industry[side]["yard"], c["cargo"])
 			return
@@ -1156,7 +1237,7 @@ func all_entity_ids() -> Array[String]:
 # ------------------------------------------------------------------ snapshots
 
 const SAVED: Array[String] = [
-	"campaign_seed", "biome", "sectors", "front_col", "active_id", "convoys", "industry", "manpower", "morale", "orders",
+	"campaign_seed", "biome", "cols", "rows", "generated", "capital_row", "sectors", "front_col", "active_id", "convoys", "industry", "manpower", "morale", "orders",
 	"chronicle", "result", "reason", "time", "lost_rows", "squad_numbers", "priority", "tally", "opening", "enemy_camps", "marches", "_next_convoy", "_t2_accum", "_flow_accum", "_plan_accum", "_news"
 ]
 

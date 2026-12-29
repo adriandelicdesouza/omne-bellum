@@ -1702,16 +1702,18 @@ func _tick_acting_ai_commander(scaled_delta: float) -> void:
 
 const TRUCK_ROAD_MPS: float = 12.5 # assumption: about 45 km/h on a rutted farm road
 const TRUCK_FIELD_MPS: float = 5.5 # assumption: about 20 km/h over wet pasture
+const TRUCK_FORD_M: float = 0.75 # assumption: deeper water than this drowns the engine
 const TRUCK_WHEELBASE_M: float = 3.6 # assumption: matches the model, not a named vehicle
 
-## Player at the wheel. Hedges, walls and woods stop a truck. Returns how hard it just hit something.
+## Player at the wheel. Hedges, walls, woods and deep water stop a truck. Returns how hard it just hit something.
 func drive_truck(throttle: float, steer: float, dt: float, truck_id: String = "logi_truck_1") -> float:
 	var truck: Dictionary = entities[truck_id]
 	if supply.under_repair(truck, dt):
 		return 0.0
 	var p := Vector2(truck["pos"].x, truck["pos"].z)
 	var speed := float(truck.get("speed", 0.0))
-	var top := TRUCK_ROAD_MPS if terrain.surface_at(p.x, p.y) != SectorTerrain.Surface.FIELD else TRUCK_FIELD_MPS * (1.0 - 0.35 * WeatherModel.rain(GameState.sim_seconds))
+	var firm: bool = not (terrain.surface_at(p.x, p.y) in [SectorTerrain.Surface.FIELD, SectorTerrain.Surface.WATER])
+	var top := TRUCK_ROAD_MPS if firm else TRUCK_FIELD_MPS * (1.0 - 0.35 * WeatherModel.rain(GameState.sim_seconds))
 	if float(truck["fuel"]) <= 0.0:
 		top *= SupplySim.EMPTY_TANK_SPEED
 	var wanted := throttle * (top if throttle >= 0.0 else 3.0)
@@ -1723,7 +1725,8 @@ func drive_truck(throttle: float, steer: float, dt: float, truck_id: String = "l
 	var next := p + ahead * speed * dt
 	var nose := next + ahead * signf(speed) * 3.0
 	var hit := 0.0
-	if terrain.obstacle_at(nose.x, nose.y) != SectorTerrain.Obstacle.NONE and terrain.obstacle_at(p.x, p.y) == SectorTerrain.Obstacle.NONE:
+	var blocked := terrain.obstacle_at(nose.x, nose.y) != SectorTerrain.Obstacle.NONE and terrain.obstacle_at(p.x, p.y) == SectorTerrain.Obstacle.NONE
+	if blocked or terrain.depth_at(nose) > maxf(TRUCK_FORD_M, terrain.depth_at(p)):
 		hit = absf(speed)
 		speed = 0.0
 		next = p

@@ -161,7 +161,9 @@ func _apply() -> void:
 	_env.ambient_light_energy = lerpf(2.6, 1.0 + 0.55 * low, day)
 	_env.fog_light_color = night.lerp(horizon, day) * 0.92
 	var dawn_mist := (1.0 - smoothstep(0.0, 2.6, absf(hour - 6.6))) * 0.0022
-	_env.fog_density = 0.0007 + dawn_mist + 0.0022 * rain
+	# assumption: in a generated country clear air shows the next town, some four kilometres off
+	var clear := 0.0007 if SectorLayout.WORLD == null else 0.00032
+	_env.fog_density = clear + dawn_mist + 0.0022 * rain
 	_env.fog_height = 1.5
 	_env.fog_height_density = 0.004 + dawn_mist * 12.0
 	_rain.amount_ratio = rain

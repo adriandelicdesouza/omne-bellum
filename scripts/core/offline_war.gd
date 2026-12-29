@@ -47,7 +47,7 @@ static func catch_up(sim: Node, hours: float) -> Dictionary:
 
 static func finish(sim: Node, home: String, group: Dictionary, before: Dictionary) -> Dictionary:
 	if sim.theatre.result.is_empty():
-		sim.enter_sector(home if sim.theatre.sectors.has(home) else "c2r1", group)
+		sim.enter_sector(home if sim.theatre.sectors.has(home) else sim.theatre.start_id(), group)
 		sim.settling_sec = 0.0 # nobody has moved unless the old place was lost
 		var commander: Dictionary = sim.entities["hq_commander"]
 		commander["weary"] = 0.0 # time away counts as sleep

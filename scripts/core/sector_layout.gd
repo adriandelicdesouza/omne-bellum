@@ -1,15 +1,15 @@
 class_name SectorLayout
 extends RefCounted
-## Geography of the sector that is live in 3D (D10, D13). Every sector of the theatre is 2 km x 2 km
-## with headquarters at the origin, friends to the west and the enemy to the east, so orders, AI and
+## Geography of the sector that is live in 3D (D10, D13). A region of a generated country is 4 km x 4 km
+## (docs/12); sectors of older wars are 2 km x 2 km. All have headquarters at the origin, friends to the west and the enemy to the east, so orders, AI and
 ## grid references work the same everywhere. Map convention: +X is east, +Z is south (D15).
 ## Everything here is plain data on the XZ plane; heights come from SectorTerrain.
 ##
 ## `use()` lays out another sector. Apart from that call, treat the capitalised variables as constants.
 
-const MIN_X: float = -700.0
-const MIN_Z: float = -1000.0
-const SIZE_M: float = 2000.0
+static var MIN_X: float = -700.0
+static var MIN_Z: float = -1000.0
+static var SIZE_M: float = 2000.0
 
 # Headquarters, its yard and the gun pit sit in the same place everywhere: they are the player's own.
 const HQ: Vector2 = Vector2(0.0, 0.0)
@@ -128,6 +128,17 @@ static var FRONT_HEDGES: Array
 static var WOODS: Array
 static var ORCHARD: Array
 static var BUILDINGS: Array[Dictionary]
+static var SIDE_ROADS: Array # further roads, each a list of points; lorries use only the main road
+static var BRIDGES: Array # {"a", "b": ends, "half": half the width, "level": height of the deck}
+static var SITES: Array # places worth holding: {"pos": Vector2, "kind": village, farm, hill, wood or crossing, "name"}
+static var WORLD: WorldMap = null # the country this is a window on, or null for an older sector
+static var ORIGIN: Vector2 # where headquarters stands in that country
+static var FRONT_AREA: Rect2 # laid out for the fight, so no field boundaries are scattered over it
+static var SHEET: Rect2 # what the map table shows
+static var CAMP_AREA: Rect2 # where we may build
+static var GRID_CORNER: Vector2
+static var GRID_M: Vector2
+static var GRID_COUNT: Vector2i
 
 static func _static_init() -> void:
 	use(NORMANDY)
@@ -164,6 +175,25 @@ static func use(layout: Dictionary) -> void:
 	var houses: Array[Dictionary] = []
 	houses.assign(layout["buildings"])
 	BUILDINGS = houses
+	SIDE_ROADS = layout.get("side_roads", [])
+	BRIDGES = layout.get("bridges", [])
+	SITES = layout.get("sites", [])
+	WORLD = null
+	ORIGIN = Vector2.ZERO
+	var generated := layout.has("country")
+	SIZE_M = WorldMap.REGION_M if generated else 2000.0
+	MIN_X = -WorldMap.HQ_IN_REGION.x if generated else -700.0
+	MIN_Z = -WorldMap.HQ_IN_REGION.y if generated else -1000.0
+	SHEET = Rect2(-1350.0, -1045.0, 3800.0, 2090.0) if generated else Rect2(-420.0, -330.0, 1200.0, 660.0)
+	CAMP_AREA = Rect2(-1340.0, -1040.0, 3780.0, 2080.0) if generated else Rect2(-640.0, -480.0, 1500.0, 960.0)
+	FRONT_AREA = layout.get("front_area", Rect2(190.0, -215.0, 540.0, 430.0))
+	GRID_CORNER = Vector2(-1400.0, -1100.0) if generated else Vector2(-400.0, -400.0)
+	GRID_M = Vector2(200.0, 200.0) if generated else Vector2(130.0, 100.0)
+	GRID_COUNT = Vector2i(20, 11) if generated else Vector2i(10, 8)
+	if generated:
+		var c: Dictionary = layout["country"]
+		WORLD = WorldMap.of(c["seed"], c["biome"], c["cols"], c["rows"])
+		ORIGIN = WorldMap.origin_of(c["col"], c["row"])
 
 static func _points(line: Array) -> Array[Vector2]:
 	var out: Array[Vector2] = []
@@ -180,8 +210,8 @@ static func contains(p: Vector2) -> bool:
 ## Grid reference used on the radio, for example "D5". Columns run west to east and rows
 ## north to south over the tactical area the Map Table shows.
 static func grid_ref(p: Vector2) -> String:
-	var col := clampi(int((p.x + 400.0) / 130.0), 0, 9)
-	var row := clampi(int((p.y + 400.0) / 100.0), 0, 7)
+	var col := clampi(int((p.x - GRID_CORNER.x) / GRID_M.x), 0, GRID_COUNT.x - 1)
+	var row := clampi(int((p.y - GRID_CORNER.y) / GRID_M.y), 0, GRID_COUNT.y - 1)
 	return "%s%d" % [String.chr(65 + col), row + 1]
 
 static func road_length() -> float:

@@ -16,7 +16,9 @@ const MAX_RAIN: float = 0.55
 const RIFLE_CHANCE: float = 0.0002 # per second and man, straight below
 const JAM_CHANCE: float = 0.001 # per second at full susceptibility
 const JAM_COST: float = 0.4 # share of strike drones that full jamming takes on top of ordinary failures
-const EDGE_X: Dictionary = {"friendly": -690.0, "enemy": 1290.0}
+## Aircraft come and go over the edge of the live sector.
+static func edge_x(side: String) -> float:
+	return SectorLayout.MIN_X + 10.0 if side == "friendly" else SectorLayout.MIN_X + SectorLayout.SIZE_M - 10.0
 
 var sim: Node
 var flights: Array[Dictionary] = []
@@ -117,7 +119,7 @@ func _watch_point(side: String) -> Vector2:
 func _launch_recon(side: String, spec: Dictionary) -> void:
 	if grounded() or too_dark(spec) or not flight("recon", side).is_empty():
 		return
-	var from := base(side) if spec["kind"] == "quad" else Vector2(EDGE_X[side], 0.0)
+	var from := base(side) if spec["kind"] == "quad" else Vector2(edge_x(side), 0.0)
 	_put("recon", side, from, {"center": _watch_point(side), "angle": 0.0, "left": float(spec["endurance_sec"]), "look": 0.0})
 
 func on_station(f: Dictionary, spec: Dictionary) -> bool:
@@ -126,7 +128,7 @@ func on_station(f: Dictionary, spec: Dictionary) -> bool:
 func _fly_recon(f: Dictionary, spec: Dictionary, dt: float) -> bool:
 	var side: String = f["side"]
 	f["left"] = float(f["left"]) - dt
-	var home := base(side) if spec["kind"] == "quad" else Vector2(EDGE_X[side], 0.0)
+	var home := base(side) if spec["kind"] == "quad" else Vector2(edge_x(side), 0.0)
 	if float(f["left"]) <= 0.0 or grounded() or too_dark(spec):
 		if _move(f, home, float(spec["speed_mps"]), float(spec["altitude_m"]), dt) <= 1.0:
 			_wait["recon:" + side] = float(spec["gap_sec"])
@@ -297,7 +299,7 @@ func _launch_lift(side: String, spec: Dictionary) -> void:
 	for kind in load:
 		Stores.move(rear, cargo, kind, int(load[kind]))
 	if not cargo.is_empty():
-		_put("lift", side, Vector2(EDGE_X[side], base(side).y - 40.0), {"cargo": cargo, "phase": "in", "stay": LAND_SEC})
+		_put("lift", side, Vector2(edge_x(side), base(side).y - 40.0), {"cargo": cargo, "phase": "in", "stay": LAND_SEC})
 
 static func landing_ground(side: String) -> Vector2:
 	return base(side) + Vector2(-16.0 if side == "friendly" else 16.0, -22.0)
@@ -327,7 +329,7 @@ func _fly_lift(f: Dictionary, spec: Dictionary, dt: float) -> bool:
 					sim.logistics_updated.emit()
 		"out":
 			var gone := here.distance_to(goal)
-			if _move(f, Vector2(EDGE_X[side], goal.y), float(spec["speed_mps"]) * clampf(gone / 160.0, 0.12, 1.0), clampf(gone * 0.3, 0.5, 45.0), dt) <= 1.0:
+			if _move(f, Vector2(edge_x(side), goal.y), float(spec["speed_mps"]) * clampf(gone / 160.0, 0.12, 1.0), clampf(gone * 0.3, 0.5, 45.0), dt) <= 1.0:
 				_give_back(f)
 				return false
 	return true
