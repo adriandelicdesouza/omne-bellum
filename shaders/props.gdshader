@@ -36,6 +36,9 @@ void vertex() {
 	opos = VERTEX;
 	onrm = NORMAL;
 	kind = UV.x;
+	if (kind > 3.5) { // a body: the grain stays on the cloth while the limbs bend
+		opos = CUSTOM0.xyz;
+	}
 }
 
 float tri(vec3 p, vec3 w, float s) {
@@ -63,7 +66,7 @@ void fragment() {
 		vec2 s = courses(face, vec2(0.36, 0.17), 0.02);
 		col *= mix(1.0, mix(0.45, 0.70 + 0.60 * s.x, s.y), fade);
 		col = mix(col, vec3(0.11, 0.115, 0.05), smoothstep(0.58, 0.72, coarse) * 0.6);
-	} else if (kind > 2.5) {
+	} else if (kind > 2.5 && kind < 3.5) {
 		vec3 turf = mix(grass_dark * 0.86, grass_light * 0.92, fine);
 		col = mix(col, turf * (0.55 + 0.7 * grit), smoothstep(0.52, 0.80, up + (coarse - 0.5) * 0.7));
 	}

@@ -135,3 +135,4 @@ All entries locked 2026-12-28.
 Items below require a `needs-decision` issue and Adrian's answer before implementation begins:
 
 - **O3. External tool/runtime dependencies:** Zero third-party Godot `addons/` or Python packages outside Python 3.11+ stdlib are approved yet. Adding any new dependency requires a `needs-decision` issue recording license, size, and rationale.
+  - **Answered for 3D models (2026-12-29):** Adrian allowed downloads and add-ons to improve the models. Eleven CC BY 3.0 models are in `assets/source/`, credited in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). No Godot add-on or Python package was added. The rest of O3 is still open.

@@ -1,8 +1,8 @@
 class_name MeshKit
 extends RefCounted
 ## Small mesh builder for every man-made thing in the sector. All shapes share one material, with
-## colour and roughness per vertex, so a whole building or gun is a single draw call and the repo
-## needs no imported models or textures.
+## colour and roughness per vertex, so a whole building or gun is a single draw call. BakedModel adds the
+## downloaded shapes to the same kit.
 
 const STONE := Color(0.37, 0.325, 0.255, 0.92)
 const SLATE := Color(0.15, 0.16, 0.18, 0.72)
@@ -19,7 +19,7 @@ const BRASS := Color(0.50, 0.37, 0.15, 0.36)
 const PAPER := Color(0.66, 0.60, 0.46, 0.95)
 const DARK := Color(0.022, 0.022, 0.025, 0.90)
 
-enum Pattern { PLAIN, MASONRY, SLATES, GRASSY }
+enum Pattern { PLAIN, MASONRY, SLATES, GRASSY, BODY }
 
 static var _props: ShaderMaterial
 static var _noise: NoiseTexture2D
@@ -28,6 +28,8 @@ var _verts := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _colors := PackedColorArray()
 var _uvs := PackedVector2Array()
+var _bones := PackedInt32Array() # only for bodies that bend; see bind()
+var _weights := PackedFloat32Array()
 ## Surface pattern the shader draws on what is built next.
 var pattern: Pattern = Pattern.PLAIN
 var _stack: Array[Transform3D] = [Transform3D.IDENTITY]
@@ -80,6 +82,25 @@ func tri(a: Vector3, b: Vector3, c: Vector3, color: Color, na := Vector3.ZERO, n
 		_colors.append(color)
 		_uvs.append(Vector2(float(pattern), 0.0))
 
+## One ready-made vertex, placed like everything else. Three of them make a triangle.
+func vertex(at: Vector3, normal: Vector3, color: Color) -> void:
+	var t := _stack[-1]
+	_verts.append(t * at)
+	_normals.append((t.basis * normal).normalized())
+	_colors.append(color)
+	_uvs.append(Vector2(float(pattern), 0.0))
+
+## Ties the latest vertex to up to four joints.
+func bind(bones: PackedInt32Array, weights: PackedFloat32Array) -> void:
+	_bones.append_array(bones)
+	_weights.append_array(weights)
+
+## Ties everything built since the last bind to one joint: helmets, pouches and packs on a body.
+func bind_rest_to(bone: int) -> void:
+	while _bones.size() < _verts.size() * 4:
+		_bones.append_array([bone, 0, 0, 0])
+		_weights.append_array([1.0, 0.0, 0.0, 0.0])
+
 ## Corners in clockwise order as seen from the front.
 func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color) -> void:
 	tri(a, b, c, color)
@@ -100,6 +121,71 @@ func box(pos: Vector3, size: Vector3, color: Color, yaw: float = 0.0, taper: flo
 	quad(p[1], p[2], p[6], p[5], color)
 	quad(p[2], p[3], p[7], p[6], color)
 	quad(p[3], p[0], p[4], p[7], color)
+	pop()
+
+## A triangle turned so that it faces `want`, whichever way round its corners were given.
+func _facing(a: Vector3, b: Vector3, c: Vector3, want: Vector3, color: Color) -> void:
+	if (c - a).cross(b - a).dot(want) < 0.0:
+		tri(a, c, b, color)
+	else:
+		tri(a, b, c, color)
+
+## A side view cut out of a plate `width` thick across x, with its edges taken off by `bevel`. Points
+## are (z, y), in either direction. Stocks, receivers, shields and hulls are made this way.
+func plate(outline: Array, width: float, color: Color, bevel: float = 0.0, x: float = 0.0) -> void:
+	var pts := PackedVector2Array(outline)
+	if Geometry2D.is_polygon_clockwise(pts):
+		pts.reverse()
+	var n := pts.size()
+	var inner := PackedVector2Array()
+	for i in range(n):
+		var before := (pts[i] - pts[(i + n - 1) % n]).normalized()
+		var after := (pts[(i + 1) % n] - pts[i]).normalized()
+		var inward := -(before.orthogonal() + after.orthogonal())
+		if Geometry2D.is_point_in_polygon(pts[i] - inward.normalized() * 0.0005, pts):
+			inward = -inward
+		inner.append(pts[i] + inward.normalized() * bevel / maxf(0.35, inward.length() * 0.5))
+	var half := width * 0.5
+	for side in [-1.0, 1.0]:
+		var face := x + float(side) * half
+		var rim := x + float(side) * (half - bevel)
+		var flat := Geometry2D.triangulate_polygon(inner)
+		for i in range(0, flat.size(), 3):
+			var c: Array[Vector3] = []
+			for k in range(3):
+				c.append(Vector3(face, inner[flat[i + k]].y, inner[flat[i + k]].x))
+			_facing(c[0], c[1], c[2], Vector3(side, 0, 0), color)
+		if bevel > 0.0:
+			for i in range(n):
+				var j := (i + 1) % n
+				var out := _edge_out(pts, i) + Vector3(side, 0, 0)
+				var a := Vector3(face, inner[i].y, inner[i].x)
+				var b := Vector3(face, inner[j].y, inner[j].x)
+				var c := Vector3(rim, pts[j].y, pts[j].x)
+				var d := Vector3(rim, pts[i].y, pts[i].x)
+				_facing(a, b, c, out, color)
+				_facing(a, c, d, out, color)
+	for i in range(n):
+		var j := (i + 1) % n
+		var out := _edge_out(pts, i)
+		var l := x - half + bevel
+		var r := x + half - bevel
+		_facing(Vector3(l, pts[i].y, pts[i].x), Vector3(r, pts[i].y, pts[i].x), Vector3(r, pts[j].y, pts[j].x), out, color)
+		_facing(Vector3(l, pts[i].y, pts[i].x), Vector3(r, pts[j].y, pts[j].x), Vector3(l, pts[j].y, pts[j].x), out, color)
+
+static func _edge_out(pts: PackedVector2Array, i: int) -> Vector3:
+	var a := pts[i]
+	var b := pts[(i + 1) % pts.size()]
+	var side := (b - a).orthogonal().normalized()
+	if Geometry2D.is_point_in_polygon((a + b) * 0.5 + side * 0.0005, pts):
+		side = -side
+	return Vector3(0, side.y, side.x)
+
+## A box with its edges taken off.
+func block(pos: Vector3, size: Vector3, color: Color, bevel: float) -> void:
+	push_at(pos)
+	var h := size * 0.5
+	plate([Vector2(-h.z, -h.y), Vector2(h.z, -h.y), Vector2(h.z, h.y), Vector2(-h.z, h.y)], size.x, color, bevel)
 	pop()
 
 ## Smooth tube from a to b with optional different end radii.
@@ -217,9 +303,21 @@ func commit() -> ArrayMesh:
 	arrays[Mesh.ARRAY_NORMAL] = _normals
 	arrays[Mesh.ARRAY_COLOR] = _colors
 	arrays[Mesh.ARRAY_TEX_UV] = _uvs
+	var format := 0
+	if not _bones.is_empty(): # the paint's grain is laid on the resting body, so it moves with the cloth
+		arrays[Mesh.ARRAY_BONES] = _bones
+		arrays[Mesh.ARRAY_WEIGHTS] = _weights
+		var rest := PackedFloat32Array()
+		rest.resize(_verts.size() * 3)
+		for i in range(_verts.size()):
+			rest[i * 3] = _verts[i].x
+			rest[i * 3 + 1] = _verts[i].y
+			rest[i * 3 + 2] = _verts[i].z
+		arrays[Mesh.ARRAY_CUSTOM0] = rest
+		format = Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 	var mesh := ArrayMesh.new()
 	if not _verts.is_empty():
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, format)
 		mesh.surface_set_material(0, material())
 	return mesh
 

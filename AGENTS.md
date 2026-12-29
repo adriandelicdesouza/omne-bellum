@@ -12,7 +12,7 @@ For any coding agent working in `omne-bellum` (Antigravity, Claude Code, Codex, 
 
 ## Hard limits
 - **Never commit secrets or machine-specific state.** `.env` files, API keys, tokens, personal local paths, `export_presets.cfg` credentials, and SQLite campaign databases (`*.db`, `*.sqlite*`) are blocked by `tools/check_forbidden.py`.
-- **Never commit unlicensed or raw bloated assets.** Third-party game rips/icons/audio are forbidden. 3D meshes and textures entering the repo must pass the [D15](docs/00-decisions.md#d15) Blender standardization budget (low-poly *Ravenfield*-clean geometry, 1 unit = 1 m, `-Z` forward, shared muted materials); single binary files ≥ 10 MB are rejected by CI.
+- **Never commit unlicensed or raw bloated assets.** Third-party game rips/icons/audio are forbidden. 3D meshes and textures entering the repo must pass the [D15](docs/00-decisions.md#d15) Blender standardization budget (low-poly *Ravenfield*-clean geometry, 1 unit = 1 m, `-Z` forward, shared muted materials); single binary files ≥ 10 MB are rejected by CI. Credit every third-party file in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - **Port facts and physical formulas, not unlicensed code.** Cite real-world ballistic, acoustic, or doctrinal sources in comments; credit permissive CC0/MIT sources in `THIRD-PARTY-NOTICES.md` when added.
 - **Never bulk-reformat unrelated files.** Do not run repo-wide formatters that rewrite untouched `.tscn`, `.tres`, or `.gd` files and bury the diff. Match surrounding indentation (tabs in `.gd`).
 - **No version bump, tag, or release** unless the issue explicitly requests one.
