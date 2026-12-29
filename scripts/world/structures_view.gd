@@ -215,7 +215,8 @@ func _village_clutter(rng: RandomNumberGenerator) -> void:
 		kit.sandbags(Vector3(p.x + 0.3, g, p.y - 1.9), Vector3(p.x + 1.9, g, p.y - 1.9), 4, rng)
 	# Burnt-out lorry in the lane between the lines
 	var w := Vector2(398, 8)
-	kit.push_at(Vector3(w.x, _y(w) + 0.05, w.y), 0.9, 0.06, 0.12)
+	# Its wheels are gone, so the chassis (0.63 m up on a whole truck) lies in the mud
+	kit.push_at(Vector3(w.x, _y(w) - 0.72, w.y), 0.9, 0.06, 0.12)
 	VehicleView.add_truck(kit, true)
 	kit.pop()
 	kit.instance(self, "VillageClutter")
