@@ -31,7 +31,7 @@ var artillery_difficulty: int = 1  # 0=Assisted, 1=Semi-Diegetic, 2=Manual, 3=Fu
 var current_mode: Mode = Mode.HQ_ON_FOOT
 var time_speed: float = 1.0
 var is_inside_hq: bool = true
-var sim_seconds: float = 6.5 * 3600.0 # Start at 06:30 wet autumn dawn
+var sim_seconds: float = 7.0 * 3600.0 # Start at 07:00, just after sunrise on a wet autumn morning
 
 ## Simple depot counters for Vertical Slice
 var backline_ammo_crates: int = 60
@@ -41,17 +41,17 @@ var artillery_shell_crates: int = 18
 var radio_queue: Array[Dictionary] = [
 	{
 		"id": "msg_01",
-		"sender": "Alpha-1 (Ridge)",
+		"sender": "Alpha",
 		"text": "Dug in along hedgerow line. Hearing distant movement to the east.",
 		"priority": "ROUTINE",
-		"grid": "C4"
+		"grid": "F4"
 	},
 	{
 		"id": "msg_02",
 		"sender": "Forward Depot",
 		"text": "Ammo stock low (12 crates). Requesting resupply convoy when road clears.",
 		"priority": "LOGI",
-		"grid": "B3"
+		"grid": "E4"
 	}
 ]
 
@@ -87,6 +87,11 @@ func set_inside_hq(inside: bool) -> void:
 	is_inside_hq = inside
 	indoor_state_changed.emit(is_inside_hq)
 	AudioAcoustics.set_interior_occlusion(inside)
+
+func reset_stocks() -> void:
+	backline_ammo_crates = 60
+	forward_ammo_crates = 12
+	artillery_shell_crates = 18
 
 func post_radio(sender: String, text: String, priority: String = "ROUTINE", grid: String = "C4") -> void:
 	var entry := {

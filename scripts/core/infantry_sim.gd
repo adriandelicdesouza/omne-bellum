@@ -1,0 +1,489 @@
+class_name InfantrySim
+extends RefCounted
+## Infantry on both sides: movement, spotting, fire, wounds, ammunition and replacements (D3, D10-D12).
+## Friend and enemy run through exactly the same code. SectorSim owns the records; this class only
+## steps them. AI brains choose what to do by writing `move_to`, `fire_target` and `stance`.
+
+const BODY_CENTER_M: float = 0.9
+# assumption: every speed and time below is a gameplay tuning value with no cited source yet
+const RUN_MPS: float = 3.6 # assumption: short rush with rifle and kit
+const CROUCH_MPS: float = 1.6
+const CRAWL_MPS: float = 0.7
+const HEDGE_SPEED: float = 0.4 # pushing through a bocage hedge
+const BLEED_OUT_SEC: float = 150.0
+const BANDAGE_SEC: float = 5.0
+const TREAT_SEC: float = 8.0
+const REARM_SEC: float = 5.0
+const CACHE_CRATE_ROUNDS: int = 260 # assumption: rounds a squad draws from one ammo crate
+const CACHE_RUNNER_SEC: float = 40.0
+const REPLACEMENT_SEC: float = 150.0
+const STATUS_REPORT_SEC: float = 15.0
+const SQUAD_SIZE: int = 6
+
+const NAMES: Array[String] = [
+	"Hale", "Whitlock", "Danvers", "Moss", "Pryor", "Tully", "Aldous", "Reeve", "Garrick", "Fenn",
+	"Ostler", "Brandt", "Colby", "Ives", "Marlow", "Stroud", "Kemble", "Voss", "Harker", "Lyle",
+	"Penrose", "Quill", "Sayer", "Thorne", "Unwin", "Wick", "Yardley", "Arden", "Boyle", "Crane"
+]
+
+var sim: Node
+var rng := RandomNumberGenerator.new()
+var projectiles: Array[Dictionary] = []
+var _name_index: int = 0
+var _pending_cache: Array[Dictionary] = []
+var _supply_accum: float = 0.0
+var _status_accum: float = STATUS_REPORT_SEC
+var _replacement_accum: Dictionary = {"friendly": 0.0, "enemy": 0.0}
+
+func _init(owner_sim: Node) -> void:
+	sim = owner_sim
+	rng.seed = 1944
+
+# ------------------------------------------------------------------ records
+
+func make_soldier(id: String, squad_id: String, faction: String, role: String, label: String, p: Vector2) -> Dictionary:
+	var weapon_id := "lmg_bipod" if role == "Machine Gunner" else "bolt_rifle"
+	var weapon := CombatModel.weapon(weapon_id, EraLoader.active_era)
+	var pos := ground_pos(p)
+	_name_index += 1
+	return {
+		"id": id, "display_name": label, "person": NAMES[_name_index % NAMES.size()], "role": role,
+		"kind": "infantry", "faction": faction, "squad": squad_id,
+		"pos": pos, "yaw_rad": -PI * 0.5 if faction == "friendly" else PI * 0.5,
+		"controller": "AI", "handoff_grace_sec": 0.0,
+		"status": "ok", "health": 100.0, "bleed_sec": 0.0, "bandages": 2,
+		"suppression": 0.0, "fatigue": 0.1, "stance": 1, "cover": 0.0, "moving": false,
+		"weapon": weapon_id, "mag": int(weapon["magazine_rounds"]), "rounds": int(weapon["carried_rounds"]),
+		"cooldown": rng.randf_range(0.5, 3.0), "last_shot_sec": -999.0,
+		"visible": [], "spot_timer": rng.randf(), "fire_target": "", "activity": {},
+		"kills": 0, "order": "HOLD", "order_target": pos
+	}
+
+func ground_pos(p: Vector2) -> Vector3:
+	return Vector3(p.x, sim.terrain.height_at(p.x, p.y) + BODY_CENTER_M, p.y)
+
+func eye_pos(ent: Dictionary) -> Vector3:
+	return (ent["pos"] as Vector3) + Vector3(0.0, [0.75, 0.2, -0.5][int(ent.get("stance", 1))], 0.0)
+
+func is_fit(ent: Dictionary) -> bool:
+	return ent.get("kind") == "infantry" and ent.get("status", "ok") == "ok"
+
+## Commander sitting in the dugout is out of the fight: he neither spots nor gets spotted.
+func in_dugout(ent: Dictionary) -> bool:
+	var pos: Vector3 = ent["pos"]
+	return absf(pos.x) < 5.2 and absf(pos.z) < 4.2
+
+# ------------------------------------------------------------------ stepping
+
+func tick_orders_and_movement(dt: float) -> void:
+	for ent in sim.entities.values():
+		if ent.get("kind") != "infantry":
+			continue
+		_tick_activity(ent, dt)
+		if ent["status"] == "down":
+			ent["bleed_sec"] = float(ent["bleed_sec"]) - dt
+			if float(ent["bleed_sec"]) <= 0.0:
+				_die(ent)
+			continue
+		if ent["controller"] != "AI" or ent["status"] != "ok":
+			continue
+		ent["moving"] = false
+		# The Commander's empty body stays exactly where the player left it (D3).
+		if ent["id"] == "hq_commander" or float(ent["handoff_grace_sec"]) > 0.0 or not (ent["activity"] as Dictionary).is_empty():
+			continue
+		_move_ai(ent, dt)
+
+func _move_ai(ent: Dictionary, dt: float) -> void:
+	var has_intent: bool = ent.has("move_to")
+	var pinned: bool = float(ent["suppression"]) >= sim.SUPPRESSED_THRESHOLD
+	if pinned and not has_intent:
+		return
+	var goal: Vector3 = ent["move_to"] if has_intent else ent["order_target"]
+	var speed: float = sim.INFANTRY_SPEED_MPS
+	if has_intent:
+		match int(ent["stance"]):
+			0: speed = RUN_MPS if bool(ent.get("rush", false)) else sim.INFANTRY_SPEED_MPS
+			1: speed = CROUCH_MPS
+			2: speed = CRAWL_MPS
+	if pinned:
+		speed = CRAWL_MPS
+	speed *= 1.0 - 0.8 * maxf(0.0, float(ent["fatigue"]) - 0.5)
+
+	var pos: Vector3 = ent["pos"]
+	var p := Vector2(pos.x, pos.z)
+	var target := Vector2(goal.x, goal.z)
+	if p.distance_to(target) <= sim.ORDER_ARRIVE_RADIUS_M:
+		return
+	var budget := dt
+	var heading := Vector2.ZERO
+	while budget > 0.0001:
+		var left := p.distance_to(target)
+		if left < 0.001:
+			break
+		var dir := _steer(p, (target - p) / left)
+		if dir == Vector2.ZERO:
+			break
+		var here := speed * (HEDGE_SPEED if sim.terrain.obstacle_at(p.x, p.y) == SectorTerrain.Obstacle.HEDGE else 1.0)
+		var stride := minf(minf(left, 2.0), here * budget)
+		p += dir * stride
+		budget -= stride / here
+		heading = dir
+	if heading == Vector2.ZERO:
+		return
+	ent["pos"] = ground_pos(p)
+	ent["yaw_rad"] = sim.yaw_from_direction(Vector3(heading.x, 0.0, heading.y))
+	ent["moving"] = true
+	ent["fatigue"] = minf(1.0, float(ent["fatigue"]) + dt * 0.0006)
+
+## Heads for the goal and slides around buildings.
+func _steer(p: Vector2, wanted: Vector2) -> Vector2:
+	for turn in [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3]:
+		var dir := wanted.rotated(turn)
+		var probe := p + dir * 2.2
+		if sim.terrain.obstacle_at(probe.x, probe.y) != SectorTerrain.Obstacle.BUILDING:
+			return dir
+	return wanted
+
+func tick_cover_and_spotting(dt: float) -> void:
+	var visibility := WeatherModel.visibility(GameState.sim_seconds)
+	for ent in sim.entities.values():
+		if not is_fit(ent):
+			continue
+		ent["spot_timer"] = float(ent["spot_timer"]) - dt
+		if float(ent["spot_timer"]) > 0.0:
+			continue
+		ent["spot_timer"] = 1.0
+		var pos: Vector3 = ent["pos"]
+		ent["cover"] = sim.terrain.cover_at(Vector2(pos.x, pos.z), threat_direction(ent))
+		if ent["moving"] or float(ent["suppression"]) > 0.1:
+			ent["fatigue"] = clampf(float(ent["fatigue"]) + 0.0003, 0.0, 1.0)
+		else:
+			ent["fatigue"] = clampf(float(ent["fatigue"]) - 0.0004, 0.0, 1.0)
+		ent["visible"] = _look(ent, visibility)
+
+func _look(ent: Dictionary, visibility: float) -> Array:
+	var seen: Array = []
+	if in_dugout(ent):
+		return seen
+	var eye := eye_pos(ent)
+	for other in sim.entities.values():
+		if not is_fit(other) or other["faction"] == ent["faction"] or in_dugout(other):
+			continue
+		var dist := (other["pos"] as Vector3).distance_to(ent["pos"])
+		var fired: bool = sim.sector_time - float(other["last_shot_sec"]) < 4.0
+		var limit := CombatModel.detection_range(int(other["stance"]), float(other["cover"]), bool(other["moving"]), fired, visibility)
+		if dist > limit or not sim.terrain.has_line_of_sight(eye, eye_pos(other), sim.smokes):
+			continue
+		seen.append(other["id"])
+		sim.report_contact(ent, other)
+	return seen
+
+## Direction the soldier expects fire from: his nearest visible enemy, otherwise his squad's front.
+func threat_direction(ent: Dictionary) -> Vector2:
+	var pos: Vector3 = ent["pos"]
+	var best := INF
+	var out := Vector2.ZERO
+	for id in ent["visible"]:
+		var other: Dictionary = sim.entities.get(id, {})
+		if other.is_empty():
+			continue
+		var off := Vector2(other["pos"].x - pos.x, other["pos"].z - pos.z)
+		if off.length() < best and off.length() > 0.1:
+			best = off.length()
+			out = off.normalized()
+	if out != Vector2.ZERO:
+		return out
+	var squad: Dictionary = sim.squads.get(ent.get("squad", ""), {})
+	return squad.get("facing", Vector2.RIGHT if ent["faction"] == "friendly" else Vector2.LEFT)
+
+# ------------------------------------------------------------------ fire
+
+func tick_fire(dt: float) -> void:
+	for ent in sim.entities.values():
+		if not is_fit(ent):
+			continue
+		ent["cooldown"] = maxf(0.0, float(ent["cooldown"]) - dt)
+		if ent["controller"] != "AI" or float(ent["handoff_grace_sec"]) > 0.0:
+			continue
+		if String(ent["fire_target"]).is_empty():
+			_area_fire(ent)
+			continue
+		var target: Dictionary = sim.entities.get(ent["fire_target"], {})
+		if target.is_empty() or not is_fit(target) or not (ent["visible"] as Array).has(target["id"]):
+			ent["fire_target"] = ""
+			continue
+		if float(ent["cooldown"]) <= 0.0 and int(ent["rounds"]) > 0 and (ent["activity"] as Dictionary).is_empty() and float(ent["suppression"]) < 0.75:
+			_ai_shoot(ent, target)
+
+func _ai_shoot(ent: Dictionary, target: Dictionary) -> void:
+	var weapon := CombatModel.weapon(ent["weapon"], EraLoader.active_era)
+	var burst := mini(int(weapon["burst"]), int(ent["rounds"]))
+	ent["rounds"] = int(ent["rounds"]) - burst
+	# Low on ammunition, men slow down and pick their shots (D11).
+	var low := float(ent["rounds"]) < 0.3 * float(weapon["carried_rounds"])
+	ent["cooldown"] = float(weapon["ai_interval_sec"]) * rng.randf_range(0.7, 1.4) * (1.0 + float(ent["suppression"])) * (1.7 if low else 1.0)
+	ent["last_shot_sec"] = sim.sector_time
+	var from := eye_pos(ent)
+	var to := eye_pos(target)
+	ent["yaw_rad"] = sim.yaw_from_direction(to - from)
+	var dist := from.distance_to(to)
+	var exposed := CombatModel.stance_exposure(int(target["stance"])) * (1.0 - float(target["cover"]))
+	var p := CombatModel.hit_probability(dist, float(weapon["dispersion_mrad"]), exposed, float(ent["suppression"]), bool(ent["moving"]))
+	var hits := 0
+	for _i in range(burst):
+		if rng.randf() < p:
+			hits += 1
+	suppress_around(target["pos"], 5.0, 0.07 + 0.035 * burst, target["faction"])
+	sim.announce_shot(ent, from, to, burst, hits > 0)
+	for _i in range(hits):
+		if is_fit(target):
+			damage(target, float(weapon["damage"]) * rng.randf_range(0.6, 1.4), ent)
+
+## Ordered suppressing fire at a place, whether or not anyone can be seen there.
+func _area_fire(ent: Dictionary) -> void:
+	var squad: Dictionary = sim.squads.get(ent["squad"], {})
+	if float(squad.get("suppress_until", 0.0)) <= sim.sector_time or float(ent["cooldown"]) > 0.0 or ent["moving"]:
+		return
+	var weapon := CombatModel.weapon(ent["weapon"], EraLoader.active_era)
+	if float(ent["rounds"]) < 0.3 * float(weapon["carried_rounds"]) or float(ent["suppression"]) >= 0.75:
+		return
+	var burst := int(weapon["burst"])
+	ent["rounds"] = int(ent["rounds"]) - burst
+	ent["cooldown"] = float(weapon["ai_interval_sec"]) * rng.randf_range(0.7, 1.4)
+	ent["last_shot_sec"] = sim.sector_time
+	var p: Vector2 = squad["suppress_point"] + Vector2.from_angle(rng.randf() * TAU) * rng.randf() * 6.0
+	var to := ground_pos(p)
+	var from := eye_pos(ent)
+	ent["yaw_rad"] = sim.yaw_from_direction(to - from)
+	suppress_around(to, 8.0, 0.05 + 0.03 * burst, "enemy" if ent["faction"] == "friendly" else "friendly")
+	sim.announce_shot(ent, from, to, burst, false)
+
+func suppress_around(pos: Vector3, radius: float, amount: float, faction: String) -> void:
+	for other in sim.entities.values():
+		if other.get("kind") == "infantry" and other["faction"] == faction and (other["pos"] as Vector3).distance_to(pos) <= radius:
+			other["suppression"] = minf(1.0, float(other["suppression"]) + amount * (1.0 - 0.5 * float(other["cover"])))
+
+## Player trigger pull. The round is a real projectile with travel time and drop.
+func fire_player_round(shooter_id: String, origin: Vector3, direction: Vector3) -> bool:
+	var ent: Dictionary = sim.entities.get(shooter_id, {})
+	if ent.is_empty() or not is_fit(ent) or int(ent["mag"]) <= 0:
+		return false
+	var weapon := CombatModel.weapon(ent["weapon"], EraLoader.active_era)
+	ent["mag"] = int(ent["mag"]) - 1
+	ent["last_shot_sec"] = sim.sector_time
+	projectiles.append({
+		"pos": origin, "vel": direction.normalized() * float(weapon["muzzle_velocity_mps"]),
+		"shooter": shooter_id, "faction": ent["faction"], "damage": float(weapon["damage"]), "age": 0.0, "near": {}
+	})
+	sim.announce_shot(ent, origin, origin + direction.normalized() * 300.0, 1, false)
+	return true
+
+## Moves rounds from the soldier's pouches into the weapon. Returns how many were loaded.
+func reload_player_weapon(shooter_id: String) -> int:
+	var ent: Dictionary = sim.entities.get(shooter_id, {})
+	if ent.is_empty():
+		return 0
+	var weapon := CombatModel.weapon(ent["weapon"], EraLoader.active_era)
+	var take := mini(int(weapon["magazine_rounds"]) - int(ent["mag"]), int(ent["rounds"]))
+	ent["mag"] = int(ent["mag"]) + take
+	ent["rounds"] = int(ent["rounds"]) - take
+	return take
+
+func tick_projectiles(dt: float) -> void:
+	if projectiles.is_empty():
+		return
+	var alive: Array[Dictionary] = []
+	for pr in projectiles:
+		var left := dt
+		var done := false
+		while left > 0.0 and not done:
+			var step := minf(left, 1.0 / 120.0)
+			left -= step
+			var from: Vector3 = pr["pos"]
+			var fall := Vector3.DOWN * CombatModel.GRAVITY_MPS2 * step
+			var to: Vector3 = from + ((pr["vel"] as Vector3) + fall * 0.5) * step # exact for constant gravity
+			pr["vel"] = (pr["vel"] as Vector3) + fall
+			done = _sweep_round(pr, from, to)
+			pr["pos"] = to
+			pr["age"] = float(pr["age"]) + step
+		if not done and float(pr["age"]) < 2.5:
+			alive.append(pr)
+	projectiles = alive
+
+func _sweep_round(pr: Dictionary, from: Vector3, to: Vector3) -> bool:
+	var stop := 2.0
+	var kind := ""
+	for i in range(1, 5):
+		var q := from.lerp(to, i / 4.0)
+		var ground: float = sim.terrain.height_at(q.x, q.z)
+		var obs: int = sim.terrain.obstacle_at(q.x, q.z)
+		if q.y <= ground:
+			stop = i / 4.0
+			kind = "dirt"
+			break
+		if (obs == SectorTerrain.Obstacle.BUILDING or obs == SectorTerrain.Obstacle.WALL) and q.y < ground + SectorTerrain.OBSTACLE_HEIGHT_M[obs]:
+			stop = i / 4.0
+			kind = "stone"
+			break
+	var victim: Dictionary = {}
+	var head := false
+	for ent in sim.entities.values():
+		if ent.get("kind") != "infantry" or ent["id"] == pr["shooter"] or ent["status"] != "ok":
+			continue
+		var feet: Vector3 = (ent["pos"] as Vector3) - Vector3(0.0, BODY_CENTER_M, 0.0)
+		var top := feet + Vector3(0.0, [1.75, 1.15, 0.45][int(ent["stance"])], 0.0)
+		var pts := Geometry3D.get_closest_points_between_segments(from, to, feet, top)
+		var gap := pts[0].distance_to(pts[1])
+		if gap < 0.28:
+			var t := from.distance_to(pts[0]) / maxf(0.001, from.distance_to(to))
+			if t < stop:
+				stop = t
+				victim = ent
+				head = pts[1].y > top.y - 0.3
+		elif gap < 3.0 and ent["faction"] != pr["faction"] and not pr["near"].has(ent["id"]):
+			pr["near"][ent["id"]] = true
+			ent["suppression"] = minf(1.0, float(ent["suppression"]) + 0.22)
+	if stop > 1.0:
+		return false
+	var where := from.lerp(to, stop)
+	if victim.is_empty():
+		sim.bullet_impact.emit(where, kind)
+	else:
+		sim.bullet_impact.emit(where, "body")
+		damage(victim, float(pr["damage"]) * (2.2 if head else 1.0), sim.entities.get(pr["shooter"], {}))
+	return true
+
+# ------------------------------------------------------------------ wounds
+
+func damage(ent: Dictionary, amount: float, attacker: Dictionary = {}) -> void:
+	if not is_fit(ent) or amount <= 0.0:
+		return
+	ent["health"] = float(ent["health"]) - amount
+	ent["suppression"] = minf(1.0, float(ent["suppression"]) + 0.4)
+	sim.soldier_hit.emit(ent["id"], amount)
+	if float(ent["health"]) > 0.0:
+		return
+	ent["fire_target"] = ""
+	ent["activity"] = {}
+	ent["moving"] = false
+	if not attacker.is_empty() and attacker["faction"] != ent["faction"]:
+		attacker["kills"] = int(attacker.get("kills", 0)) + 1
+	if float(ent["health"]) < -35.0 or rng.randf() < 0.4:
+		_die(ent)
+	else:
+		ent["status"] = "down"
+		ent["bleed_sec"] = BLEED_OUT_SEC
+		ent["stance"] = 2
+		sim.soldier_down.emit(ent["id"], false)
+	for mate in sim.get_squad_members(ent.get("squad", "")):
+		mate["suppression"] = minf(1.0, float(mate["suppression"]) + 0.15)
+	sim.on_soldier_lost(ent)
+
+func _die(ent: Dictionary) -> void:
+	ent["status"] = "dead"
+	ent["stance"] = 2
+	ent["fire_target"] = ""
+	sim.soldier_down.emit(ent["id"], true)
+
+# ------------------------------------------------------------------ timed activities
+
+func start_activity(ent: Dictionary, kind: String, target_id: String = "") -> void:
+	var seconds: float = {"bandage": BANDAGE_SEC, "treat": TREAT_SEC, "rearm": REARM_SEC}.get(kind, 3.0)
+	ent["activity"] = {"kind": kind, "target": target_id, "remaining": seconds, "total": seconds}
+
+func _tick_activity(ent: Dictionary, dt: float) -> void:
+	var act: Dictionary = ent["activity"]
+	if act.is_empty():
+		return
+	act["remaining"] = float(act["remaining"]) - dt
+	if float(act["remaining"]) > 0.0:
+		return
+	ent["activity"] = {}
+	match String(act["kind"]):
+		"bandage":
+			if int(ent["bandages"]) > 0:
+				ent["bandages"] = int(ent["bandages"]) - 1
+				ent["health"] = maxf(float(ent["health"]), 75.0)
+		"treat":
+			var other: Dictionary = sim.entities.get(act["target"], {})
+			if not other.is_empty() and other["status"] == "down":
+				other["status"] = "ok"
+				other["health"] = 45.0
+				other["suppression"] = 0.3
+		"rearm":
+			rearm_from_cache(ent)
+
+## Tires a soldier (positive) or lets him recover (negative).
+func exert(ent: Dictionary, amount: float) -> void:
+	ent["fatigue"] = clampf(float(ent["fatigue"]) + amount, 0.0, 1.0)
+
+func rearm_from_cache(ent: Dictionary) -> int:
+	var squad: Dictionary = sim.squads.get(ent.get("squad", ""), {})
+	if squad.is_empty():
+		return 0
+	var weapon := CombatModel.weapon(ent["weapon"], EraLoader.active_era)
+	var take := mini(int(weapon["carried_rounds"]) - int(ent["rounds"]), int(squad["cache_rounds"]))
+	ent["rounds"] = int(ent["rounds"]) + take
+	squad["cache_rounds"] = int(squad["cache_rounds"]) - take
+	return take
+
+# ------------------------------------------------------------------ supply, reports, replacements
+
+func tick_squads(dt: float) -> void:
+	_tick_cache_supply(dt)
+	_status_accum += dt
+	if _status_accum >= STATUS_REPORT_SEC:
+		_status_accum = 0.0
+		for squad in sim.squads.values():
+			sim.queue_squad_status(squad)
+	for faction in ["friendly", "enemy"]:
+		_replacement_accum[faction] = float(_replacement_accum[faction]) + dt
+		if float(_replacement_accum[faction]) >= REPLACEMENT_SEC:
+			_replacement_accum[faction] = 0.0
+			_send_replacement(faction)
+
+## Ammo crates leave the Forward Depot only when a squad cache needs them, and take time to carry up.
+func _tick_cache_supply(dt: float) -> void:
+	var waiting: Array[Dictionary] = []
+	for run in _pending_cache:
+		run["remaining"] = float(run["remaining"]) - dt
+		if float(run["remaining"]) > 0.0:
+			waiting.append(run)
+		else:
+			var squad: Dictionary = sim.squads[run["squad"]]
+			squad["cache_rounds"] = int(squad["cache_rounds"]) + CACHE_CRATE_ROUNDS
+	_pending_cache = waiting
+	_supply_accum += dt
+	if _supply_accum < 10.0:
+		return
+	_supply_accum = 0.0
+	for squad in sim.squads.values():
+		var on_the_way := _pending_cache.any(func(run: Dictionary) -> bool: return run["squad"] == squad["id"])
+		if int(squad["cache_rounds"]) >= CACHE_CRATE_ROUNDS or on_the_way:
+			continue
+		if sim.take_supply_crate(squad):
+			_pending_cache.append({"squad": squad["id"], "remaining": CACHE_RUNNER_SEC})
+
+func _send_replacement(faction: String) -> void:
+	if int(sim.reserves[faction]) <= 0:
+		return
+	var weakest: Dictionary = {}
+	var fewest := SQUAD_SIZE
+	for squad in sim.squads.values():
+		var n: int = sim.get_squad_members(squad["id"]).size()
+		if squad["faction"] == faction and n < fewest:
+			fewest = n
+			weakest = squad
+	if weakest.is_empty():
+		return
+	sim.reserves[faction] = int(sim.reserves[faction]) - 1
+	weakest["next_number"] = int(weakest["next_number"]) + 1
+	var number := int(weakest["next_number"])
+	var id := "%s_%d_rfl" % [weakest["id"], number]
+	var spawn := SectorLayout.FRIENDLY_REPLACEMENTS if faction == "friendly" else SectorLayout.ENEMY_REPLACEMENTS
+	var has_gunner: bool = sim.get_squad_members(weakest["id"]).any(func(m: Dictionary) -> bool: return m["role"] == "Machine Gunner")
+	var role := "Rifleman" if has_gunner else "Machine Gunner"
+	var ent := make_soldier(id, weakest["id"], faction, role, "%s-%d %s" % [weakest["name"], number, role], spawn)
+	sim.entities[id] = ent
+	sim.assign_slots(weakest)
+	sim.soldier_joined.emit(id)

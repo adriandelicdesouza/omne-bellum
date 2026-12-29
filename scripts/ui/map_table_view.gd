@@ -1,0 +1,264 @@
+class_name MapTableView
+extends Control
+## The operations map (D2, D12). Shows only what has been reported to headquarters: squad positions
+## from their last status report and enemy sightings with the time they were seen. Orders are drawn
+## straight onto the sheet: choose a squad, choose an order, then click or drag on the map.
+
+enum Tool { HOLD, ATTACK, FALLBACK, TRENCH, FIRE }
+
+const TOOL_ORDER: Dictionary = {Tool.HOLD: "HOLD", Tool.ATTACK: "ADVANCE", Tool.FALLBACK: "FALLBACK"}
+const TOOL_HINT: Dictionary = {
+	Tool.HOLD: "Click where the squad should take cover and hold.",
+	Tool.ATTACK: "Click where the squad should attack to.",
+	Tool.FALLBACK: "Click where the squad should pull back to.",
+	Tool.TRENCH: "Drag a line on the map. The squad moves there and digs.",
+	Tool.FIRE: "Click a target for the howitzer: three shells."
+}
+
+var _squad: String = "alpha"
+var _tool: Tool = Tool.HOLD
+var _actions: Array[Callable] = []
+var _column: VBoxContainer
+var _map: Control
+var _drag_from: Vector2 = Vector2.INF
+var _drag_to: Vector2 = Vector2.INF
+var _note: String = ""
+var _refresh_in: float = 0.0
+var _sheet: ImageTexture
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var wood := ColorRect.new()
+	wood.color = Color(0.085, 0.060, 0.040)
+	wood.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wood.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(wood)
+	_sheet = MapSheet.texture()
+	_map = Control.new()
+	_map.draw.connect(_draw_map)
+	_map.gui_input.connect(_on_map_input)
+	_map.mouse_default_cursor_shape = Control.CURSOR_CROSS
+	add_child(_map)
+	var side := PanelContainer.new()
+	side.name = "Orders"
+	side.add_theme_stylebox_override("panel", PaperKit.sheet(PaperKit.PAPER, 16))
+	side.anchor_left = 0.765
+	side.anchor_right = 0.988
+	side.anchor_top = 0.03
+	side.anchor_bottom = 0.97
+	add_child(side)
+	_column = VBoxContainer.new()
+	_column.add_theme_constant_override("separation", 5)
+	side.add_child(_column)
+	resized.connect(_lay_out)
+	visibility_changed.connect(func() -> void:
+		if visible:
+			_note = ""
+			_drag_from = Vector2.INF
+			_rebuild())
+	_lay_out()
+
+func _lay_out() -> void:
+	var area := Rect2(size * Vector2(0.012, 0.03), size * Vector2(0.742, 0.94))
+	var ratio := MapSheet.AREA.size.x / MapSheet.AREA.size.y
+	var w := minf(area.size.x, area.size.y * ratio)
+	_map.size = Vector2(w, w / ratio)
+	_map.position = area.position + (area.size - _map.size) * 0.5
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	_map.queue_redraw()
+	_refresh_in -= delta
+	if _refresh_in <= 0.0:
+		_refresh_in = 0.5
+		_rebuild()
+
+func handle_key(event: InputEvent) -> bool:
+	return PaperKit.press_number(event, _actions)
+
+# ------------------------------------------------------------------ order sheet
+
+func _pick(text: String, callback: Callable, chosen: bool = false, enabled: bool = true) -> void:
+	_actions.append(callback if enabled else Callable())
+	_column.add_child(PaperKit.pick(_actions.size(), text, callback, enabled, chosen))
+
+func _rebuild() -> void:
+	_actions.clear()
+	for c in _column.get_children():
+		_column.remove_child(c)
+		c.queue_free()
+	_column.add_child(PaperKit.heading("Operations map"))
+	_column.add_child(PaperKit.label("%s   %s" % [GameState.get_formatted_clock(), "Paused" if GameState.time_speed == 0.0 else "%.0fx" % GameState.time_speed], 14))
+	var speeds := HBoxContainer.new()
+	for s in [0.0, 1.0, 2.0, 4.0]:
+		speeds.add_child(PaperKit.pick(0, "Pause" if s == 0.0 else "%.0fx" % s, func() -> void:
+			GameState.set_time_speed(s)
+			_rebuild(), true, is_equal_approx(GameState.time_speed, s)))
+	_column.add_child(speeds)
+	_column.add_child(PaperKit.rule())
+	for id in ["alpha", "bravo"]:
+		_pick(_squad_line(id), func() -> void:
+			_squad = id
+			_rebuild(), _squad == id)
+	_column.add_child(PaperKit.rule())
+	for t in [[Tool.HOLD, "Hold here"], [Tool.ATTACK, "Attack to here"], [Tool.FALLBACK, "Pull back to here"], [Tool.TRENCH, "Dig a trench line"]]:
+		_pick(t[1], _choose.bind(t[0]), _tool == t[0])
+	var shells := GameState.artillery_shell_crates
+	_pick("Artillery (%d shells)" % shells, _choose.bind(Tool.FIRE), _tool == Tool.FIRE, shells > 0)
+	_column.add_child(PaperKit.rule())
+	_pick("Stop supply runs" if SectorSim.standing_order_enabled else "Start supply runs", func() -> void:
+		SectorSim.set_standing_logistics_order(not SectorSim.standing_order_enabled, 40)
+		_rebuild(), SectorSim.standing_order_enabled)
+	_column.add_child(PaperKit.label("Crates: %d at the rear, %d forward." % [GameState.backline_ammo_crates, GameState.forward_ammo_crates], 13, PaperKit.RED if GameState.forward_ammo_crates < 5 else PaperKit.FADED))
+	_column.add_child(PaperKit.label("Replacements left: %d" % int(SectorSim.reserves["friendly"]), 13, PaperKit.FADED))
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_column.add_child(gap)
+	_column.add_child(PaperKit.label(_note if not _note.is_empty() else TOOL_HINT[_tool], 13, PaperKit.BLUE))
+	_column.add_child(PaperKit.pick(0, "Step away [Esc]", func() -> void: GameState.set_mode(GameState.Mode.HQ_ON_FOOT)))
+
+func _squad_line(id: String) -> String:
+	var rep: Dictionary = SectorSim.squad_reports.get(id, {})
+	var title: String = SectorSim.squads[id]["name"]
+	if rep.is_empty():
+		return "%s: no report yet" % title
+	var mood := "pinned" if float(rep["suppression"]) > 0.35 else ("under fire" if float(rep["suppression"]) > 0.08 else "quiet")
+	return "%s: %d men, %s" % [title, int(rep["strength"]), mood]
+
+func _choose(t: Tool) -> void:
+	_tool = t
+	_note = ""
+	_rebuild()
+
+# ------------------------------------------------------------------ drawing on the map
+
+func _to_px(p: Vector2) -> Vector2:
+	return MapSheet.to_uv(p) * _map.size
+
+func _to_world(px: Vector2) -> Vector2:
+	return MapSheet.from_uv(px / _map.size)
+
+func _on_map_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and _drag_from != Vector2.INF:
+		_drag_to = _to_world(event.position)
+	if not (event is InputEventMouseButton) or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var at := _to_world(event.position)
+	if event.pressed:
+		if _tool == Tool.TRENCH:
+			_drag_from = at
+			_drag_to = at
+		else:
+			_give(at)
+	elif _drag_from != Vector2.INF:
+		var bp := SectorSim.place_trench_line(_drag_from, at)
+		_drag_from = Vector2.INF
+		if bp.is_empty():
+			_note = "Too short. Drag a longer line."
+		else:
+			SectorSim.issue_squad_order(_squad, "EXCAVATE", Vector2(bp["center"].x, bp["center"].z))
+			_note = "%s will dig %.0f m of trench." % [SectorSim.squads[_squad]["name"], float(bp["length_m"])]
+		_rebuild()
+
+func _give(at: Vector2) -> void:
+	get_tree().call_group("sound_bank", "play_local", "paper", -12.0)
+	if _tool == Tool.FIRE:
+		_note = SectorSim.order_fire_mission_at(at)
+		GameState.post_radio("Battery 1", _note, "FIRE", SectorLayout.grid_ref(at))
+	else:
+		SectorSim.issue_squad_order(_squad, TOOL_ORDER[_tool], at)
+		_note = "Order on its way to %s, %s." % [SectorSim.squads[_squad]["name"], SectorLayout.grid_ref(at)]
+	_rebuild()
+
+func _text(at: Vector2, text: String, px: int, color: Color, centred: bool = true) -> void:
+	var font := PaperKit.typewriter()
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	_map.draw_string(font, at - Vector2(w * 0.5 if centred else 0.0, 0.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, color)
+
+func _draw_map() -> void:
+	_map.draw_rect(Rect2(Vector2(5, 7), _map.size), Color(0, 0, 0, 0.4))
+	_map.draw_texture_rect(_sheet, Rect2(Vector2.ZERO, _map.size), false)
+	_draw_grid()
+	for site in [[SectorLayout.HQ, "HQ"], [SectorLayout.BACKLINE_DEPOT, "Rear depot"], [SectorLayout.FORWARD_DEPOT, "Forward depot"], [SectorLayout.GUN_PIT, "Battery"]]:
+		var p := _to_px(site[0])
+		_map.draw_rect(Rect2(p - Vector2(5, 5), Vector2(10, 10)), PaperKit.BLUE, false, 2.0)
+		_text(p + Vector2(0, 21), site[1], 12, PaperKit.BLUE)
+	var goal := _to_px(SectorLayout.VILLAGE)
+	_map.draw_arc(goal, 62.0 * _map.size.x / MapSheet.AREA.size.x, 0.0, TAU, 48, Color(PaperKit.RED, 0.75), 2.0, true)
+	_text(goal + Vector2(0, 62.0 * _map.size.x / MapSheet.AREA.size.x + 16), SectorLayout.VILLAGE_NAME, 14, PaperKit.RED)
+	_draw_trenches()
+	for c in SectorSim.craters:
+		if bool(c["reported"]):
+			var p := _to_px(Vector2(c["pos"].x, c["pos"].z))
+			_map.draw_line(p - Vector2(3, 3), p + Vector2(3, 3), Color(PaperKit.INK, 0.6), 1.5)
+			_map.draw_line(p - Vector2(3, -3), p + Vector2(3, -3), Color(PaperKit.INK, 0.6), 1.5)
+	_draw_contacts()
+	for id in ["alpha", "bravo"]:
+		_draw_squad(id)
+	if _drag_from != Vector2.INF:
+		var a := _to_px(_drag_from)
+		var b := _to_px(_drag_from + (_drag_to - _drag_from).limit_length(SectorSim.TRENCH_MAX_M))
+		_map.draw_line(a, b, PaperKit.BLUE, 3.0, true)
+		_text(b + Vector2(0, -10), "%.0f m" % _drag_from.distance_to(_drag_from + (_drag_to - _drag_from).limit_length(SectorSim.TRENCH_MAX_M)), 12, PaperKit.BLUE)
+
+func _draw_grid() -> void:
+	for i in range(10):
+		var x := _to_px(Vector2(-400.0 + i * 130.0, 0.0)).x
+		if x > 0.0 and x < _map.size.x:
+			_map.draw_line(Vector2(x, 0), Vector2(x, _map.size.y), Color(PaperKit.INK, 0.14), 1.0)
+		_text(Vector2(_to_px(Vector2(-335.0 + i * 130.0, 0.0)).x, 14), String.chr(65 + i), 12, Color(PaperKit.INK, 0.55))
+	for i in range(8):
+		var y := _to_px(Vector2(0.0, -400.0 + i * 100.0)).y
+		if y > 0.0 and y < _map.size.y:
+			_map.draw_line(Vector2(0, y), Vector2(_map.size.x, y), Color(PaperKit.INK, 0.14), 1.0)
+		var mid := _to_px(Vector2(0.0, -350.0 + i * 100.0)).y
+		if mid > 0.0 and mid < _map.size.y:
+			_text(Vector2(9, mid + 4), str(i + 1), 12, Color(PaperKit.INK, 0.55))
+
+func _draw_trenches() -> void:
+	for bp in SectorSim.trenches.values():
+		var a := _to_px(bp["a"])
+		var b := _to_px(bp["b"])
+		var done := float(bp["progress"])
+		_map.draw_dashed_line(a, b, Color(PaperKit.BLUE, 0.75), 2.0, 5.0)
+		if done > 0.0:
+			_map.draw_line(a, a.lerp(b, done), PaperKit.BLUE, 4.0, true)
+		if done < 1.0:
+			_text((a + b) * 0.5 + Vector2(20, -6), "%.0f%%" % (done * 100.0), 11, PaperKit.BLUE)
+
+func _draw_contacts() -> void:
+	for rep in SectorSim.perceived_contacts.values():
+		var p := _to_px(Vector2(rep["reported_pos"].x, rep["reported_pos"].z))
+		var age := (GameState.sim_seconds - float(rep["observed_sim_sec"])) / SectorSim.CONTACT_MEMORY_CLOCK_SEC
+		var col := Color(PaperKit.RED, clampf(1.0 - age, 0.18, 1.0))
+		_map.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -6), p + Vector2(6, 0), p + Vector2(0, 6), p + Vector2(-6, 0)]), Color(col, col.a * 0.35))
+		_map.draw_polyline(PackedVector2Array([p + Vector2(0, -6), p + Vector2(6, 0), p + Vector2(0, 6), p + Vector2(-6, 0), p + Vector2(0, -6)]), col, 1.6, true)
+	var newest: Dictionary = {}
+	for rep in SectorSim.perceived_contacts.values():
+		if newest.is_empty() or float(rep["observed_sim_sec"]) > float(newest["observed_sim_sec"]):
+			newest = rep
+	if not newest.is_empty():
+		var p := _to_px(Vector2(newest["reported_pos"].x, newest["reported_pos"].z))
+		_text(p + Vector2(0, -11), "seen %s" % String(newest["reported_clock"]).get_slice("  ", 1), 12, PaperKit.RED)
+
+func _draw_squad(id: String) -> void:
+	var squad: Dictionary = SectorSim.squads[id]
+	var rep: Dictionary = SectorSim.squad_reports.get(id, {})
+	var at: Vector2 = rep.get("pos", SectorLayout.ALPHA_START if id == "alpha" else SectorLayout.BRAVO_START)
+	var p := _to_px(at)
+	var pending := SectorSim.get_pending_order(id)
+	var goal: Vector2 = pending["target"] if not pending.is_empty() else squad["target"]
+	var g := _to_px(goal)
+	if p.distance_to(g) > 14.0:
+		_map.draw_dashed_line(p, g, Color(PaperKit.BLUE, 0.4 if not pending.is_empty() else 0.85), 2.0, 7.0)
+		var back := (p - g).normalized() * 10.0
+		_map.draw_line(g, g + back.rotated(0.45), PaperKit.BLUE, 2.0, true)
+		_map.draw_line(g, g + back.rotated(-0.45), PaperKit.BLUE, 2.0, true)
+	var box := Rect2(p - Vector2(14, 9), Vector2(28, 18))
+	_map.draw_rect(box, Color(PaperKit.PAPER, 0.92))
+	_map.draw_rect(box, PaperKit.BLUE, false, 3.0 if id == _squad else 1.6)
+	_map.draw_line(box.position, box.end, PaperKit.BLUE, 1.2, true)
+	_map.draw_line(Vector2(box.position.x, box.end.y), Vector2(box.end.x, box.position.y), PaperKit.BLUE, 1.2, true)
+	_text(p + Vector2(0, -14), "%s %s" % [squad["name"], "" if rep.is_empty() else str(int(rep["strength"]))], 13, PaperKit.BLUE)
