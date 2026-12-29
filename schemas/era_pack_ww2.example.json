@@ -1,6 +1,7 @@
 {
   "era_id": "ww2_western_front",
   "display_name": "World War II (1944)",
+  "year": 1944,
   "summary": "Bolt rifles, field telephones and lorries on muddy roads.",
   "hq_scene": "hq_wooden_dugout",
   "home_biome": "europe_farmland",

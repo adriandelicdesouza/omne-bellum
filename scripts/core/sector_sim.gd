@@ -197,6 +197,7 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 	perceived_contacts.clear()
 	enemy_perceived_contacts.clear()
 	squad_reports.clear()
+	_contact_said.clear()
 	support_requests.clear()
 	reserves = START_RESERVES.duplicate()
 	losses = {"friendly": 0, "enemy": 0}
@@ -218,7 +219,7 @@ func reset_vertical_slice_state(with_units: bool = true) -> void:
 	commander["stance"] = 0
 	entities["hq_commander"] = commander
 	var yard := SectorLayout.TRUCK_YARD
-	entities["logi_truck_1"] = SupplySim.make_truck("logi_truck_1", "Supply lorry", yard, terrain.height_at(yard.x, yard.y))
+	entities["logi_truck_1"] = SupplySim.make_truck("logi_truck_1", EraLoader.truck_name(), yard, terrain.height_at(yard.x, yard.y))
 	entities["gun_105mm_1"] = {
 		"id": "gun_105mm_1",
 		"display_name": "Howitzer",
@@ -755,10 +756,14 @@ func _queue_intel_observation(enemy_id: String, enemy_name: String, pos: Vector3
 		"deliver_in_sec": maxf(0.0, latency_sec)
 	})
 
+const CONTACT_REPEAT_SEC: float = 20.0 # five minutes on the clock
+var _contact_said: Dictionary = {} # [spotter, grid] -> sector time of the last message
+
 func _tick_pending_intel(scaled_delta: float) -> void:
 	if _pending_intel.is_empty():
 		return
 	var still_waiting: Array[Dictionary] = []
+	var fresh: Dictionary = {} # [spotter, grid] -> how many new men
 	for rep in _pending_intel:
 		rep["deliver_in_sec"] = float(rep["deliver_in_sec"]) - scaled_delta
 		if float(rep["deliver_in_sec"]) > 0.0:
@@ -771,9 +776,14 @@ func _tick_pending_intel(scaled_delta: float) -> void:
 		perceived_contacts[rep["entity_id"]] = rep
 		if is_new:
 			var p := Vector2(rep["reported_pos"].x, rep["reported_pos"].z)
-			GameState.post_radio(rep["spotter"], "Contact, %s." % SectorLayout.grid_ref(p), "CONTACT", SectorLayout.grid_ref(p))
+			var what := [rep["spotter"], SectorLayout.grid_ref(p)]
+			fresh[what] = int(fresh.get(what, 0)) + 1
 		intel_updated.emit(rep)
 	_pending_intel = still_waiting
+	for what in fresh:
+		if sector_time - float(_contact_said.get(what, -INF)) >= CONTACT_REPEAT_SEC: # one message, however many come into view
+			_contact_said[what] = sector_time
+			GameState.post_radio(what[0], "Contact, %s.%s" % [what[1], "" if fresh[what] == 1 else " %d men." % fresh[what]], "CONTACT", what[1])
 	for book in [perceived_contacts, enemy_perceived_contacts]:
 		for id in book.keys():
 			if GameState.sim_seconds - float(book[id]["observed_sim_sec"]) > CONTACT_MEMORY_CLOCK_SEC:

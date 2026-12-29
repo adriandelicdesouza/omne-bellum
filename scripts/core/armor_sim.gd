@@ -180,6 +180,17 @@ func _be_seen(v: Dictionary, dt: float) -> void:
 			sim.report_contact(leader, v)
 			return
 
+## The crew tells its own headquarters where it is, at comms latency like the squads (D12).
+func report() -> void:
+	if EraLoader.armor().is_empty():
+		return
+	var v := vehicle_of("friendly")
+	var status := {"squad": "armor_friendly", "running": not v.is_empty(), "strength": 0, "suppression": 0.0}
+	if not v.is_empty():
+		status["pos"] = Vector2(v["pos"].x, v["pos"].z)
+		status["health"] = float(v["health"])
+	sim._pending_reports.append({"kind": "status", "deliver_in_sec": maxf(0.0, sim.comms_latency_sec()), "status": status})
+
 ## Called for every burst in the sector.
 func on_blast(at: Vector2, shell: Dictionary) -> void:
 	for side in SIDES:

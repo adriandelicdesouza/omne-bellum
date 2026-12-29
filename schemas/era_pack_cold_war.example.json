@@ -1,6 +1,7 @@
 {
   "era_id": "cold_war_proxy",
   "display_name": "Cold War Proxy (1970s)",
+  "year": 1970,
   "summary": "Convoys, helicopters and rockets fired from the roadside.",
   "hq_scene": "hq_canvas_tent",
   "home_biome": "desert_highway",

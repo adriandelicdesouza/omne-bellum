@@ -17,7 +17,7 @@ func _ready() -> void:
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(dim)
-	_calls = _sheet(0.06, 0.47, "Field telephone")
+	_calls = _sheet(0.06, 0.47, "Calls")
 	_log = _sheet(0.50, 0.94, "Message log")
 	visibility_changed.connect(func() -> void:
 		if visible:
@@ -59,7 +59,7 @@ func _rebuild() -> void:
 		for c in box.get_children():
 			box.remove_child(c)
 			c.queue_free()
-	_calls.add_child(PaperKit.heading("Field telephone"))
+	_calls.add_child(PaperKit.heading(EraLoader.desk_name()))
 	_calls.add_child(PaperKit.label(GameState.get_formatted_clock(), 13, PaperKit.FADED))
 	_calls.add_child(PaperKit.rule())
 	# At most one open call per squad, so two calls plus five posts stays inside nine entries
@@ -77,8 +77,8 @@ func _rebuild() -> void:
 		var title: String = SectorSim.squads[squad_id]["name"]
 		_pick("%s squad leader" % title if not leader.is_empty() else "%s: nobody left" % title,
 			func() -> void: SectorSim.swap_to_entity(leader["id"]), not leader.is_empty())
-	_pick("Supply truck", func() -> void: SectorSim.swap_to_entity("logi_truck_1"))
-	_pick("Howitzer", func() -> void: SectorSim.swap_to_entity("gun_105mm_1"))
+	_pick(EraLoader.truck_name(), func() -> void: SectorSim.swap_to_entity("logi_truck_1"))
+	_pick(EraLoader.gun_name(), func() -> void: SectorSim.swap_to_entity("gun_105mm_1"))
 	var known := not SectorSim.perceived_contacts.is_empty()
 	var shells := GameState.artillery_shell_crates
 	_pick("Fire on the newest sighting (%d shells)" % shells if known else "Fire mission: nothing sighted", func() -> void:

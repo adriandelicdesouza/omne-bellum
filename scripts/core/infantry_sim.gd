@@ -565,6 +565,7 @@ func tick_squads(dt: float) -> void:
 		_tick_aid_station()
 		for squad in sim.squads.values():
 			sim.queue_squad_status(squad)
+		sim.armor.report()
 	for faction in ["friendly", "enemy"]:
 		_replacement_accum[faction] = float(_replacement_accum[faction]) + dt
 		if float(_replacement_accum[faction]) >= REPLACEMENT_SEC:

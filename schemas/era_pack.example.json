@@ -1,6 +1,7 @@
 {
   "era_id": "ukraine_modern",
   "display_name": "Modern Attrition (2020s)",
+  "year": 2022,
   "summary": "Drones overhead, netting over the trenches, and nothing moves by day unseen.",
   "hq_scene": "hq_basement_bunker",
   "home_biome": "winter_steppe",

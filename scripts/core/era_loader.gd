@@ -4,6 +4,7 @@ extends Node
 ## fallback here, so older packs keep loading (D20). Code asks this script what the era does; nothing
 ## anywhere checks which era it is.
 
+const HQ_WORDS: Dictionary = {"hq_wooden_dugout": "Wooden dugout", "hq_canvas_tent": "Canvas tent", "hq_toc": "Operations room", "hq_basement_bunker": "Cellar"}
 const FIRST_PACK: String = "res://schemas/era_pack_ww2.example.json"
 ## Parts of a pack that can be taken from another era in a hybrid campaign (docs/07).
 const PARTS: Dictionary = {
@@ -72,10 +73,45 @@ func pack(era_id: String) -> Dictionary:
 ## Pick-list entries for the campaign menu: [id, name, one line about it].
 func choices() -> Array:
 	var out: Array = []
-	for id in _packs:
+	var ids: Array = _packs.keys()
+	ids.sort_custom(func(a: String, b: String) -> bool: return [int(_packs[a].get("year", 9999)), a] < [int(_packs[b].get("year", 9999)), b])
+	for id in ids:
 		var line := String(_packs[id].get("summary", ""))
 		out.append([id, String(_packs[id]["display_name"]), line + (" (from %s)" % _from_mods[id] if _from_mods.has(id) else "")])
 	return out
+
+## What one era brings for one of PARTS, in a line for the mixing page.
+func part_line(era_id: String, part: String) -> String:
+	var p := pack(era_id)
+	match part:
+		"weapons":
+			var words: PackedStringArray = []
+			for side in ["friendly", "enemy"]:
+				var id := String(p.get("loadout", {}).get(side, {}).get("rifle", "bolt_rifle"))
+				var name := String(p.get("weapons", {}).get(id, {}).get("display_name", "Bolt-action rifle"))
+				if not words.has(name):
+					words.append(name)
+			return "%s. %s." % [" against ".join(words), String(p.get("artillery", {}).get("display_name", "105 mm howitzer"))]
+		"radios":
+			var minutes := roundi(float(p["comms"]["base_latency_sec"]) * GameState.CLOCK_SEC_PER_SECTOR_SEC / 60.0)
+			return "%s. Reports take %s." % [p["comms"].get("desk_name", "Field telephone"), "about %d minutes on the clock" % minutes if minutes > 1 else "a minute or less"]
+		"air":
+			var names: PackedStringArray = []
+			for kind in ["recon", "strike", "lift"]:
+				if p.get("air", {}).has(kind):
+					names.append(p["air"][kind]["display_name"])
+			return "%s." % ", ".join(names) if not names.is_empty() else "None."
+		"armor":
+			return "%s." % p["armor"]["display_name"] if p.has("armor") else "None."
+		"supply":
+			return "%s.%s" % [p.get("logistics", {}).get("truck_name", "Supply lorry"), " Bombs buried in the road." if p.get("logistics", {}).has("road_bombs") else ""]
+		"tactics":
+			var spread := float(p.get("doctrine_weights", {}).get("fireteam_dispersion", BASE_SPREAD))
+			var massed := float(p.get("doctrine_weights", {}).get("massed_assault_preference", BASE_MASSED))
+			return "Men keep %s apart. Attacks come %s." % ["far" if spread > 0.65 else ("well" if spread > BASE_SPREAD else "a few paces"), "in mass" if massed >= 0.6 else ("in small groups" if massed < 0.35 else "in turns")]
+		"look":
+			return "%s." % HQ_WORDS.get(p.get("hq_scene", ""), "Wooden dugout")
+	return ""
 
 func use(era_id: String, swaps: Dictionary = {}) -> bool:
 	if not _packs.has(era_id):
@@ -139,6 +175,9 @@ func desk_name() -> String:
 ## Chance that a convoy is hit on its last stretch. assumption: 8 % when a pack gives no figure.
 func interdiction_risk() -> float:
 	return float(_part("logistics").get("interdiction_risk", 0.08))
+
+func truck_name() -> String:
+	return String(_part("logistics").get("truck_name", "Supply lorry"))
 
 func truck_model() -> String:
 	return String(_part("logistics").get("truck_model", "bonnet"))

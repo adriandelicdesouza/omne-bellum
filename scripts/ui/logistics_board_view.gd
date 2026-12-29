@@ -90,9 +90,23 @@ func _shift(low: int, high: int) -> void:
 
 # ------------------------------------------------------------------ factory and convoys
 
+## Eras with bombs in the road: what the engineers have found, and an order to walk the whole of it.
+func _road_line() -> void:
+	var marked := SectorSim.bombs.bombs.filter(func(b: Dictionary) -> bool: return b["found"]).size()
+	var closed: bool = SectorSim.bombs.road_closed()
+	var state := "closed while the engineers sweep it" if closed else ("%d bomb%s marked" % [marked, "" if marked == 1 else "s"] if marked > 0 else "nothing marked")
+	_right.add_child(PaperKit.label("The road to the forward dump: %s." % state, 13, PaperKit.RED if closed or marked > 0 else PaperKit.INK))
+	_pick(_right, "Engineers are on the road" if closed else "Sweep the road for bombs", func() -> void:
+		_note = SectorSim.bombs.order_sweep()
+		_rebuild(), closed, not closed)
+	_right.add_child(PaperKit.label(_note if not _note.is_empty() else "Finds every bomb, but no lorry moves for half an hour.", 12, PaperKit.FADED))
+	_right.add_child(PaperKit.rule())
+
 func _transport_sheet() -> void:
 	_right.add_child(PaperKit.heading("Factory and convoys"))
 	var th := SectorSim.theatre
+	if not EraLoader.road_bombs().is_empty():
+		_road_line()
 	if th == null:
 		_right.add_child(PaperKit.label("No word from the rear in this sector.", 14, PaperKit.FADED))
 	else:

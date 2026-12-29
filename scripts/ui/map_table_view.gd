@@ -4,14 +4,16 @@ extends Control
 ## from their last status report and enemy sightings with the time they were seen. Orders are drawn
 ## straight onto the sheet: choose a squad, choose an order, then click or drag on the map.
 
-enum Tool { HOLD, ATTACK, FALLBACK, BUILD, FIRE }
+enum Tool { HOLD, ATTACK, FALLBACK, BUILD, FIRE, WATCH, STRIKE }
 
 const TOOL_ORDER: Dictionary = {Tool.HOLD: "HOLD", Tool.ATTACK: "ADVANCE", Tool.FALLBACK: "FALLBACK"}
 const TOOL_HINT: Dictionary = {
 	Tool.HOLD: "Click where the squad should take cover and hold.",
 	Tool.ATTACK: "Click where the squad should attack to.",
 	Tool.FALLBACK: "Click where the squad should pull back to.",
-	Tool.FIRE: "Click a target for the howitzer: three shells."
+	Tool.FIRE: "Click a target for the howitzer: three shells.",
+	Tool.WATCH: "Click a place for the aircraft to circle.",
+	Tool.STRIKE: "Click what the drone should hit."
 }
 
 var _squad: String = "alpha"
@@ -20,6 +22,7 @@ var _show_theatre: bool = false
 var _tool: Tool = Tool.HOLD
 var _work: String = "trench"
 var _building: bool = false # the list of fieldworks is open
+var _flying: bool = false # the list of guns and aircraft is open
 var _actions: Array[Callable] = []
 var _column: VBoxContainer
 var _map: Control
@@ -62,6 +65,7 @@ func _ready() -> void:
 			_drag_from = Vector2.INF
 			_show_theatre = false
 			_building = false
+			_flying = false
 			_rebuild())
 	_lay_out()
 
@@ -115,6 +119,9 @@ func _rebuild() -> void:
 	if _building:
 		_works_list()
 		return
+	if _flying:
+		_air_list()
+		return
 	var ours := SectorSim.squad_ids("friendly")
 	if not ours.has(_squad) and not ours.is_empty():
 		_squad = ours[0]
@@ -129,7 +136,12 @@ func _rebuild() -> void:
 		_building = true
 		_rebuild(), _tool == Tool.BUILD)
 	var shells := GameState.artillery_shell_crates
-	_pick("Artillery (%d shells)" % shells, _choose.bind(Tool.FIRE), _tool == Tool.FIRE, shells > 0)
+	if EraLoader.air("recon").is_empty() and EraLoader.air("strike").is_empty():
+		_pick("Artillery (%d shells)" % shells, _choose.bind(Tool.FIRE), _tool == Tool.FIRE, shells > 0)
+	else:
+		_pick("Guns and aircraft", func() -> void:
+			_flying = true
+			_rebuild(), _tool in [Tool.FIRE, Tool.WATCH, Tool.STRIKE])
 	_column.add_child(PaperKit.rule())
 	var off_line: bool = not ours.is_empty() and bool(SectorSim.squads[_squad].get("off_line", false))
 	_pick("Off the line, resting" if off_line else "Send off the line to rest", func() -> void:
@@ -159,6 +171,39 @@ func _works_list() -> void:
 		_column.add_child(PaperKit.label(Fieldworks.KINDS[kind]["about"] if EraLoader.allows_work(kind) else "Not used by this army.", 12, PaperKit.FADED))
 	_pick("Back to the orders", func() -> void:
 		_building = false
+		_rebuild())
+
+## Guns, watchers and strike drones, for eras that have aircraft (D8).
+func _air_list() -> void:
+	var air: AirSim = SectorSim.air
+	var recon := EraLoader.air("recon")
+	var strike := EraLoader.air("strike")
+	var shells := GameState.artillery_shell_crates
+	_column.add_child(PaperKit.heading("Guns and aircraft", 17))
+	_pick("Artillery (%d shells)" % shells, _choose.bind(Tool.FIRE), _tool == Tool.FIRE, shells > 0)
+	_column.add_child(PaperKit.label("%s: three shells on a place." % EraLoader.gun_name(), 12, PaperKit.FADED))
+	if not recon.is_empty():
+		var sent: Vector2 = air.spot["friendly"]
+		_pick("%s: watch a place" % recon["display_name"], _choose.bind(Tool.WATCH), _tool == Tool.WATCH)
+		_pick("%s: search by itself" % recon["display_name"], func() -> void:
+			_note = air.send_watcher("friendly", Vector2.INF)
+			_rebuild(), sent == Vector2.INF)
+		_column.add_child(PaperKit.label("Told to watch %s." % SectorLayout.grid_ref(sent) if sent != Vector2.INF else "Follows the newest sighting.", 12, PaperKit.FADED))
+	if not strike.is_empty():
+		var problem := air.strike_problem("friendly")
+		_pick("%s: hit a place" % strike["display_name"], _choose.bind(Tool.STRIKE), _tool == Tool.STRIKE, problem.is_empty())
+		_column.add_child(PaperKit.label(problem if not problem.is_empty() else "Ready.", 12, PaperKit.FADED))
+		var free: bool = air.at_will["friendly"]
+		_pick("Strike at will: on" if free else "Strike at will: off", func() -> void:
+			air.at_will["friendly"] = not free
+			_rebuild(), free)
+		_column.add_child(PaperKit.label("Crews go for any fresh sighting." if free else "Crews wait for your order.", 12, PaperKit.FADED))
+	_column.add_child(PaperKit.label(_note if not _note.is_empty() else (_hint() if _tool in [Tool.FIRE, Tool.WATCH, Tool.STRIKE] else ""), 13, PaperKit.BLUE))
+	_pick("Back to the orders", func() -> void:
+		_flying = false
+		if _tool in [Tool.WATCH, Tool.STRIKE]:
+			_tool = Tool.HOLD
+		_note = ""
 		_rebuild())
 
 func _foot(other_sheet: String) -> void:
@@ -220,6 +265,10 @@ func _give(at: Vector2) -> void:
 	if _tool == Tool.FIRE:
 		_note = SectorSim.order_fire_mission_at(at)
 		GameState.post_radio("Battery 1", _note, "FIRE", SectorLayout.grid_ref(at))
+	elif _tool == Tool.WATCH:
+		_note = SectorSim.air.send_watcher("friendly", at)
+	elif _tool == Tool.STRIKE:
+		_note = SectorSim.air.strike_at("friendly", at)
 	else:
 		SectorSim.issue_squad_order(_squad, TOOL_ORDER[_tool], at)
 		_note = "Order on its way to %s, %s." % [SectorSim.squads[_squad]["name"], SectorLayout.grid_ref(at)]
@@ -250,6 +299,7 @@ func _draw_map() -> void:
 	_draw_contacts()
 	for id in SectorSim.squad_ids("friendly"):
 		_draw_squad(id)
+	_draw_machines()
 	if _drag_from != Vector2.INF:
 		var a := _to_px(_drag_from)
 		var reach := float(Fieldworks.KINDS[_work]["max"])
@@ -324,6 +374,32 @@ func _draw_contacts() -> void:
 	if not newest.is_empty():
 		var p := _to_px(Vector2(newest["reported_pos"].x, newest["reported_pos"].z))
 		_text(p + Vector2(0, -11), "seen %s" % String(newest["reported_clock"]).get_slice("  ", 1), 12, PaperKit.RED)
+
+## Our own vehicle where it last reported, our aircraft, and bombs marked in the road.
+func _draw_machines() -> void:
+	var rep: Dictionary = SectorSim.squad_reports.get("armor_friendly", {})
+	if rep.get("running", false):
+		var p := _to_px(rep["pos"])
+		_map.draw_rect(Rect2(p - Vector2(11, 7), Vector2(22, 14)), Color(PaperKit.PAPER, 0.92))
+		_map.draw_rect(Rect2(p - Vector2(11, 7), Vector2(22, 14)), PaperKit.BLUE, false, 1.6)
+		_map.draw_arc(p, 4.5, 0.0, TAU, 16, PaperKit.BLUE, 1.6, true)
+		if float(rep["health"]) < ArmorSim.HURT:
+			_text(p + Vector2(0, 20), "damaged", 11, PaperKit.RED)
+	var spot: Vector2 = SectorSim.air.spot["friendly"]
+	if spot != Vector2.INF and not EraLoader.air("recon").is_empty():
+		_map.draw_arc(_to_px(spot), float(EraLoader.air("recon")["view_m"]) * _map.size.x / MapSheet.AREA.size.x, 0.0, TAU, 40, Color(PaperKit.BLUE, 0.5), 1.2, true)
+	for f in SectorSim.air.flights:
+		if f["side"] != "friendly":
+			continue
+		var p := _to_px(Vector2(f["pos"].x, f["pos"].z)).clamp(Vector2(8, 8), _map.size - Vector2(8, 8))
+		var nose := Vector2(-sin(float(f["yaw_rad"])), -cos(float(f["yaw_rad"]))) * 9.0
+		_map.draw_line(p - nose, p + nose, PaperKit.BLUE, 2.0, true)
+		_map.draw_line(p - nose.orthogonal(), p + nose.orthogonal(), PaperKit.BLUE, 2.0, true)
+	for b in SectorSim.bombs.bombs:
+		if b["found"]:
+			var p := _to_px(b["p"])
+			_map.draw_circle(p, 4.0, PaperKit.RED)
+			_text(p + Vector2(0, -9), "bomb", 11, PaperKit.RED)
 
 func _draw_squad(id: String) -> void:
 	var squad: Dictionary = SectorSim.squads[id]

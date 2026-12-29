@@ -209,8 +209,9 @@ static func _word(choices: Array, value: Variant) -> String:
 			return c[1]
 	return str(value)
 
-## The right-hand sheet: every choice for one thing, each on its own line and number key.
-func _choices(title: String, about: String, choices: Array, now: Variant, on_pick: Callable) -> void:
+## The right-hand sheet: every choice for one thing, each on its own line and number key. A list longer
+## than `room` keys goes on further sheets.
+func _choices(title: String, about: String, choices: Array, now: Variant, on_pick: Callable, room: int = 9, first: int = 0) -> void:
 	_side_panel.visible = true
 	PaperKit.empty(_side)
 	_actions.clear()
@@ -218,10 +219,15 @@ func _choices(title: String, about: String, choices: Array, now: Variant, on_pic
 	if not about.is_empty():
 		_side.add_child(PaperKit.label(about, 14))
 	_side.add_child(PaperKit.rule())
-	for c in choices:
+	var many := choices.size() > room
+	var shown := room - 1 if many else room
+	for c in choices.slice(first, first + shown):
 		_pick(_side, c[1], on_pick.bind(c[0]), c.size() < 4 or bool(c[3]), typeof(c[0]) == typeof(now) and c[0] == now)
 		if c.size() > 2 and not String(c[2]).is_empty():
 			_side.add_child(PaperKit.label(c[2], 13, PaperKit.FADED))
+	if many:
+		var next := first + shown if first + shown < choices.size() else 0
+		_pick(_side, "More", _choices.bind(title, about, choices, now, on_pick, room, next))
 
 # ------------------------------------------------------------------ a new campaign
 
@@ -250,20 +256,78 @@ func _setup_rows() -> Array:
 		["seasonal_drift_enabled", "Seasons", "Over a long campaign autumn turns to winter and back.", ON_OFF]
 	]
 
+static func _home_of(era: String) -> String:
+	return String(EraLoader.pack(era).get("home_biome", "europe_farmland"))
+
+func _era_page() -> void:
+	EraLoader.find_packs() # a file dropped into the folder just now counts
+	_new_page()
+	_back = _new_page
+	_choices("Era", "Weapons, radios, supply lines and the way both armies fight.", EraLoader.choices(), _setup["era"], func(v: Variant) -> void:
+		_setup["era"] = v
+		(_setup["swaps"] as Dictionary).clear()
+		if not _setup["own_biome"]:
+			_setup["biome"] = _home_of(v)
+		_new_page(), 8)
+	_side.add_child(PaperKit.rule())
+	_pick(_side, "Mix in parts of other eras%s" % ("" if _setup["swaps"].is_empty() else " (%d mixed)" % _setup["swaps"].size()), _mix_page)
+	for file in EraLoader.rejected.slice(0, 4):
+		_side.add_child(PaperKit.label("Left out: %s, %s." % [file[0], file[1]], 12, PaperKit.RED))
+	_side.add_child(PaperKit.pick(0, "Open the folder for your own era packs", func() -> void:
+		DirAccess.make_dir_recursive_absolute(EraLoader.mods_folder)
+		OS.shell_open(ProjectSettings.globalize_path(EraLoader.mods_folder))))
+
+func _mix_page() -> void:
+	_new_page()
+	_back = _era_page
+	_side_panel.visible = true
+	PaperKit.empty(_side)
+	_actions.clear()
+	_side.add_child(PaperKit.heading("Mix eras", 22))
+	_side.add_child(PaperKit.label("Take any part from another era. Both armies get it.", 14))
+	_side.add_child(PaperKit.rule())
+	var swaps: Dictionary = _setup["swaps"]
+	for part in EraLoader.PARTS:
+		var from: String = swaps.get(part, _setup["era"])
+		_pick(_side, "%s: %s" % [EraLoader.PARTS[part]["label"], EraLoader.pack(from)["display_name"]], _part_page.bind(part), true, swaps.has(part))
+		_side.add_child(PaperKit.label(EraLoader.part_line(from, part), 13, PaperKit.FADED))
+	_side.add_child(PaperKit.rule())
+	_pick(_side, "Done", _new_page)
+
+func _part_page(part: String) -> void:
+	_new_page()
+	_back = _mix_page
+	var rows: Array = EraLoader.choices().map(func(c: Array) -> Array: return [c[0], c[1], EraLoader.part_line(c[0], part)])
+	_choices(EraLoader.PARTS[part]["label"], "", rows, _setup["swaps"].get(part, _setup["era"]), func(v: Variant) -> void:
+		if v == _setup["era"]:
+			_setup["swaps"].erase(part)
+		else:
+			_setup["swaps"][part] = v
+		_mix_page())
+
 func _new_page() -> void:
 	if _setup.is_empty():
-		_setup = {"era": EraLoader.current_id(), "biome": "europe_farmland"}
+		var era := EraLoader.current_id()
+		if EraLoader.pack(era).is_empty(): # loaded from a save whose pack is no longer there
+			era = String(EraLoader.choices()[0][0])
+		_setup = {"era": era, "biome": _home_of(era), "swaps": {}, "own_biome": false}
 		for key in CampaignStore.TOGGLES:
 			_setup[key] = GameState.get(key)
 	_start_page("New campaign", _home)
 	if running():
 		_box.add_child(PaperKit.label("The present campaign is saved first.", 13, PaperKit.FADED))
 	for row in _setup_rows():
-		_pick(_box, "%s: %s" % [row[1], _word(row[3], _setup[row[0]])], func() -> void:
+		var mixed: bool = row[0] == "era" and not _setup["swaps"].is_empty()
+		_pick(_box, "%s: %s%s" % [row[1], _word(row[3], _setup[row[0]]), ", mixed" if mixed else ""], func() -> void:
+			if row[0] == "era":
+				_era_page()
+				return
 			_new_page()
 			_back = _new_page
 			_choices(row[1], row[2], row[3], _setup[row[0]], func(v: Variant) -> void:
 				_setup[row[0]] = v
+				if row[0] == "biome":
+					_setup["own_biome"] = true
 				_new_page()))
 	_box.add_child(PaperKit.rule())
 	_pick(_box, "Begin the war", _begin)
@@ -272,7 +336,7 @@ func _new_page() -> void:
 func _begin() -> void:
 	if running() and can_save().is_empty():
 		CampaignStore.save_now(SectorSim, CampaignStore.AUTOSAVE)
-	EraLoader.use(_setup["era"])
+	EraLoader.use(_setup["era"], _setup["swaps"])
 	for key in CampaignStore.TOGGLES:
 		GameState.set(key, _setup[key])
 	SectorSim.start_campaign(int(Time.get_unix_time_from_system()) % 1000000, _setup["biome"])
