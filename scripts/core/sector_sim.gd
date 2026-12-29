@@ -166,6 +166,7 @@ var village_hold_sec: float = 0.0
 var hq_threat_sec: float = 0.0
 var sector_result: String = ""
 var sector_reason: String = ""
+var last_man_fell: bool = false # the last fit man of ours went down in the fighting, and nobody has come since
 var _said_phase: String = "" # how the fight for the objective stood when it was last reported
 
 func _ready() -> void:
@@ -221,6 +222,7 @@ func reset_vertical_slice_state(with_units: bool = true, opening: Array = SLICE_
 	hq_threat_sec = 0.0
 	sector_result = ""
 	sector_reason = ""
+	last_man_fell = false
 	_said_phase = ""
 	entities = {}
 	squads = {}
@@ -380,7 +382,7 @@ const SNAPSHOT_KEYS: Array[String] = [
 	"fall_of_shot", "enemy_mortar_bombs", "enemy_rear", "enemy_forward", "_enemy_convoy_accum", "perceived_contacts",
 	"enemy_perceived_contacts", "squad_reports", "_pending_intel", "_pending_reports", "_pending_orders",
 	"support_requests", "_next_request_id", "reserves", "losses", "village_hold_sec", "hq_threat_sec",
-	"sector_result", "sector_reason", "_attrition_accum_sec", "_acting_cmd_accum_sec", "enemy_plan", "quiet_until"
+	"sector_result", "sector_reason", "last_man_fell", "_attrition_accum_sec", "_acting_cmd_accum_sec", "enemy_plan", "quiet_until"
 ]
 
 static func _copy(value: Variant) -> Variant:
@@ -1575,6 +1577,8 @@ func on_soldier_lost(ent: Dictionary) -> void:
 	losses[ent["faction"]] = int(losses[ent["faction"]]) + 1
 	if theatre != null:
 		theatre.count("%s_losses" % ent["faction"])
+	if ent["faction"] == "friendly" and ent["id"] != "hq_commander" and count_fit("friendly") == 0:
+		last_man_fell = true
 	if ent["faction"] == "friendly" and ent["id"] != "hq_commander" and not resting and squads.has(ent["squad"]):
 		var squad: Dictionary = squads[ent["squad"]]
 		var words := "%s is hit. We have %d fit." % [ent["person"], get_squad_members(ent["squad"]).size()] if Formations.is_line(squad) else "%s is hit." % ent["person"]
@@ -1619,8 +1623,15 @@ func _tick_objective(scaled_delta: float) -> void:
 		_decide("defeat", "The enemy has overrun the headquarters.")
 	elif count_fit("enemy") == 0 and int(reserves["enemy"]) == 0:
 		_decide("victory", "The enemy has no men left to hold the sector.")
-	elif count_fit("friendly") == 0 and int(reserves["friendly"]) == 0:
+	elif count_fit("friendly") > 0:
+		last_man_fell = false
+	elif int(reserves["friendly"]) == 0 and _is_wiped_out():
 		_decide("defeat", "There is nobody left to hold the ridge.")
+
+## A camp without men is not beaten: recruits can come, and the enemy has to walk in first. It is lost
+## when the last man in it falls and nobody is on the road there (docs/11).
+func _is_wiped_out() -> bool:
+	return not base.active or (last_man_fell and base.on_the_road() == 0)
 
 ## How the fight for the sector stands: TAKE, HOLDING, CONTESTED (our men are in, so are theirs) or THREAT.
 func objective_phase() -> String:

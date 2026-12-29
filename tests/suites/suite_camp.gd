@@ -531,6 +531,22 @@ func _test_first_trip(t: SceneTree) -> void:
 		t.check(Formations.waiting(_sim.entities).size() == int(lift.get("men", 0)) * Deployment.SEATS and base.formations().is_empty(), "docs/11: the men who came are those on the lorries (%s)" % [lift])
 		t.check(base.materials() == came["construction"] and base.store_total("small_arms") == came["small_arms"] and base.store_total("rations") == came["rations"], "docs/11: so are the stores")
 		_step(30.0)
+		t.check(_sim.sector_result.is_empty(), "docs/11: arriving with few men, or none, is not a defeat (%s)" % [lift])
+	var base := _war({"arms": 2, "food": 2})
+	_step(700.0)
+	t.check(_sim.sector_result.is_empty() and _sim.count_fit("friendly") > 0, "docs/11: recruits come to a camp nobody was brought to (%d)" % _sim.count_fit("friendly"))
+	base.st["ask"] = 0
+	for ent in _sim.entities.values():
+		ent.erase("draft")
+	for ent in _sim.entities.values().filter(func(e: Dictionary) -> bool: return e["kind"] == "infantry" and e["faction"] == "friendly" and e["id"] != "hq_commander"):
+		_sim.infantry._go_down(ent, true)
+	_sim._tick_objective(0.5)
+	t.check(_sim.sector_result == "defeat", "D7: the sector is lost when the last man falls and nobody is on the way")
+	var th: TheatreSim = _sim.theatre
+	t.check(th.left_row == th.capital_row and int(th.sectors[th.fronts_near(th.left_row)[0]]["row"]) == th.left_row, "D7: the nearest place to fall back to is on the same road")
+	var lift := {"men": 1, "materials": 5, "arms": 2, "food": 1}
+	Deployment.fit(lift, 4)
+	t.check(Deployment.lorries(lift) == 4 and int(lift["men"]) == 1, "docs/11: a shorter column leaves stores behind before the only men (%s)" % [lift])
 
 ## A unit is as large as the player says, from one man to everybody, and nothing calls it too small or too big.
 func _test_any_size(t: SceneTree) -> void:

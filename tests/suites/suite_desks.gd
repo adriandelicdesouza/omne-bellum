@@ -75,6 +75,10 @@ func _test_new_war(t: SceneTree) -> void:
 	menu._new_page()
 	t.check(_press(menu, "First trip") and menu._actions.size() <= 9, "a new war asks what to bring")
 	t.check(_press(menu, "Unload") and _press(menu, "Men") and _press(menu._side, "2 lorries") and Deployment.men(menu._setup["lift"]) == 32, "and the lorries can be loaded anew")
+	t.check(_press(menu, "Lorries for the trip") and Deployment.men(menu._setup["lift"]) == 32, "another number of lorries keeps what is loaded")
+	menu._setup["lift"] = {}
+	menu._new_page()
+	t.check(menu.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == CampaignMenu.NOBODY), "a trip without men is allowed, but not by accident")
 	menu._setup["lift"] = Deployment.USUAL.duplicate()
 	menu._new_page()
 	t.check(_press(menu, "Begin the war") and _sim.theatre == null and menu._actions.is_empty(), "a page says that the war is being laid out, and can't be pressed twice")

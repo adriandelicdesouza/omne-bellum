@@ -402,6 +402,8 @@ func _new_page() -> void:
 		_box.add_child(PaperKit.label("The present campaign is saved first.", 13, PaperKit.FADED))
 	_setup_lines(["era", "biome", "country", "tension"], _new_page)
 	_pick(_box, "First trip: %d men and %d crates" % [Deployment.men(_setup["lift"]), Stores.total(Deployment.stores(_setup["lift"]))], _lift_page)
+	if Deployment.men(_setup["lift"]) == 0:
+		_box.add_child(PaperKit.label(NOBODY, 13, PaperKit.RED))
 	_pick(_box, "How real it should be", _rules_page)
 	_box.add_child(PaperKit.label(", ".join(_setup_rows().slice(4).map(func(r: Array) -> String: return "%s: %s" % [r[1], String(_word(r[3], _setup[r[0]])).to_lower()])) + ".", 12, PaperKit.FADED))
 	_box.add_child(PaperKit.rule())
@@ -411,6 +413,8 @@ func _new_page() -> void:
 const LIFT_WORDS: Dictionary = {
 	"men": ["Men", "%d men"], "materials": ["Building materials", "%d crates"], "arms": ["Ammunition, weapons and shells", "%d crates"], "food": ["Food and medical stores", "%d crates"]
 }
+
+const NOBODY: String = "No men are coming along. You begin alone and wait for recruits, who need food and rifles."
 
 ## What goes on the lorries of the first trip. This is the whole army at the start (docs/11).
 func _lift_page() -> void:
@@ -439,10 +443,11 @@ func _lift_page() -> void:
 		_lift_page(), free < column)
 	_pick(_box, "Lorries for the trip: %d" % column, func() -> void:
 		_setup["column"] = Deployment.COLUMNS[(Deployment.COLUMNS.find(column) + 1) % Deployment.COLUMNS.size()]
-		if Deployment.lorries(lift) > int(_setup["column"]):
-			lift.clear()
+		Deployment.fit(lift, int(_setup["column"]))
 		_lift_page())
-	if Deployment.men(lift) > Buildings.HQ_BEDS:
+	if Deployment.men(lift) == 0:
+		_box.add_child(PaperKit.label(NOBODY, 13, PaperKit.RED))
+	elif Deployment.men(lift) > Buildings.HQ_BEDS:
 		_box.add_child(PaperKit.label("There are only %d beds until you put up tents." % Buildings.HQ_BEDS, 13, PaperKit.RED))
 	_footer("Back [Esc]")
 

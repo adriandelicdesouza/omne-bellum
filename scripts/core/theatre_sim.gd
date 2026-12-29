@@ -78,6 +78,7 @@ var biome: String = "europe_farmland"
 var sectors: Dictionary = {}
 var front_col: Array[int] = [2, 2, 2]
 var active_id: String = ""
+var left_row: int = -1 # the row headquarters was last in when its sector was decided
 var convoys: Array[Dictionary] = []
 var industry: Dictionary = {}
 var manpower: Dictionary = {}
@@ -390,6 +391,15 @@ func contested_ids() -> Array[String]:
 			out.append(sector_id(front_col[row], row))
 	return out
 
+## The same fronts, the ones closest to a row first.
+func fronts_near(row: int) -> Array[String]:
+	var out := contested_ids()
+	out.sort_custom(func(a: String, b: String) -> bool:
+		var da := absi(int(sectors[a]["row"]) - row)
+		var db := absi(int(sectors[b]["row"]) - row)
+		return da < db if da != db else int(sectors[a]["row"]) < int(sectors[b]["row"]))
+	return out
+
 func tick(dt: float) -> void:
 	if not result.is_empty():
 		return
@@ -569,6 +579,7 @@ func capture(id: String, side: String) -> void:
 	rec["state"] = _leave_behind(old)
 	enemy_camps.erase(id)
 	if id == active_id: # its men are on the books of the next sector now (D10)
+		left_row = row
 		active_id = ""
 	if (next_col < 0 or next_col >= cols) and result.is_empty():
 		lost_rows[row] = time
@@ -1309,7 +1320,7 @@ func all_entity_ids() -> Array[String]:
 # ------------------------------------------------------------------ snapshots
 
 const SAVED: Array[String] = [
-	"campaign_seed", "biome", "cols", "rows", "generated", "hex", "capital_row", "sectors", "front_col", "active_id", "convoys", "industry", "manpower", "morale", "orders",
+	"campaign_seed", "biome", "cols", "rows", "generated", "hex", "capital_row", "sectors", "front_col", "active_id", "left_row", "convoys", "industry", "manpower", "morale", "orders",
 	"chronicle", "result", "reason", "time", "lost_rows", "squad_numbers", "priority", "tally", "opening", "enemy_camps", "marches", "_next_convoy", "_t2_accum", "_flow_accum", "_plan_accum", "_news"
 ]
 
