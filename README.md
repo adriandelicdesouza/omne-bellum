@@ -74,6 +74,15 @@ You run one side of a war over a whole country, seen from above and as close as 
 
 The enemy plays by the same rules, and you only know of him what your people have seen.
 
+### Dev console
+The key left of `1` (`` ` ``) opens a console over any screen, and stops the game while it is open. `help` lists the commands. The quickest ways into the parts that take long to reach:
+- `skip 3d` runs a campaign three days ahead, `skip battle` runs it to your next battle, and `staff on` lets the computer play your side meanwhile.
+- `battle 20` starts a battle with 20 men on each side, and `join` takes you into it as a soldier.
+- `give all`, `men 50`, `tech all` and `finish` fill, man, teach and build.
+- In a fight: `god`, `ammo on`, `spawn 5 them here`, `freeze`, `speed 0.2`.
+
+Commands live in `scripts/ui/dev_commands.gd`, one row each.
+
 ### Controls
 | Key | |
 | :--- | :--- |
