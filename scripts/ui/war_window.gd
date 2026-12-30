@@ -38,6 +38,7 @@ var page: String = "Stores" ## Which part of a base the window shows.
 var _box: VBoxContainer
 var _live: Array[Callable] = [] ## Run a few times a second to keep numbers and bars right.
 var _sig: String = ""
+var _asked: Dictionary = {} ## What all bases are short of.
 var _said: Label
 
 
@@ -70,6 +71,7 @@ func refresh() -> void:
 	if now != _sig and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not _sig.is_empty()):
 		_sig = now
 		_rebuild()
+	_asked = war.all_asked_for(faction)
 	for f in _live:
 		f.call()
 
@@ -377,7 +379,7 @@ func _orders(items: Array[String]) -> void:
 			var words: String = str(left + (1 if part > 0.0 else 0)) if left > 0 or part > 0.0 else ""
 			tile["count"].text = words + ("+" if again else "")
 			if not car:
-				var asked: int = war.asked_for(faction, id)
+				var asked: int = int(_asked.get(id, 0))
 				tile["button"].tooltip_text = tip + ("\nYour bases still ask for %d crates" % asked if asked > 0 else "\nNobody is short of it")
 				tile["count"].add_theme_color_override("font_color", BAD.lightened(0.25) if asked > 0 and left == 0 else INK)
 				if words.is_empty() and asked > 0:

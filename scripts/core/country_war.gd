@@ -584,11 +584,22 @@ func room_for(coord: Vector2i, crates: int) -> int:
 
 ## Crates of one thing that bases still ask for, beyond what they hold and what is on the road.
 func asked_for(faction: String, item: String) -> int:
+	return int(all_asked_for(faction).get(item, 0))
+
+
+## The same for everything at once: item -> crates.
+func all_asked_for(faction: String) -> Dictionary:
 	var coming: Dictionary = _on_the_road(faction)
-	var n: int = 0
+	var out: Dictionary = {}
 	for coord in towns_of(faction):
-		n += maxi(0, int(keep_of(coord).get(item, 0)) - stock(coord).get_crates(item) - int(coming.get(town_id(coord), {}).get(item, 0)))
-	return n
+		var keep: Dictionary = keep_of(coord)
+		var due: Dictionary = coming.get(town_id(coord), {})
+		var sp: Stockpile = stock(coord)
+		for item in keep:
+			var short: int = int(keep[item]) - sp.get_crates(item) - int(due.get(item, 0))
+			if short > 0:
+				out[item] = int(out.get(item, 0)) + short
+	return out
 
 
 ## Marks a base to take, or one of your own to hold. Men, ammunition and trucks go by these marks.

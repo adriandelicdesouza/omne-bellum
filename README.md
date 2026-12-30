@@ -65,8 +65,11 @@ You run one side of a war over a whole country, seen from above and as close as 
 2. **Claim the land next to you.** Click a neighbouring hexagon to start a base there. Trucks bring the materials by themselves, to whoever has been short for longest.
 3. **Decide what each base keeps.** Soldiers eat rations, so the rations a base keeps decide how many can live there. They come by themselves when there are kits and rifles. The staff fills in whatever you leave alone.
 4. **Dig in where you want.** Trenches, wire, sandbags, tank traps, bunkers and gun positions go exactly where you point them.
-5. **Pick your technology.** Press `T` for 25 steps in five branches, paid for in materials at your home town.
-6. **Name the next town to take.** Your soldiers attack when they have the men and the ammunition for it. Hold enough victory towns, or outlast the other army, and the war is won.
+5. **Pick your technology.** Press `T` for 27 steps in five branches, paid for in materials at your home town.
+6. **Keep it standing.** Bases outside your home town use maintenance supplies, one an hour for each thing that stands there. Without them they start to fall apart after a day or so. Factories make the supplies and trucks bring them.
+7. **Make it stronger.** A base you have held for 14.5 hours can be raised to braced works, and after 60 hours to concrete. Gun casemates shell whoever attacks within 120 degrees of where they face.
+8. **Work the backline.** A storage depot lets a base keep more and speeds up its trucks. With mass production, three or more crates of the same thing at once cost less each.
+9. **Name the next town to take.** Your soldiers attack when they have the men and the ammunition for it. Hold enough victory towns, or outlast the other army, and the war is won. A base that is taken falls into ruin and has to be built again before anyone holds the ground.
 
 The enemy plays by the same rules, and you only know of him what your people have seen.
 
@@ -78,9 +81,11 @@ The enemy plays by the same rules, and you only know of him what your people hav
 | Wheel | Closer and further |
 | `W` `A` `S` `D`, `Q` `E`, `H` | Move, turn, back to your home town |
 | `Space`, `1` `2` `3` | Pause and speed |
+| `R` | Turn what you are about to put down |
+| `Ctrl` or `Shift` click | Order five, or keep an order coming |
 | `T` | Technology |
 | `F5` | Save |
 | `Esc` | Close what is open, or the menu |
 
 ### Where the rebuild stands
-Version 1.0 is the country level. Zooming into a single hexagon, taking over one soldier and the walk-in headquarters are still to come. The earlier first-person game is not in the new menu. Its code is still here: open `scenes/main.tscn` in Godot and run that scene. [13: Ground-Up Architecture](docs/13-ground-up-architecture.md) describes the rebuild. The pillars and spec pages above describe the whole game, not only what is playable today.
+The game today is the country level. Zooming into a single hexagon, taking over one soldier and the walk-in headquarters are still to come. The earlier first-person game is not in the new menu. Its code is still here: open `scenes/main.tscn` in Godot and run that scene. [13: Ground-Up Architecture](docs/13-ground-up-architecture.md) describes the rebuild. The pillars and spec pages above describe the whole game, not only what is playable today.

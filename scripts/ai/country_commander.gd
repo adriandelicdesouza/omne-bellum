@@ -112,6 +112,7 @@ func _plan_building(war: CountryWar, own: Array[Vector2i]) -> void:
 
 ## Orders whatever is scarcest compared with what it likes to have in store.
 func _plan_orders(war: CountryWar, own: Array[Vector2i]) -> void:
+	var asked: Dictionary = war.all_asked_for(faction)
 	for coord in own:
 		var listed: Dictionary = {}
 		for o in war.town(coord)["orders"]:
@@ -121,7 +122,7 @@ func _plan_orders(war: CountryWar, own: Array[Vector2i]) -> void:
 			var aim: Dictionary = {}
 			for item in STORE:
 				if war.tech[faction].can_make(item):
-					aim[item] = float(int(STORE[item]) + war.asked_for(faction, item))
+					aim[item] = float(int(STORE[item]) + int(asked.get(item, 0)))
 			var kinds: Array = aim.keys()
 			kinds.sort_custom(func(a: String, b: String) -> bool: return float(sp.get_crates(a)) / aim[a] < float(sp.get_crates(b)) / aim[b])
 			for item in kinds:

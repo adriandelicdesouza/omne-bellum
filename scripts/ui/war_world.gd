@@ -479,14 +479,21 @@ func _open_menu(title: String, words: String, choices: Array) -> void:
 	if not words.is_empty():
 		var l: Label = WarWindow._text(words, 15, WarWindow.DIM)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = 300.0
 		box.add_child(l)
 	for choice in choices:
 		var what: String = choice
 		box.add_child(window._button(what, func() -> void: _choose(what)))
 	_menu.add_child(box)
 	_menu.visible = true
+	_centre_menu()
+	await get_tree().process_frame # the text only knows how tall it is once it has been laid out
+	_centre_menu()
+
+
+func _centre_menu() -> void:
 	_menu.reset_size()
-	_menu.position = ((get_viewport().get_visible_rect().size - _menu.get_combined_minimum_size()) * 0.5).round()
+	_menu.position = ((get_viewport().get_visible_rect().size - _menu.size) * 0.5).round()
 
 
 func _choose(what: String) -> void:
