@@ -203,7 +203,7 @@ def split(x: np.ndarray) -> tuple:
 
 def small_arms() -> None:
     for name, (folder, behind, beside, front) in ARMS.items():
-        own, own_echo, near, near_echo, far = [], [], [], [], []
+        own, own_echo, near, near_echo, far, side, rear = [], [], [], [], [], [], []
         seconds = LONG
         for b, m in zip(shots(folder, behind, seconds), shots(folder, beside, seconds)):
             dry = 4.0 if "pistol" in name else 0.0  # a small charge wakes less of the land
@@ -234,10 +234,22 @@ def small_arms() -> None:
             y[:len(low)] += low * 0.42 * np.abs(y).max()
             y = band(y, 40.0, 8000.0, 1)
             far.append(fade(y, 0.004, 0.9))
+        # The same shots from beside the muzzle and from behind the shooter. The low notes lose most on the
+        # way round to the rear, 20 dB against 10 for the high ones, so the push is weaker there
+        for tracks, into, push in ((beside, side, 0.38), (behind, rear, 0.22)):
+            for f in shots(folder, tracks, seconds):
+                x = band(mono(f), 35.0)
+                low = thump(x, 3.0)
+                z = bright(shape(x, AT_FIELD), 7.0)
+                z = z / np.abs(z).max()
+                z[:len(low)] += low * push * (0.8 if "pistol" in name else 1.0)
+                into.append(split(drive(z, 4.0))[0])
         scale = max(np.abs(x).max() for x in own)
         save(f"{name}_own", own)
         save(f"{name}_own_echo", own_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in own_echo])) / scale)
         save(f"{name}_near", near)
+        save(f"{name}_side", side)
+        save(f"{name}_rear", rear)
         save(f"{name}_near_echo", near_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in near_echo])))
         save(f"{name}_far", far[:3], 0.9)
 

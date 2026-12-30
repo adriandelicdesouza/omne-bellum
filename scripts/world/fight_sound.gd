@@ -8,6 +8,9 @@ extends SoundBank
 const NEAR_M: float = 70.0 ## Up to here a shot is all bang, from FAR_M on it is what is left across the fields.
 const FAR_M: float = 220.0
 const HITS_HEARD_M: float = 70.0
+const TURN_SHARE: float = 0.7 ## assumption: how much of the real difference between front and rear is played, since distance is shown shortened too.
+const CRACK_M: float = 3.0 ## A crack this far from the path is played as recorded.
+const CRACK_LEAST: float = 0.05 ## Fainter ones are left out.
 const FADE_DB_SEC: float = 420.0 ## How fast an echo makes way for the next.
 const GROUND: Array[String] = ["step_field", "step_road", "step_road", "step_mud"] ## By FightGround.mark.
 ## What a reload sounds like and when, as a share of its time. HeldWeapon shows the same moments.
@@ -30,7 +33,7 @@ func _open() -> void:
 	for kind in HERE:
 		fetch(kind)
 	for id in SmallArms.book()["arms"]:
-		for part in ["own", "own_echo", "near", "near_echo", "far"]:
+		for part in ["own", "own_echo", "near", "side", "rear", "near_echo", "far"]:
 			fetch("%s_%s" % [SmallArms.arm(id)["report"], part])
 	for set in ["rifle_west", "rifle_east", "pistol_west"]:
 		for part in ["out", "in", "bolt", "empty", "action"]:
@@ -41,7 +44,6 @@ func _open() -> void:
 func watch(p_fight: Firefight) -> void:
 	fight = p_fight
 	fight.shot.connect(_on_shot)
-	fight.passed.connect(_on_passed)
 	fight.struck.connect(_on_struck)
 	fight.burst.connect(_on_burst)
 	fight.did.connect(_on_did)
@@ -123,7 +125,7 @@ func play_local(kind: String, volume_db: float = -8.0, pitch: float = 1.0, bus: 
 func _here() -> StringName:
 	return &"Room" if indoors else (&"Air1" if deafened > 0.55 else &"Master")
 
-func _on_shot(who: Rifleman, from: Vector3, _dir: Vector3) -> void:
+func _on_shot(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 	var set: String = who.arm()["report"]
 	var pitch: float = who.arm()["sound"]
 	if who.player:
@@ -136,11 +138,15 @@ func _on_shot(who: Rifleman, from: Vector3, _dir: Vector3) -> void:
 			_coming.append({"kind": "brass", "at": who.pos + Vector3(randf_range(0.4, 1.2), 0.0, 0.0).rotated(Vector3.UP, who.yaw), "gain": 0.09, "hz": 20000.0, "pitch": randf_range(0.92, 1.08), "wait": randf_range(0.45, 0.62)})
 		return
 	var far := ear.distance_to(from)
-	var loud := others_gain(far)
+	_crack(who, from, dir)
+	pitch *= 1.0 + 0.02 * sin(who.id * 2.4) # assumption: no two weapons are quite alike
+	var angle := GunshotAcoustics.off_axis(from, dir, ear)
+	var land := others_gain(far) # the echo comes from all round, whichever way he shoots
+	var loud := land * db_to_linear(GunshotAcoustics.blast_db(who.arm()["kind"], angle) * TURN_SHARE)
 	var bang := 1.0 - smoothstep(NEAR_M, FAR_M, far)
 	if bang > 0.0:
-		send(set + "_near", from, loud * sqrt(bang), pitch)
-		send(set + "_near_echo", from, loud * sqrt(bang), pitch, -1.0, who.id)
+		send(set + "_" + heard_from(angle), from, loud * sqrt(bang), pitch)
+		send(set + "_near_echo", from, land * sqrt(bang), pitch, -1.0, who.id)
 	if bang < 1.0:
 		send(set + "_far", from, loud * sqrt(1.0 - bang), pitch, -1.0, who.id if bang <= 0.0 else -1)
 
@@ -149,10 +155,31 @@ func _on_shot(who: Rifleman, from: Vector3, _dir: Vector3) -> void:
 static func others_gain(far: float) -> float:
 	return 0.55 / pow(1.0 + far / 40.0, 0.8)
 
-func _on_passed(at: Vector3, _from: Vector3, speed: float, who: Rifleman) -> void:
-	if who.player and speed > AudioAcoustics.SPEED_OF_SOUND_MPS:
-		var off := at.distance_to(ear)
-		send("crack", at, 1.0 / (1.0 + off * 0.22), 1.0, off / AudioAcoustics.SPEED_OF_SOUND_MPS)
+## Which microphone's recording fits: in front of the muzzle, beside it or behind the shooter.
+static func heard_from(angle: float) -> String:
+	return "near" if angle < 60.0 else ("side" if angle < 125.0 else "rear")
+
+## The bullet's own crack. Only those ahead of the muzzle get it, whoever it was meant for.
+func _crack(who: Rifleman, from: Vector3, dir: Vector3) -> void:
+	if dir.dot(ear - from) <= 0.0:
+		return
+	var stop := fight.ground.trace(from, from + dir * 400.0) # the fields end before that
+	var c := GunshotAcoustics.crack(who.gun()["id"], from, dir, ear, from.distance_to(stop["pos"]) if not stop.is_empty() else 400.0)
+	if c.is_empty():
+		return
+	var usual := _usual_crack()
+	# assumption: half of the real fall-off in decibels, as with the blast
+	var loud := minf(1.1, 0.6 * sqrt(float(c["pascal"]) / float(usual["pascal"])))
+	if loud > CRACK_LEAST:
+		# It spreads as it goes, so near the path it snaps and far from it it claps
+		send("crack", c["source"], loud, clampf(float(usual["seconds"]) / float(c["seconds"]), 0.55, 1.35), float(c["delay"]))
+
+## The one the recordings are taken to be: 5.56 mm at the muzzle's speed, CRACK_M from the path.
+static func _usual_crack() -> Dictionary:
+	var b: Dictionary = SmallArms.cartridge("rifle_west")
+	var mach := float(SmallArms.arm("rifle_west")["speed"]) / GunshotAcoustics.C
+	return {"pascal": GunshotAcoustics.peak(mach, CRACK_M, float(b["bore_mm"]) * 0.001, float(b["bullet_mm"]) * 0.001),
+		"seconds": GunshotAcoustics.length(mach, CRACK_M, float(b["bore_mm"]) * 0.001, float(b["bullet_mm"]) * 0.001)}
 
 func _on_struck(at: Vector3, _normal: Vector3, material: String) -> void:
 	var far := ear.distance_to(at)
