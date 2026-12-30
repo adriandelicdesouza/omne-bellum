@@ -25,7 +25,7 @@ func _record() -> Dictionary:
 		"faction": "friendly" if man.side == "west" else "enemy", "role": "Medic" if man.kit == "medic" else "Rifleman", "weapon": man.gun()["id"],
 		"pos": man.pos + Vector3(0.0, InfantrySim.BODY_CENTER_M, 0.0), "yaw_rad": man.yaw, "controller": "PLAYER" if man.player else "AI",
 		"status": "ok" if man.fit() else ("dead" if man.dead else "down"), "stance": stance, "activity": {"kind": "care"} if caring else {},
-		"moving": man.go.length() > 0.1, "order": "", "fire_target": "x" if man.aim > 0.3 or man.suppression > 0.2 and man.go == Vector2.ZERO else "",
+		"digging": man.digging and man.fit(), "moving": man.go.length() > 0.1, "order": "", "fire_target": "x" if man.aim > 0.3 or man.suppression > 0.2 and man.go == Vector2.ZERO else "",
 		"last_shot_sec": SectorSim.sector_time - man.last_shot
 	}
 

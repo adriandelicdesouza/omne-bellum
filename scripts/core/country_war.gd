@@ -900,6 +900,19 @@ func _tick_building(dt: float) -> void:
 			t["mending"] = 0.0
 
 
+## Work soldiers put in at a base outside the country's own clock: `man_seconds` of it, while a battle was
+## played on the ground.
+func lend_hands(coord: Vector2i, man_seconds: float) -> void:
+	var s: Dictionary = worksite(coord)
+	if man_seconds <= 0.0 or s.is_empty() or s["state"] == "built":
+		return
+	var res: Dictionary = builder.work_structure(s["id"], man_seconds * SOLDIER_WORK_PER_SEC / _digging(s), stock(coord).materials.duplicate())
+	for mat in res["consumed"]:
+		stock(coord).take_material(mat, res["consumed"][mat])
+	if res["completed"]:
+		_on_built(coord, s)
+
+
 ## A trench takes as long as it is: the catalogue's work digs 8 m.
 func _digging(s: Dictionary) -> float:
 	if not CountryTrenches.is_trench(s):
