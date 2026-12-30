@@ -63,6 +63,7 @@ var daylight: float = 1.0: ## Smoke has no light of its own to go by, so it is t
 var sun_way := Vector3(0.5, 0.7, 0.3) ## Towards the sun.
 var _land_mat: ShaderMaterial
 var unbuilt: Dictionary = {} ## coord -> how many things there are marked out and not finished
+var crews: CountryCrews
 var _plan_paint: StandardMaterial3D
 var _plan_time: float = 0.0
 var _line_ghosts: Array[MeshInstance3D] = []
@@ -124,6 +125,9 @@ func build(p_war: CountryWar, p_viewer: String) -> void:
 		_men.append(men)
 	_arrows = MeshInstance3D.new()
 	add_child(_arrows)
+	crews = CountryCrews.new()
+	add_child(crews)
+	crews.setup(self)
 	refresh()
 
 
@@ -968,6 +972,7 @@ func _process(delta: float) -> void:
 	if _plan_paint != null: # what waits to be built glows, slowly brighter and darker
 		_plan_paint.albedo_color.a = 0.5 + 0.16 * sin(_plan_time * 3.0)
 	_move_things()
+	crews.step(delta * GameState.time_speed)
 	_flash -= delta
 	if _flash <= 0.0 and not _smoke.is_empty() and GameState.time_speed > 0.0:
 		_flash = randf_range(0.05, 0.25)
@@ -977,6 +982,7 @@ func _process(delta: float) -> void:
 func refresh() -> void:
 	_sync_buildings()
 	_sync_known()
+	crews.look()
 	_sync_men()
 	_sync_borders()
 	_sync_battles()
@@ -997,7 +1003,7 @@ func _sync_buildings() -> void:
 		for s in war.buildings(coord, "", false):
 			if s["state"] == "blueprint":
 				unbuilt[coord] = int(unbuilt.get(coord, 0)) + 1
-			var sig: String = "%s|%d|%d|%d" % [s["state"], int(s["tier"]), int(float(s["build_progress"]) * 8.0), int(_hurt(s) * 3.0)]
+			var sig: String = ("begun|" if float(s["build_progress"]) > 0.0 else "") + "%s|%d|%d|%d" % [s["state"], int(s["tier"]), int(float(s["build_progress"]) * 8.0), int(_hurt(s) * 3.0)]
 			seen[s["id"]] = true
 			if _base_nodes.has(s["id"]) and _base_nodes[s["id"]][0] == sig:
 				continue
@@ -1039,7 +1045,10 @@ func _mark_plan(node: Node3D, s: Dictionary) -> void:
 	for q in [-1.0, 1.0]:
 		k.box(q * half.x, 0.25, 0.0, 0.5, 0.35, half.y * 2.0 + 0.5, Color.WHITE)
 		k.box(0.0, 0.25, q * half.y, half.x * 2.0, 0.35, 0.5, Color.WHITE)
-	for shape in [k.mesh(), CountryModels.building(s["def_id"], 1, "built", 1.0, long)]:
+	var shapes: Array[Mesh] = [k.mesh()]
+	if float(s["build_progress"]) <= 0.0: # once work begins the frame is enough, and the people show
+		shapes.append(CountryModels.building(s["def_id"], 1, "built", 1.0, long))
+	for shape in shapes:
 		var glow := MeshInstance3D.new()
 		glow.mesh = shape
 		glow.material_override = _plan_paint
@@ -1182,7 +1191,7 @@ func _sync_men() -> void:
 	var tint: Array[Array] = [[], [], []]
 	for coord in war.world.ordered_coords:
 		var side: int = 0
-		var men: int = war.men_in(coord, viewer)
+		var men: int = war.men_in(coord, viewer) - crews.helpers_at(coord)
 		if _known_nodes.has(coord):
 			side = 1
 			men = int(war.world.get_intel_for(viewer, coord)["force_estimate"])
