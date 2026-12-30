@@ -29,11 +29,22 @@ and timed runs. Squad publishes no numbers for sway, recoil or suppression, so o
 
 - **Stamina.** 43 s of sprinting empties it. Below half he slows down, but he can always run. It comes back fastest lying down and still. Crawling, jumping and climbing cost some. A thin line in the corner shows it while he is short of it, and is gone when he is not.
 - **Sway.** Running, turning, changing stance and raising the weapon unsettle it, and it calms down in a second or two, faster when low or rested and slower when spent. `Shift` while aiming holds his breath, which steadies him over two seconds and lets him look closer.
-- **Recoil.** Each shot lifts his view, and the player pulls it down again. It also throws the sights out of line (`Rifleman.tilt`), which only time puts right. The round goes where the barrel points. Crouching, lying down and resting the weapon all help.
+- **Recoil.** It is in the weapon and the hands, never in the view. Each shot pushes the weapon back into his shoulder and it rides up (`Rifleman.ride`). Moving the mouse down brings the weapon down first and turns his look only after that; left alone, it comes back in about a second. A shot also throws the sights out of line (`Rifleman.tilt`), which only time puts right. Every push is spread over some hundredths of a second, so nothing jerks. The round goes where the barrel points. Crouching, lying down and resting the weapon all help.
 - **From the hip** the weapon turns ahead of his look, within a cone.
 - **Suppression.** Every near miss presses him, by the kind of weapon (`press` in `arms.json`). The deeper it goes, the longer it takes to fade. He flinches, sways more, and the distance goes soft while what is near stays clear. His own side's bullets do not press him, but their explosions do.
 
 The computer's soldiers live by the same rules, and save some breath for the fight.
+
+## When men fall
+
+A man who dies or passes out goes limp: `ragdoll.gd` drops fifteen weights joined by sticks from the pose he was in, with his
+own speed and the push of what hit him, and he folds over walls and into trenches. This is picture only. Where he lies for
+bullets, bandages and pouches stays `Rifleman.pos`, so nobody is thrown further than a step or two. The player sees his own fall
+from his own head.
+
+`fight_gore.gd` draws the blood: spray where a bullet comes out, marks on whatever is behind, stains that move with the wound,
+drops behind a man who bleeds as he walks, and a pool that spreads under one who lies. A grenade right beside a man can take a
+limb off. Every kind has a fixed number of pieces, so a long fight does not get slower. The main menu's settings switch it off.
 
 ## Trenches
 
@@ -72,7 +83,9 @@ godot --headless --path . --script res://tools/weapons/pack.gd -- /tmp/w
 the recording of a weapon and `sound` its playback speed. A shot is a bang and an echo, apart, so that a burst has many bangs and one
 echo. Your own shot, one near you and one across the fields are different recordings; between 70 and 220 m the last two are mixed. The
 magazine goes out, in, and the bolt closes at the moments the hands show it. Steps follow the ground, hits follow the
-material, and indoors there is a short room echo. Over the map, `country_sound.gd` sounds only where there is fighting. To rebuild the files:
+material, and indoors there is a short room echo. The weapon in the player's hands is
+heard too: brought up, let down, rested, shaken by a quick turn or a run, its bolt, belts, pouches and the empty cases on a hard floor.
+Godot dulls every quiet 3D sound by itself, so `SoundBank.OPEN_HZ` switches that off; only distance, walls and stunned ears take high notes away. Over the map, `country_sound.gd` sounds only where there is fighting. To rebuild the files:
 
 ```bash
 python tools/sounds/build.py SOURCES /tmp/w

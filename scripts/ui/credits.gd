@@ -26,6 +26,8 @@ static func fill(box: VBoxContainer) -> void:
 	for m in MODELS:
 		box.add_child(PaperKit.label("%s, by %s" % [m[1], m[2]], 14))
 	box.add_child(PaperKit.rule())
+	box.add_child(PaperKit.label("Ground, wall and roof pictures from Poly Haven (polyhaven.com), given to the public domain under CC0.", 13))
+	box.add_child(PaperKit.rule())
 	box.add_child(PaperKit.label("Sound recordings, given to the public domain (CC0) and cut for this game:", 13))
 	for r in SOUNDS:
 		box.add_child(PaperKit.label("%s, by %s" % [r[0], r[1]], 14))
