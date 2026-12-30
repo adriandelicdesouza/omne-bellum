@@ -42,10 +42,12 @@ static func drag_coefficient(mach: float) -> float:
 static func drag(speed: float, g7: float) -> float:
 	return AIR_KG_M3 * speed * speed * drag_coefficient(speed / SOUND_MPS) * PI / (8.0 * g7 * LB_IN2)
 
-## Moves a bullet on by dt. Returns [position, velocity].
-static func fly(at: Vector3, v: Vector3, g7: float, dt: float) -> Array:
-	var speed := v.length()
-	var a := Vector3(0.0, -G, 0.0) - v * (drag(speed, g7) / maxf(speed, 1.0))
+## Moves a bullet on by dt through air that moves with `wind`. Returns [position, velocity]. The air only
+## holds back what moves against it, so a side wind carries a bullet off by the time it loses to the air.
+static func fly(at: Vector3, v: Vector3, g7: float, dt: float, wind: Vector3 = Vector3.ZERO) -> Array:
+	var past := v - wind
+	var speed := past.length()
+	var a := Vector3(0.0, -G, 0.0) - past * (drag(speed, g7) / maxf(speed, 1.0))
 	return [at + v * dt + a * (0.5 * dt * dt), v + a * dt]
 
 ## How far a bullet has dropped below its bore line, how long it took and how fast it still is.
@@ -72,6 +74,19 @@ static func zero_angle(arm_id: String, range_m: float) -> float:
 	if not _angles.has(key):
 		_angles[key] = (float(at_range(arm_id, range_m)["drop"]) + SIGHT_OVER_BORE_M) / maxf(1.0, range_m)
 	return _angles[key]
+
+## Seconds to a range, to the nearest 10 m.
+static func flight_sec(arm_id: String, range_m: float) -> float:
+	var near := maxi(1, roundi(range_m / 10.0)) * 10
+	var key := "%s takes %d" % [arm_id, near]
+	if not _angles.has(key):
+		_angles[key] = at_range(arm_id, near)["time"]
+	return _angles[key]
+
+## Metres a side wind of 1 m/s carries a bullet off: the time it takes longer than it would in empty space
+## (the lag rule). US Army FM 3-22.9, chapter 5, gives 15 inches at 300 m in a wind of 10 mph.
+static func off_by_wind(arm_id: String, range_m: float) -> float:
+	return maxf(0.0, flight_sec(arm_id, range_m) - maxf(10.0, snappedf(range_m, 10.0)) / float(arm(arm_id)["speed"]))
 
 static func energy(arm_id: String, speed: float) -> float:
 	return 0.5 * float(cartridge(arm_id)["mass_g"]) * 0.001 * speed * speed
