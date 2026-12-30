@@ -78,11 +78,12 @@ static func joints(m: Rifleman, crouch: float, prone: float, raise: float) -> Pa
 		at[i] = m.pos + right * p.x + Vector3.UP * p.y + ahead * p.z + side * share
 	return at
 
-## Which part of a man a segment meets first: [share of its length, what for a wound, what he is told], or [].
+## Which part of a man a segment meets first: [share of its length, what for a wound, what he is told, which of PARTS], or [].
 static func strike(at: PackedVector3Array, from: Vector3, to: Vector3) -> Array:
 	var best: Array = []
 	var length := maxf(0.001, from.distance_to(to))
-	for part in PARTS:
+	for i in range(PARTS.size()):
+		var part: Array = PARTS[i]
 		var a := at[part[0]]
 		var b := at[part[1]] + Vector3(0.0, 0.001, 0.0)
 		var pts := Geometry3D.get_closest_points_between_segments(from, to, a, b)
@@ -92,5 +93,5 @@ static func strike(at: PackedVector3Array, from: Vector3, to: Vector3) -> Array:
 			continue
 		var t := maxf(0.0, from.distance_to(pts[0]) - sqrt(r * r - miss * miss)) / length # where it goes in
 		if best.is_empty() or t < best[0]:
-			best = [t, part[3], part[4]]
+			best = [t, part[3], part[4], i]
 	return best

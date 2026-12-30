@@ -226,7 +226,12 @@ func _on_hit(whom: Rifleman, part: String, by: int) -> void:
 		_struck = 1.0
 		driver.shake = maxf(driver.shake, 0.7)
 		if whom.fit():
-			say("You are hit in the %s." % whom.last_spot)
+			var words := "You are hit in the %s." % whom.last_spot
+			if whom.legless:
+				words += " You cannot feel your legs."
+			elif not whom.wounds.is_empty() and whom.wounds[-1].get("bone", false):
+				words += " Something is broken."
+			say(words)
 	elif by == driver.man.id and whom.side != side:
 		tally["hits"] += 1
 

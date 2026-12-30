@@ -230,8 +230,7 @@ func _advance(b: Dictionary, to: Vector3, v: Vector3, dt: float) -> float:
 	var meets := ground.trace(from, to) if absf(from.x) < FightGround.HALF and absf(from.z) < FightGround.HALF else {}
 	var end := float(meets.get("t", 1.0))
 	var whom: Rifleman = null
-	var part := ""
-	var spot := ""
+	var first: Array = []
 	for m in men:
 		if m.dead or m.id == b["by"] or b["through"].has(m.id):
 			continue
@@ -251,13 +250,12 @@ func _advance(b: Dictionary, to: Vector3, v: Vector3, dt: float) -> float:
 		if not found.is_empty() and found[0] < end:
 			end = found[0]
 			whom = m
-			part = found[1]
-			spot = found[2]
+			first = found
 	b["pos"] = from.lerp(to, end)
 	b["vel"] = v
 	b["gone"] = float(b["gone"]) + length * end
 	if whom != null:
-		_wound(b, whom, part, spot)
+		_wound(b, whom, first)
 		return dt * (1.0 - end)
 	if meets.is_empty():
 		return 0.0
@@ -278,16 +276,45 @@ static func strike(m: Rifleman, from: Vector3, to: Vector3) -> Array:
 			best = [t, limb[0], {"head": "head", "torso": "body", "leg": "leg"}[limb[0]]]
 	return best
 
-func _wound(b: Dictionary, m: Rifleman, part: String, spot: String) -> void:
+## `found` is what `strike` returned. A man on his feet has the bullet followed through him (BodyModel), and it
+## goes on from where it comes out with the speed it has left, or stays in him.
+func _wound(b: Dictionary, m: Rifleman, found: Array) -> void:
 	var speed: float = (b["vel"] as Vector3).length()
-	var hard := clampf(SmallArms.energy(b["arm"], speed) / 1500.0, 0.12, 1.5)
+	var dir: Vector3 = (b["vel"] as Vector3).normalized()
+	var part: String = found[1]
+	var entry: Vector3 = b["pos"]
+	var load := SmallArms.cartridge(b["arm"])
 	b["through"][m.id] = true
-	m.shoved(b["pos"], (b["vel"] as Vector3).normalized() * clampf(hard, 0.3, 1.5) * 2.4, false) # assumption: more than a bullet's momentum gives, as in every film
-	m.hurt(part, hard, b["by"], spot)
+	var path: Dictionary = {}
+	if m.fit():
+		path = BodyModel.through(m.joints(), m.right(), entry, dir, {"speed": speed, "muzzle": SmallArms.arm(b["arm"])["speed"], "mass_kg": float(load["mass_g"]) * 0.001, "gel_m": load["gel_m"], "yaw_m": load["yaw_m"], "tumbling": float(b["g7"]) < float(load["g7"])})
+		if path["helmet"]:
+			m.press(1.0, 1.0)
+			m.shock += 0.3
+			struck.emit(entry, -dir, "steel")
+			b["vel"] = Vector3.ZERO
+			return
+		if (path["wounds"] as Array).is_empty(): # it only broke the skin
+			path["wounds"] = [{"part": BodyModel.OF_CAPSULE[found[3]], "deposit_j": 0.05 * SmallArms.energy(b["arm"], speed), "depth": 0.0, "bone": false, "cut": false, "organs": [], "exit": true}]
+			path["speed"] = speed * 0.95
+			path["exit"] = entry
+		part = BodyModel.zone(path["wounds"][0]["part"])
+	var left: float = path.get("speed", speed * 0.5)
+	var hard := clampf((SmallArms.energy(b["arm"], speed) - SmallArms.energy(b["arm"], left)) / 1200.0, 0.12, 1.5)
+	m.shoved(entry, dir * clampf(hard, 0.3, 1.5) * 2.4, false) # assumption: more than a bullet's momentum gives, as in every film
+	if path.is_empty():
+		m.hurt(part, clampf(SmallArms.energy(b["arm"], speed) / 1500.0, 0.12, 1.5), b["by"])
+	else:
+		var broke: bool = (path["wounds"] as Array).any(func(w: Dictionary) -> bool: return w["bone"])
+		m.last_wound = {"bone": broke, "exit": left > 0.0}
+		m.shot_through(path["wounds"], b["by"])
 	hit.emit(m, part, b["by"])
-	struck.emit(b["pos"], -(b["vel"] as Vector3).normalized(), "body")
-	b["vel"] = (b["vel"] as Vector3).rotated(Vector3.UP, _rng.randfn(0.0, 0.10)) * (0.78 if part in ["arm", "leg"] else 0.5)
-	b["pos"] = (b["pos"] as Vector3) + (b["vel"] as Vector3).normalized() * 0.02
+	struck.emit(entry, -dir, "body")
+	if left <= 0.0:
+		b["vel"] = Vector3.ZERO
+		return
+	b["vel"] = dir.rotated(Vector3.UP, _rng.randfn(0.0, 0.10)) * left
+	b["pos"] = (path.get("exit", entry) as Vector3) + (b["vel"] as Vector3).normalized() * 0.02
 	_tumble(b)
 
 ## A bullet that has gone through something or skipped off it flies on sideways, and the air stops it soon.
@@ -306,7 +333,7 @@ func _through(b: Dictionary, meets: Dictionary, v: Vector3, time_left: float) ->
 		_tumble(b)
 		b["pos"] = (meets["pos"] as Vector3) + (meets["normal"] as Vector3) * 0.03
 		return time_left
-	var after := SmallArms.after(b["arm"], speed, meets["mat"], meets["thick"])
+	var after := SmallArms.after(b["arm"], speed, meets["mat"], meets["thick"], float(b["g7"]) < float(SmallArms.cartridge(b["arm"])["g7"]))
 	if after < 60.0:
 		b["vel"] = Vector3.ZERO
 		return 0.0
