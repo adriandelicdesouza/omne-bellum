@@ -37,8 +37,6 @@ const CALM_SEC: float = 0.6 ## Quiet needed before suppression fades, more the d
 const FAINT_BLOOD: float = 0.62 ## Share of his blood at which a man passes out,
 const DEAD_BLOOD: float = 0.45 ## and at which he dies.
 const BLEED: Dictionary = {"head": 0.007, "torso": 0.011, "arm": 0.005, "leg": 0.008}
-## assumption: a neck bleeds hard, a hand or a foot little
-const SPOT_BLEEDS: Dictionary = {"neck": 1.8, "stomach": 1.1, "thigh": 1.2, "forearm": 0.8, "hand": 0.4, "foot": 0.4}
 # assumption, all of these: how often things go wrong for a fit, rested man with a light load
 const JAM_ODDS: Dictionary = {"rifle": 0.0012, "machine_gun": 0.0022, "marksman": 0.0010, "pistol": 0.0016}
 const FUMBLE_ODDS: float = 0.02
@@ -95,7 +93,8 @@ var stores: Dictionary = {} ## Grenades and dressings left.
 
 # His body
 var blood: float = 1.0
-var wounds: Array[Dictionary] = [] ## {part, bleed, dressed, tied}
+var wounds: Array[Dictionary] = [] ## {part, at, bleed, dressed, tied, bone, cut, organs, exit}: part is the zone, at one of BodyModel.PARTS
+var last_wound: Dictionary = {} ## What the last bullet did: {bone, exit}.
 var pain: float = 0.0
 var shock: float = 0.0
 var dead: bool = false
@@ -117,6 +116,7 @@ var tilt := Vector2.ZERO ## How far the barrel is out of line with the sights. H
 var unsettled: float = 0.0 ## 0 with the weapon calm in his shoulder, 1 straight after a run.
 var focus: float = 0.0 ## How far holding his breath has steadied him.
 var last_shot: float = 99.0
+var legless: bool = false ## Shot through the back: he can only drag himself.
 var jammed: bool = false ## A stoppage: nothing fires until it is cleared.
 var events: Array = []
 
@@ -445,7 +445,8 @@ func _walk(dt: float, ground: FightGround) -> void:
 		return
 	var slow: bool = action.get("kind", "") in ["care", "reload", "clear"]
 	var running := sprint and stance > 0.4 and go.length() > 0.5 and not slow and not _limb("leg")
-	want_stance = clampf(want_stance, 0.0, 1.0)
+	# A broken leg will not hold him upright, and with his back shot through he only drags himself
+	want_stance = clampf(want_stance, 0.0, LYING if legless else (CROUCHED if broken("leg") else STANDING))
 	# Up from the ground takes longer than a crouch
 	var rate := 1.0 if minf(stance, want_stance) < 0.4 else 2.2
 	var next := move_toward(stance, want_stance, dt * rate * (0.6 if _limb("leg") else 1.0))
@@ -491,7 +492,7 @@ func _walk(dt: float, ground: FightGround) -> void:
 		unsettled = move_toward(unsettled, shaken, dt * 2.5)
 	else:
 		unsettled = lerpf(shaken, unsettled, exp(-dt / settle_sec()))
-	stamina = clampf(stamina, 0.0, lerpf(0.3, 1.0, smoothstep(FAINT_BLOOD, 0.95, blood)))
+	stamina = clampf(stamina, 0.0, lerpf(0.3, 1.0, smoothstep(FAINT_BLOOD, 0.95, blood)) * pow(0.6, holed_lungs()))
 	var tall := by_stance(TALL_M)
 	var to := ground.push_out(pos + Vector3(vel.x, 0.0, vel.z) * dt, tall)
 	var floor_y := ground.floor_at(to)
@@ -665,7 +666,7 @@ func press(hard: float, lasts: float) -> void:
 
 func _limb(part: String) -> bool:
 	for w in wounds:
-		if w["part"] == part and (not w["dressed"] or w["tied"]):
+		if w["part"] == part and (not w["dressed"] or w["tied"] or w.get("bone", false)):
 			return true
 	return false
 
@@ -683,28 +684,88 @@ func bleeding() -> float:
 			sum += float(w["bleed"]) * (0.06 if w["tied"] else 1.0)
 	return sum
 
-## `hard` is 1 for a rifle bullet at close range that stays in the body.
-func hurt(part: String, hard: float, by: int, spot: String = "") -> void:
+## A wound whose path is not known: a fall, a fragment, the dev console. `hard` is 1 for a rifle bullet at
+## close range that stays in the body, and `at` one of BodyModel.PARTS when the caller knows it.
+func hurt(part: String, hard: float, by: int, at: String = "") -> void:
 	if dead or unhurt:
 		return
-	if by >= 0:
-		last_hit_by = by
-	last_part = part
-	last_spot = spot if not spot.is_empty() else {"head": "head", "torso": "body", "arm": "arm", "leg": "leg"}[part]
+	if at.is_empty():
+		at = BodyModel.somewhere(part, _rng)
+	_noted(part, at, by)
 	var luck := _rng.randf()
 	# assumption: a rifle bullet kills at once in 85 head hits of 100 and 28 chest hits of 100
 	if (part == "head" and luck < 0.85 * clampf(hard * 1.4, 0.0, 1.0)) or (part == "torso" and luck < 0.28 * hard) or hard > 2.5:
 		_die()
 		return
-	wounds.append({"part": part, "bleed": float(BLEED[part]) * float(SPOT_BLEEDS.get(spot, 1.0)) * clampf(hard, 0.15, 2.0) * _rng.randf_range(0.7, 1.3), "dressed": false, "tied": false})
-	pain = minf(1.0, pain + 0.4 * hard)
-	shock += {"head": 0.9, "torso": 0.55, "arm": 0.22, "leg": 0.32}[part] * hard
+	_add_wound(part, at, hard, {})
+	if part == "leg" and at != "foot_l" and at != "foot_r" and hard > 1.0:
+		wounds[-1]["bone"] = true # a bad fall
+	_taken(hard)
+
+## A bullet that has been followed through him (BodyModel.through): a wound for every part it went through,
+## worse the more of its energy stayed there and for what it broke or cut on the way.
+func shot_through(path: Array, by: int) -> void:
+	if dead or unhurt or path.is_empty():
+		return
+	var worst_hard := 0.0
+	for p in path:
+		var part := BodyModel.zone(p["part"])
+		# assumption, all of this: 1400 J left in one part is as bad as a wound gets for a rifle at close range
+		var hard := clampf(sqrt(float(p["deposit_j"]) / 1400.0), 0.12, 1.6)
+		worst_hard = maxf(worst_hard, hard)
+		if worst_hard == hard:
+			_noted(part, p["part"], by)
+		var organs: Array = p["organs"]
+		var luck := _rng.randf()
+		# assumption: the brain and the spine in the neck kill, the heart nearly always, and any wound of the
+		# head or the body may kill by shock alone
+		if ("brain" in organs and float(p["deposit_j"]) > 40.0) or ("spine" in organs and p["part"] == "neck") or ("heart" in organs and luck < 0.85) or (part == "head" and luck < 0.35 * hard) or (part == "torso" and luck < 0.08 * hard):
+			_noted(part, p["part"], by)
+			_die()
+			return
+		_add_wound(part, p["part"], hard, p)
+		if "spine" in organs: # his legs are gone
+			legless = true
+		_taken(hard)
+
+func _noted(part: String, at: String, by: int) -> void:
+	if by >= 0:
+		last_hit_by = by
+	last_part = part
+	last_spot = BodyModel.WORDS[at]
+
+func _add_wound(part: String, at: String, hard: float, path: Dictionary) -> void:
+	var organs: Array = path.get("organs", [])
+	var bleed := float(BLEED[part]) * float(BodyModel.BLEEDS.get(at, 1.0)) * clampf(hard, 0.15, 2.0) * _rng.randf_range(0.7, 1.3)
+	# assumption: what a cut artery and each organ add
+	if path.get("cut", false):
+		bleed += 0.012
+	if "heart" in organs:
+		bleed += 0.02
+	if "liver" in organs:
+		bleed *= 1.8
+	if "lung" in organs:
+		bleed *= 1.4
+	wounds.append({"part": part, "at": at, "bleed": bleed, "dressed": false, "tied": false, "bone": path.get("bone", false), "cut": path.get("cut", false), "organs": organs, "exit": path.get("exit", false)})
+
+func _taken(hard: float) -> void:
+	var w: Dictionary = wounds[-1]
+	pain = minf(1.0, pain + 0.4 * hard + (0.25 if w["bone"] else 0.0))
+	shock += {"head": 0.9, "torso": 0.55, "arm": 0.22, "leg": 0.32}[w["part"]] * hard + (0.2 if w["bone"] else 0.0)
 	press(1.0, 1.0)
 	_push(Vector2(_rng.randf_range(-0.06, 0.06), _rng.randf_range(-0.05, 0.05)), Vector2.ZERO)
 	rested = false
 	if shock > 1.0:
 		out = true
 	stop_action()
+
+## A broken bone in this zone, which no dressing mends.
+func broken(zone: String) -> bool:
+	return wounds.any(func(w: Dictionary) -> bool: return w["part"] == zone and w.get("bone", false))
+
+## Holes in his lungs, which cost him his wind.
+func holed_lungs() -> int:
+	return wounds.filter(func(w: Dictionary) -> bool: return "lung" in w.get("organs", [])).size()
 
 ## Remembers the push of a bullet or a blast. It has no effect on the fight, only on how he falls.
 func shoved(where: Vector3, push: Vector3, by_blast: bool) -> void:

@@ -46,6 +46,16 @@ The computer's soldiers live by the same rules, and save some breath for the fig
   odds are an assumption.
 - **Hits.** `hit_body.gd` holds a capsule for every part, on the joints of the soldier as drawn, measured from the picture.
   `suite_hits.gd` holds the two together. A man down on the ground is met more roughly.
+- **The body.** `body_model.gd` has the 17 parts of the planned self (head, neck, chest, stomach, groin, and each
+  upper arm, forearm, hand, thigh, shin and foot), with brain, spine, heart, lungs, liver, gut, main arteries and bones
+  placed on the same joints. Every place and size is an assumption from general anatomy. A bullet is followed through
+  him: it loses speed in flesh, turns sideways after a depth that depends on the cartridge and then loses it much faster,
+  loses more on bone, and comes out or stays in. Each part it crosses gets its own wound, which records what was broken
+  or cut and whether it came out, so that a medical system can treat each one.
+- **What a wound does.** The brain and the spine in the neck kill, the heart nearly always. A cut artery bleeds far
+  harder, a holed lung takes his wind, a broken leg will not hold him upright and a broken arm spoils his aim even when
+  dressed, and a shot through the back takes his legs. A helmet stops a pistol bullet, not a rifle's. There is no body
+  armour, and grenade fragments are not followed through him.
 
 ## What a man makes out
 
@@ -66,7 +76,9 @@ assumption, tuned by play.
 - Every cartridge is a little faster or slower than the last, and every weapon has its own spread.
 - Materials let a bullet through, slower and bent, or stop it (US Army FM 3-06.11). Behind anything but leaves it tumbles and soon
   runs out. A flat strike on earth, stone or steel skips off, the likelier the flatter it is.
-- Wounds follow the energy it has left. A bullet can go through one man into the next.
+- What it can still go through falls off faster than its speed, and a bullet already flying sideways gets six tenths as
+  far into cover.
+- A wound is as bad as the energy the bullet leaves in that part. A bullet can go through one man into the next.
 
 Left out, because it is a few centimetres at these ranges: drift from the spin, the turning earth, temperature and height.
 

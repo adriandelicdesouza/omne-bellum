@@ -91,12 +91,13 @@ static func off_by_wind(arm_id: String, range_m: float) -> float:
 static func energy(arm_id: String, speed: float) -> float:
 	return 0.5 * float(cartridge(arm_id)["mass_g"]) * 0.001 * speed * speed
 
-## Metres of a material that stop this bullet at this speed. Penetration grows with the bullet's speed.
-static func stops_at(arm_id: String, speed: float, material: String) -> float:
-	var share := speed / float(arm(arm_id)["speed"])
-	return float(cartridge(arm_id)["wood_m"]) * float(book()["materials"][material]) * share
+## Metres of a material that stop this bullet at this speed. assumption: penetration falls off faster than the
+## speed does, and a bullet that is already going sideways gets only six tenths as far.
+static func stops_at(arm_id: String, speed: float, material: String, tumbling: bool = false) -> float:
+	var share := pow(speed / float(arm(arm_id)["speed"]), 1.5)
+	return float(cartridge(arm_id)["wood_m"]) * float(book()["materials"][material]) * share * (0.6 if tumbling else 1.0)
 
 ## Speed left after `thick` metres of a material, or 0 when the bullet stays in it.
-static func after(arm_id: String, speed: float, material: String, thick: float) -> float:
-	var most := stops_at(arm_id, speed, material)
+static func after(arm_id: String, speed: float, material: String, thick: float, tumbling: bool = false) -> float:
+	var most := stops_at(arm_id, speed, material, tumbling)
 	return 0.0 if thick >= most else speed * sqrt(1.0 - thick / most)
