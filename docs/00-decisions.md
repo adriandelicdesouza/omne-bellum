@@ -136,5 +136,17 @@ All entries locked 2026-12-28.
 
 Items below require a `needs-decision` issue and Adrian's answer before implementation begins:
 
-- **O3. External tool/runtime dependencies:** Zero third-party Godot `addons/` or Python packages outside Python 3.11+ stdlib are approved yet. Adding any new dependency requires a `needs-decision` issue recording license, size, and rationale.
-  - **Answered for 3D models (2026-12-29):** Adrian allowed downloads and add-ons to improve the models. Eleven CC BY 3.0 models are in `assets/source/`, credited in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). No Godot add-on or Python package was added. The rest of O3 is still open.
+- **O3. External tool/runtime dependencies:** Answered by Adrian on **2026-12-29** for this private single-player project: approved to use internet research, Godot 4 addons/GDExtensions (e.g., `Zylann/godot_voxel` v1.7x MIT GDExtension, native binaries kept out of git via `.gitignore` and restored by `tools/install_addons.ps1`), and curated CC0/CC-BY mid-poly 3D assets credited in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
+
+---
+
+## Ground-Up Rebuild Amendment (2026-12-29)
+
+Approved by Adrian on 2026-12-29 (`feat/ground-up-rebuild`), superseding earlier low-poly / vertical-slice / heightgrid constraints where they conflict:
+
+- **A1 (supersedes D15 — Mid-Poly + Real Volumetric Voxels):** Replace Ravenfield-style flat low-poly primitives with **mid-poly PBR 3D assets** (higher poly than Ravenfield, beveled architectural detail, enterable modular interiors, articulated turrets/wheels/weapons, real roughness/metallic/normal maps, Godot 4.8 `Trail3D`, volumetric fog & SSAO) paired with **actual 3D volumetric smooth voxel terrain** (`Zylann/godot_voxel` `VoxelLodTerrain` + `VoxelMesherTransvoxel` + `VoxelTool`, with a deterministic SDF data core and pure-GDScript fallback for headless CI). No pixel-art dithering or flat heightgrid-only terrain.
+- **A2 (supersedes O2 & D17 terrain):** Terrain, trenches, dugouts, underground bunkers, berms, and artillery craters are real 3D volumetric SDF voxel edits with automatic 3D physics colliders and dynamic `NavigationServer3D` updates.
+- **A3 (supersedes D13 — Full Complete Game, No Premade Battles):** Build a complete, release-grade single-player grand strategy + individual possession game from the ground up with full Main Menu, Procedural Hex World Campaign Generator (live hex map preview, seed, size, climate/biome, eras/factions, toggles), Save/Load, and Settings. Zero hardcoded Normandy or premade battles.
+- **A4 (expands D11 — Full Foxhole Economy & Resource Conversion):** Implement the full physical supply chain: `Raw Resource Fields (Salvage, Components, Sulfur, Crude Oil, Coal) → Harvesters/Mines → Refineries (Bmats, Rmats, Emats, HEmats, Diesel, Petrol, Concrete) → Factories & Mass Production Factories (timed queues, bulk crates) → Storage Depots → Convoys (Trucks/Flatbeds) → Base Stockpiles & Physical Armories`.
+- **A5 (expands D3, D11, D19 — Foxhole Base Building + Arma Reforger Deployment, Armories & Tactical AI):** Modular Foxhole-style base building (Town Halls, Relic Bases, FOBs, Bunker Cores, T1/T2/T3 Trenches & Bunkers, Rifle/MG/AT/Howitzer Garrisons, Engine Rooms, Observation Bunkers, Pillboxes, Watchtowers, Barracks, Armories, Factories, Refineries, Vehicle Garages, Field Hospitals, Power/Pipes) + 35+ itemized weapons, kits, tools, ammo, medical items, uniforms & crates stocked in physical Armories + Arma Reforger-style custom squad deployment, NavMesh/cover/bounding-overwatch tactical AI, and full player/AI possession of **every** role including multi-crew **Tanks, APCs, Armored Cars, Halftracks, Harvesters, Trucks, Flatbeds, and Artillery**.
+- **Master Architecture Reference:** See [13 — Ground-Up Architecture](13-ground-up-architecture.md).
