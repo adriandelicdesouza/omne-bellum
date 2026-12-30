@@ -21,7 +21,7 @@ func setup(p_war: CountryWar, p_faction: String) -> void:
 	faction = p_faction
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	add_theme_stylebox_override("panel", WarWindow._flat(Color(0.055, 0.06, 0.058, 0.96), 14.0))
+	add_theme_stylebox_override("panel", WarWindow._flat(WarWindow.PANEL, 14.0))
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
 	add_child(box)
@@ -33,7 +33,7 @@ func setup(p_war: CountryWar, p_faction: String) -> void:
 	shut.text = "×"
 	shut.focus_mode = Control.FOCUS_NONE
 	shut.custom_minimum_size = Vector2(28.0, 28.0)
-	shut.add_theme_stylebox_override("normal", WarWindow._flat(Color(0.19, 0.2, 0.19), 4.0))
+	shut.add_theme_stylebox_override("normal", WarWindow._flat(WarWindow.KEY, 4.0))
 	shut.pressed.connect(func() -> void: visible = false)
 	row.add_child(shut)
 	box.add_child(row)

@@ -7,19 +7,24 @@ signal close_wanted()
 signal tech_wanted()
 signal place_wanted(coord: Vector2i, def_id: String) ## the player picked something to put on the ground
 
-const INK := Color(0.86, 0.85, 0.8)
-const DIM := Color(0.6, 0.6, 0.56)
-const GOLD := Color(0.86, 0.68, 0.22)
-const BAD := Color(0.86, 0.42, 0.3)
+const INK := Color("e9e7df")
+const DIM := Color("adaba1")
+const GOLD := Color("eac56c")
+const BAD := Color("f0806a")
+const PANEL := Color("161716f0")
+const KEY := Color("262725")
+const KEY_HOVER := Color("3b3d38")
+const HEAD_OURS := Color("22405f")
+const HEAD_THEIRS := Color("6b2f26")
 const TILE: float = 52.0
 const REASONS: Dictionary = {
 	"town_hall": "The heart of the town", "fob": "Holds this ground", "refinery": "Turns what is gathered into materials",
 	"factory": "Makes rifles, ammunition and kit", "vehicle_garage": "Builds trucks, tanks and guns", "resource_mine": "Gathers from a field three times as fast",
-	"barracks": "Trains twenty men at a time instead of ten", "field_hospital": "With bandages, saves two in five wounded", "watchtower": "Sees one hexagon further", "trench": "Men in it are hard to hit. Draw it from point to point", "sandbag_wall": "Quick cover. Draw it from point to point",
+	"barracks": "Trains twenty men at a time instead of ten", "field_hospital": "With bandages, saves two in five wounded", "watchtower": "Sees one hexagon further", "storage_depot": "Lets this base keep far more, and trucks here haul half as much again", "trench": "Men in it are hard to hit. Draw it from point to point", "sandbag_wall": "Quick cover. Draw it from point to point",
 	"barbed_wire": "Slows men down under fire. Draw it from point to point", "tank_traps": "Stops tanks. Draw it from point to point",
 	"minefield": "Hurts whatever crosses it", "rifle_pillbox": "A small post for a rifle", "mg_pillbox": "A small post for a machine gun",
 	"at_pillbox": "A small post against tanks", "rifle_garrison": "A bunker for riflemen", "mg_garrison": "A bunker for a machine gun",
-	"at_garrison": "A bunker for an anti-tank gun", "howitzer_garrison": "A bunker for a howitzer", "observation_bunker": "A bunker to watch from",
+	"at_garrison": "A bunker for an anti-tank gun", "howitzer_garrison": "Shells whoever attacks, within 120 degrees of where it faces. R turns it", "observation_bunker": "A bunker to watch from",
 	"bunker_square": "Joins bunkers together", "bunker_corner": "Turns a bunker line",
 }
 
@@ -33,6 +38,7 @@ var page: String = "Stores" ## Which part of a base the window shows.
 var _box: VBoxContainer
 var _live: Array[Callable] = [] ## Run a few times a second to keep numbers and bars right.
 var _sig: String = ""
+var _asked: Dictionary = {} ## What all bases are short of.
 var _said: Label
 
 
@@ -42,7 +48,7 @@ func setup(p_war: CountryWar, p_faction: String, p_icons: ModelIcons) -> void:
 	icons = p_icons
 	custom_minimum_size.x = 361.0
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	add_theme_stylebox_override("panel", _flat(Color(0.055, 0.06, 0.058, 0.95), 12.0))
+	add_theme_stylebox_override("panel", _flat(PANEL, 12.0))
 	_box = VBoxContainer.new()
 	_box.add_theme_constant_override("separation", 6)
 	add_child(_box)
@@ -65,16 +71,17 @@ func refresh() -> void:
 	if now != _sig and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not _sig.is_empty()):
 		_sig = now
 		_rebuild()
+	_asked = war.all_asked_for(faction)
 	for f in _live:
 		f.call()
 
 
 func _signature() -> String:
 	var t: Dictionary = war.town(coord)
-	var parts: Array = [page, war.tech[faction].known.size(), coord, structure_id, t.get("faction", ""), t.get("site", false)]
+	var parts: Array = [page, war.tech[faction].known.size(), coord, structure_id, t.get("faction", ""), t.get("site", false), t.get("decaying", false)]
 	if t.get("faction", "") == faction:
 		for s in war.buildings(coord, "", false):
-			parts.append("%s%s" % [s["id"], s["state"]])
+			parts.append("%s%s%s" % [s["id"], s["state"], s["tier"]])
 		var sp: Stockpile = war.stock(coord)
 		parts.append(war.town(coord).get("keep", {}).is_empty())
 		parts.append(war.objective_at(faction, coord))
@@ -101,8 +108,10 @@ func _rebuild() -> void:
 		_head(reg["name"], _ground_words(reg))
 		_foreign(reg)
 	elif t["site"]:
-		_head(reg["name"], "New base")
-		_site(war.buildings(coord, "", false)[0])
+		_head(reg["name"], "Ruined base" if t.get("ruin", false) else "New base")
+		if t.get("ruin", false):
+			_box.add_child(_wrapped("The base fell when it was taken. Until it stands again nobody holds this ground, and nothing else can be built or kept here.", 13, DIM))
+		_site(war.core_of(coord))
 	elif s.is_empty() or s["def_id"] in ["town_hall", "fob"]:
 		_head(reg["name"], _ground_words(reg))
 		_base()
@@ -116,7 +125,9 @@ func _rebuild() -> void:
 				"factory": _orders(CountryWar.FACTORY_ITEMS)
 				"vehicle_garage": _orders(CountryWar.GARAGE_ITEMS)
 				"refinery": _refining(s)
-				_: pass
+				_:
+					if CountryWar.DEFENCE_WORTH.has(s["def_id"]):
+						_strength(s)
 	_said = _text("", 13, BAD)
 	_said.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_said.visible = false
@@ -190,6 +201,8 @@ func _base() -> void:
 	_line(func() -> String:
 		var all: int = war.trucks_total(faction)
 		return "%d of your %d trucks are free" % [war.trucks_free(faction), all], DIM)
+	_strength(war.core_of(coord))
+	_upkeep()
 	if coord == war.home_of(faction):
 		_box.add_child(_button("Technology", func() -> void: tech_wanted.emit()))
 	var tabs := HBoxContainer.new()
@@ -206,6 +219,50 @@ func _base() -> void:
 		"Build": _catalogue(CountryWar.BUILDABLE)
 		"Defences": _catalogue(CountryWar.DEFENCE_WORTH.keys())
 		_: _keeps()
+
+
+## How strong something is, and the button that makes it stronger.
+func _strength(s: Dictionary) -> void:
+	if s.is_empty():
+		return
+	var core: bool = s["def_id"] in ["town_hall", "fob"]
+	var id: String = s["id"]
+	var tier: int = int(s["tier"])
+	_line(func() -> String:
+		var words: String = "Tier %d of %d, %s" % [tier, int(BaseCatalog.get_def(s["def_id"])["max_tier"]), ["", "timber and earth", "braced", "concrete"][clampi(tier, 1, 3)]]
+		if core:
+			words += ", %s garrison" % ["no", "small", "large"][war.garrison_level(coord)]
+		if float(s["dry_sec"]) > 0.0:
+			words += ", drying for %d more minutes" % ceili(float(s["dry_sec"]) / 60.0)
+		return words + ".")
+	if s["state"] == "upgrading":
+		_site(s)
+		return
+	if tier >= int(BaseCatalog.get_def(s["def_id"])["max_tier"]):
+		return
+	var b: Button = _button("Raise to tier %d: %s" % [tier + 1, _cost_words(BaseCatalog.upgrade_cost(s["def_id"], tier + 1))], func() -> void: _try(war.upgrade(faction, coord, id)))
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.custom_minimum_size.x = 330.0
+	_live.append(func() -> void:
+		var check: Dictionary = war.can_upgrade(faction, coord, id)
+		b.modulate = Color.WHITE if check["ok"] else Color(1.0, 1.0, 1.0, 0.45)
+		b.tooltip_text = check["reason"])
+	_box.add_child(b)
+
+
+## What stands outside the towns wears away without maintenance supplies.
+func _upkeep() -> void:
+	if war.upkept_in(coord).is_empty():
+		return
+	_line(func() -> String:
+		var using: int = war.upkept_in(coord).size() * CountryWar.UPKEEP_AN_HOUR
+		var left: int = war.items_in(coord, "garrison_supplies")
+		var wait: float = war.hours_to_decay(coord)
+		if left > 0:
+			return "Maintenance supplies for %d hours." % int(float(left) / float(maxi(1, using)))
+		if wait > 0.0 or not war.town(coord).get("decaying", false):
+			return "No maintenance supplies. What stands here starts to fall apart%s." % (" in %d hours" % ceili(wait) if wait > 0.0 else " after a day or so")
+		return "No maintenance supplies: this base is falling apart.", DIM)
 
 
 ## What the base has and what it should keep. Trucks bring what is missing; the rations kept decide how
@@ -297,7 +354,7 @@ func _stores() -> void:
 
 
 func _orders(items: Array[String]) -> void:
-	_box.add_child(_wrapped("Click to order one more, right click for one less. Shift click keeps it coming. Red is what your bases are short of.", 13, DIM))
+	_box.add_child(_wrapped("Click to order one more, right click for one less, with Ctrl five. Shift click keeps it coming. Red is what your bases are short of.%s" % (" Three or more of the same at once are cheaper each." if war.knows(faction, "mass") else ""), 13, DIM))
 	var grid: GridContainer = _grid()
 	for item in items:
 		var id: String = item
@@ -310,7 +367,7 @@ func _orders(items: Array[String]) -> void:
 			if right:
 				war.reduce_order(faction, coord, id)
 			else:
-				_try(war.order(faction, coord, id, 1, Input.is_key_pressed(KEY_SHIFT))))
+				_try(war.order(faction, coord, id, 5 if Input.is_key_pressed(KEY_CTRL) else 1, Input.is_key_pressed(KEY_SHIFT))))
 		_live.append(func() -> void:
 			var left: int = 0
 			var again: bool = false
@@ -322,7 +379,7 @@ func _orders(items: Array[String]) -> void:
 			var words: String = str(left + (1 if part > 0.0 else 0)) if left > 0 or part > 0.0 else ""
 			tile["count"].text = words + ("+" if again else "")
 			if not car:
-				var asked: int = war.asked_for(faction, id)
+				var asked: int = int(_asked.get(id, 0))
 				tile["button"].tooltip_text = tip + ("\nYour bases still ask for %d crates" % asked if asked > 0 else "\nNobody is short of it")
 				tile["count"].add_theme_color_override("font_color", BAD.lightened(0.25) if asked > 0 and left == 0 else INK)
 				if words.is_empty() and asked > 0:
@@ -390,7 +447,18 @@ func _head(title: String, under: String) -> void:
 	var shut: Button = _button("×", func() -> void: close_wanted.emit())
 	shut.custom_minimum_size = Vector2(28, 28)
 	row.add_child(shut)
-	_box.add_child(row)
+	var strip := PanelContainer.new()
+	var theirs: bool = war.town(coord).get("faction", "") != faction and war.world.get_intel_for(faction, coord)["owner"] == war.enemy_of(faction)
+	var paint: StyleBoxFlat = _flat(HEAD_THEIRS if theirs else HEAD_OURS, 6.0)
+	paint.expand_margin_left = 12.0
+	paint.expand_margin_right = 12.0
+	paint.expand_margin_top = 12.0
+	paint.content_margin_left = 0.0
+	paint.content_margin_right = 0.0
+	paint.content_margin_top = 0.0
+	strip.add_theme_stylebox_override("panel", paint)
+	strip.add_child(row)
+	_box.add_child(strip)
 	var sub := _text(under, 13, DIM)
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.custom_minimum_size.x = 330.0
@@ -430,8 +498,8 @@ func _tile(grid: GridContainer, id: String, tip: String, pressed: Callable = Cal
 	b.custom_minimum_size = Vector2(TILE, TILE)
 	b.tooltip_text = tip
 	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_stylebox_override("normal", _flat(Color(0.16, 0.17, 0.165, 0.9), 0.0))
-	b.add_theme_stylebox_override("hover", _flat(Color(0.27, 0.28, 0.265, 0.95) if pressed.is_valid() else Color(0.16, 0.17, 0.165, 0.9), 0.0))
+	b.add_theme_stylebox_override("normal", _flat(KEY, 0.0))
+	b.add_theme_stylebox_override("hover", _flat(KEY_HOVER if pressed.is_valid() else KEY, 0.0))
 	b.add_theme_stylebox_override("pressed", _flat(Color(0.1, 0.1, 0.1, 0.95), 0.0))
 	if pressed.is_valid():
 		b.button_mask = MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT
@@ -478,14 +546,26 @@ func _button(words: String, pressed: Callable) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 14)
 	b.add_theme_color_override("font_color", INK)
-	b.add_theme_stylebox_override("normal", _flat(Color(0.19, 0.2, 0.19, 0.95), 7.0))
-	b.add_theme_stylebox_override("hover", _flat(Color(0.3, 0.31, 0.28, 0.95), 7.0))
+	b.add_theme_stylebox_override("normal", _flat(KEY, 7.0))
+	b.add_theme_stylebox_override("hover", _flat(KEY_HOVER, 7.0))
 	b.add_theme_stylebox_override("pressed", _flat(Color(0.12, 0.12, 0.12, 0.95), 7.0))
 	b.add_theme_stylebox_override("disabled", _flat(Color(0.13, 0.13, 0.13, 0.6), 7.0))
 	b.pressed.connect(func() -> void:
 		pressed.call()
 		refresh())
 	return b
+
+
+## The letters of the whole game: a narrow face that every Windows has, or whatever the system offers instead.
+static func dress() -> void:
+	if ThemeDB.fallback_font is SystemFont:
+		return
+	var face := SystemFont.new()
+	face.font_names = PackedStringArray(["Bahnschrift", "DIN Alternate", "Noto Sans", "sans-serif"])
+	face.font_stretch = 87
+	face.allow_system_fallback = true
+	ThemeDB.fallback_font = face
+	ThemeDB.get_default_theme().default_font = face
 
 
 static func _text(words: String, points: int = 14, color: Color = INK) -> Label:
