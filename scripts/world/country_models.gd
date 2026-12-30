@@ -617,6 +617,72 @@ static func _tank(k: PaintKit) -> void:
 	k.box(-2.05, 1.15, 0.4, 0.5, 0.4, 0.9, Color("7d6a42"), PaintKit.CLOTH)
 
 
+## Somebody of a building crew in shirt sleeves, in one of CountryCrews' poses.
+static func worker(pose: int) -> ArrayMesh:
+	var key: String = "worker %d" % pose
+	if _kept.has(key):
+		return _kept[key]
+	var P := CountryCrews.Pose
+	var k := PaintKit.new()
+	k.at(0.0, 0.0, 0.0, -PI / 2.0)
+	var wood := Color("8a6a3e")
+	var iron := Color("3c3f42")
+	var skin := Color("a67c60")
+	var cloth := Color("4a4132")
+	var walks: bool = pose in [P.WALK_A, P.WALK_B, P.CARRY_A, P.CARRY_B]
+	var step: float = 0.34 if pose in [P.WALK_A, P.CARRY_A] else (-0.34 if walks else 0.2)
+	for q in [-1.0, 1.0]:
+		_limb(k, Vector2(0.0, 0.84), Vector2(q * step, 0.08), q * 0.14, 0.2, cloth)
+		k.box(q * step + 0.06, 0.0, q * 0.14, 0.34, 0.15, 0.2, Color("2a231b"))
+	var lean: float = {P.DIG_LOW: 0.8, P.DIG_HIGH: 0.15, P.HAMMER_DOWN: 0.45}.get(pose, 0.08)
+	var neck := Vector2(sin(lean), cos(lean)) * 0.64 + Vector2(0.0, 0.8)
+	k.box(0.0, 0.8, 0.0, 0.3, 0.64, 0.48, TEAM, PaintKit.TEAM, {"rz": -lean, "top": 0.92})
+	k.box(neck.x + 0.03, neck.y, 0.0, 0.21, 0.23, 0.2, skin)
+	k.cyl(neck.x + 0.03, neck.y + 0.17, 0.0, 0.2, 0.12, Color("5a4a33"), PaintKit.CLOTH, {"n": 7, "r2": 0.14, "end": true})
+	k.box(neck.x + 0.2, neck.y + 0.17, 0.0, 0.18, 0.04, 0.24, Color("5a4a33"), PaintKit.CLOTH)
+	var shoulder: Vector2 = neck - Vector2(0.0, 0.1)
+	match pose:
+		P.DIG_LOW:
+			_tool(k, Vector2(0.42, 1.12), Vector2(1.12, 0.05), shoulder, skin, wood)
+			k.box(1.18, -0.05, 0.0, 0.3, 0.1, 0.32, iron, PaintKit.PLAIN, {"rz": -0.6})
+		P.DIG_HIGH:
+			_tool(k, Vector2(0.2, 0.85), Vector2(1.25, 1.3), shoulder, skin, wood)
+			k.box(1.38, 1.3, 0.0, 0.34, 0.07, 0.32, iron, PaintKit.PLAIN, {"rz": 0.35})
+			k.lump(1.42, 1.36, 0.0, 0.2, 0.2, 0.2, Color("4a3d2a"), PaintKit.EARTH, 3, 6)
+		P.HAMMER_UP:
+			_tool(k, Vector2(0.25, 1.85), Vector2(-0.15, 2.3), shoulder, skin, wood)
+			k.box(-0.18, 2.24, 0.0, 0.34, 0.18, 0.18, iron)
+		P.HAMMER_DOWN:
+			_tool(k, Vector2(0.75, 0.95), Vector2(1.2, 0.72), shoulder, skin, wood)
+			k.box(1.22, 0.56, 0.0, 0.18, 0.34, 0.18, iron)
+		P.CARRY_A, P.CARRY_B:
+			for b in range(2):
+				k.box(0.1, neck.y + 0.02 + b * 0.09, 0.3, 2.5, 0.08, 0.24, Color("a5834f"), PaintKit.PLANKS)
+			_limb(k, shoulder, Vector2(0.38, neck.y + 0.02), 0.3, 0.13, skin)
+			_limb(k, shoulder, Vector2(0.12, 0.95), -0.3, 0.13, skin)
+		P.WAIT:
+			_tool(k, Vector2(0.4, 1.2), Vector2(0.44, 0.1), shoulder, skin, wood)
+			k.box(0.44, 0.0, 0.0, 0.07, 0.3, 0.28, iron)
+		_:
+			for q in [-1.0, 1.0]:
+				_limb(k, shoulder, shoulder + Vector2(-q * step * 0.9, -0.52), q * 0.3, 0.13, skin)
+	_kept[key] = k.mesh()
+	return _kept[key]
+
+
+## Both hands on a handle.
+static func _tool(k: PaintKit, from: Vector2, to: Vector2, shoulder: Vector2, skin: Color, wood: Color) -> void:
+	_limb(k, from, to, 0.0, 0.07, wood)
+	_limb(k, shoulder, from, 0.26, 0.13, skin)
+	_limb(k, shoulder, from.lerp(to, 0.35), -0.26, 0.13, skin)
+
+
+## A straight stick between two points seen from the side.
+static func _limb(k: PaintKit, from: Vector2, to: Vector2, z: float, thick: float, color: Color) -> void:
+	var way: Vector2 = to - from
+	k.box(from.x, from.y, z, thick, way.length(), thick, color, PaintKit.PLAIN, {"rz": atan2(-way.x, way.y)})
+
+
 ## pose: 0 standing, 1 kneeling, 2 walking.
 static func man(pose: int) -> ArrayMesh:
 	var key: String = "man %d" % pose
