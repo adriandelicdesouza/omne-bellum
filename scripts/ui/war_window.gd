@@ -4,6 +4,7 @@ extends PanelContainer
 ## and a count, a yellow bar for how far something is. It shows records and passes on orders.
 
 signal close_wanted()
+signal tech_wanted()
 signal place_wanted(coord: Vector2i, def_id: String) ## the player picked something to put on the ground
 
 const INK := Color(0.86, 0.85, 0.8)
@@ -14,7 +15,7 @@ const TILE: float = 52.0
 const REASONS: Dictionary = {
 	"town_hall": "The heart of the town", "fob": "Holds this ground", "refinery": "Turns what is gathered into materials",
 	"factory": "Makes rifles, ammunition and kit", "vehicle_garage": "Builds trucks, tanks and guns", "resource_mine": "Gathers from a field three times as fast",
-	"barracks": "Trains twenty men at a time instead of ten", "watchtower": "Sees one hexagon further", "trench": "Men in it are hard to hit. Draw it from point to point", "sandbag_wall": "Quick cover. Draw it from point to point",
+	"barracks": "Trains twenty men at a time instead of ten", "field_hospital": "With bandages, saves two in five wounded", "watchtower": "Sees one hexagon further", "trench": "Men in it are hard to hit. Draw it from point to point", "sandbag_wall": "Quick cover. Draw it from point to point",
 	"barbed_wire": "Slows men down under fire. Draw it from point to point", "tank_traps": "Stops tanks. Draw it from point to point",
 	"minefield": "Hurts whatever crosses it", "rifle_pillbox": "A small post for a rifle", "mg_pillbox": "A small post for a machine gun",
 	"at_pillbox": "A small post against tanks", "rifle_garrison": "A bunker for riflemen", "mg_garrison": "A bunker for a machine gun",
@@ -27,6 +28,7 @@ var faction: String
 var icons: ModelIcons
 var coord: Vector2i
 var structure_id: String = ""
+var page: String = "Stores" ## Which part of a base the window shows.
 
 var _box: VBoxContainer
 var _live: Array[Callable] = [] ## Run a few times a second to keep numbers and bars right.
@@ -69,11 +71,12 @@ func refresh() -> void:
 
 func _signature() -> String:
 	var t: Dictionary = war.town(coord)
-	var parts: Array = [coord, structure_id, t.get("faction", ""), t.get("site", false)]
+	var parts: Array = [page, war.tech[faction].known.size(), coord, structure_id, t.get("faction", ""), t.get("site", false)]
 	if t.get("faction", "") == faction:
 		for s in war.buildings(coord, "", false):
 			parts.append("%s%s" % [s["id"], s["state"]])
 		var sp: Stockpile = war.stock(coord)
+		parts.append(war.town(coord).get("keep", {}).is_empty())
 		parts.append(war.objective_at(faction, coord))
 		parts.append_array([sp.materials.keys(), sp.crates.keys(), sp.raw.keys(), sp.unboxed.keys()])
 	else:
@@ -181,18 +184,71 @@ func _base() -> void:
 		var coming: int = war.men_coming(coord, faction)
 		var words: String = "%s%s" % ["%d soldiers" % men if men > 0 else "No soldiers", ", %d coming" % coming if coming > 0 else ""]
 		if war.town(coord).get("hungry", false):
-			words += ", with nothing to live on"
-		return words + ". They go where they are needed, as kits and rifles allow.")
+			words += ", with nothing to eat"
+		return words + ".")
 	_mark("Hold this town at all costs", "Hold it like any other")
 	_line(func() -> String:
 		var all: int = war.trucks_total(faction)
 		return "%d of your %d trucks are free" % [war.trucks_free(faction), all], DIM)
-	_title("Stores")
-	_stores()
-	_title("Build")
-	_catalogue(CountryWar.BUILDABLE)
-	_title("Defences")
-	_catalogue(CountryWar.DEFENCE_WORTH.keys())
+	if coord == war.home_of(faction):
+		_box.add_child(_button("Technology", func() -> void: tech_wanted.emit()))
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 5)
+	for words in ["Stores", "Build", "Defences"]:
+		var name_of_page: String = words
+		var b: Button = _button(words, func() -> void: page = name_of_page)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if page == words:
+			b.add_theme_color_override("font_color", GOLD)
+		tabs.add_child(b)
+	_box.add_child(tabs)
+	match page:
+		"Build": _catalogue(CountryWar.BUILDABLE)
+		"Defences": _catalogue(CountryWar.DEFENCE_WORTH.keys())
+		_: _keeps()
+
+
+## What the base has and what it should keep. Trucks bring what is missing; the rations kept decide how
+## many soldiers can live here. The staff sets every number the player has not.
+func _keeps() -> void:
+	_line(func() -> String:
+		var crates: int = int(war.keep_of(coord).get("rations", 0))
+		return "%d crates of rations feed %d men for a day. %s" % [crates, war.room_for(coord, crates), "That is how many will come, if there are kits and rifles." if war.town(coord)["keep"].has("rations") else "The staff decides how many are needed."])
+	var grid: GridContainer = _grid()
+	for good in CountryWar.FACTORY_ITEMS + CountryWar.KEEP_MATERIALS:
+		var id: String = good
+		if not war.tech[faction].can_make(id):
+			continue
+		var loose: bool = CountryWar.KEEP_MATERIALS.has(id)
+		var tile: Dictionary = _tile(grid, id, "", func(right: bool) -> void:
+			var each: int = (100 if loose else 1) * (5 if Input.is_key_pressed(KEY_SHIFT) else 1)
+			_try(war.set_keep(faction, coord, id, maxi(0, int(war.keep_of(coord).get(id, 0)) + (-each if right else each)))))
+		_live.append(func() -> void:
+			var sp: Stockpile = war.stock(coord)
+			var has: int = sp.get_material(id) if loose else sp.get_crates(id)
+			var keep: int = int(war.keep_of(coord).get(id, 0))
+			var set_here: bool = war.town(coord)["keep"].has(id)
+			tile["count"].text = "%s/%s" % [_short(has), _short(keep)] if keep > 0 or set_here else (_short(has) if has > 0 else "")
+			tile["count"].add_theme_color_override("font_color", GOLD if set_here else INK)
+			tile["bar"].value = minf(1.0, float(has) / float(keep)) if keep > 0 else 0.0
+			tile["button"].tooltip_text = "%s\n%d %s here, %d to be kept (%s)" % [_name_of(id), has, "" if loose else "crates", keep, "set by you" if set_here else "set by the staff"])
+	_box.add_child(_text("Click to keep more, right click for less, with Shift by five.", 13, DIM))
+	if not war.town(coord)["keep"].is_empty():
+		_box.add_child(_button("Leave it all to the staff", func() -> void:
+			for id in war.town(coord)["keep"].keys():
+				war.set_keep(faction, coord, id, -1)))
+	if not war.stock(coord).raw.is_empty():
+		_title("Waiting to be refined")
+		_raw()
+
+
+func _raw() -> void:
+	var sp: Stockpile = war.stock(coord)
+	var grid: GridContainer = _grid()
+	for res in sp.raw.keys():
+		var id: String = res
+		var tile: Dictionary = _tile(grid, id, _name_of(id))
+		_live.append(func() -> void: tile["count"].text = _short(sp.get_raw(id)))
 
 
 ## Things to build. Picking one closes the window and hands it to the pointer to be put down.
@@ -209,7 +265,8 @@ func _catalogue(ids: Array) -> void:
 				place_wanted.emit(coord, id))
 		_live.append(func() -> void:
 			var here: int = war.buildings(coord, id, false).size()
-			tile["button"].modulate = Color.WHITE if war.can_build(faction, coord, id)["ok"] else Color(1.0, 1.0, 1.0, 0.35)
+			var check: Dictionary = war.can_build(faction, coord, id)
+			tile["button"].modulate = Color.WHITE if check["ok"] else Color(1.0, 1.0, 1.0, 0.35)
 			tile["count"].text = str(here) if here > 0 else "")
 
 
@@ -240,10 +297,12 @@ func _stores() -> void:
 
 
 func _orders(items: Array[String]) -> void:
-	_box.add_child(_text("Click to order one more, right click for one less. Shift click keeps it coming.", 13, DIM))
+	_box.add_child(_wrapped("Click to order one more, right click for one less. Shift click keeps it coming. Red is what your bases are short of.", 13, DIM))
 	var grid: GridContainer = _grid()
 	for item in items:
 		var id: String = item
+		if not war.tech[faction].can_make(id):
+			continue
 		var car: bool = ItemCatalog.has_vehicle(id)
 		var what: Dictionary = ItemCatalog.get_vehicle(id) if car else ItemCatalog.get_item(id)
 		var tip: String = "%s\n%s, %d seconds" % [_name_of(id) if car else "%s, crate of %d" % [_name_of(id), ItemCatalog.crate_size(id)], _cost_words(what["craft_cost"]), int(what["craft_sec"])]
@@ -262,6 +321,12 @@ func _orders(items: Array[String]) -> void:
 			var part: float = _part_done(id, car)
 			var words: String = str(left + (1 if part > 0.0 else 0)) if left > 0 or part > 0.0 else ""
 			tile["count"].text = words + ("+" if again else "")
+			if not car:
+				var asked: int = war.asked_for(faction, id)
+				tile["button"].tooltip_text = tip + ("\nYour bases still ask for %d crates" % asked if asked > 0 else "\nNobody is short of it")
+				tile["count"].add_theme_color_override("font_color", BAD.lightened(0.25) if asked > 0 and left == 0 else INK)
+				if words.is_empty() and asked > 0:
+					tile["count"].text = "-%d" % asked
 			tile["bar"].value = part)
 	_title("In the stores")
 	_stores()
@@ -330,6 +395,13 @@ func _head(title: String, under: String) -> void:
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.custom_minimum_size.x = 330.0
 	_box.add_child(sub)
+
+
+func _wrapped(words: String, points: int, color: Color) -> Label:
+	var l: Label = _text(words, points, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 330.0
+	return l
 
 
 func _title(words: String) -> void:

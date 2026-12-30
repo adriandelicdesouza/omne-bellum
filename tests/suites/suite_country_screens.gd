@@ -82,6 +82,7 @@ func _test_country_view(t: SceneTree) -> void:
 	var hit: Vector3 = view.pick(c + Vector3(0.0, 200.0, 60.0), Vector3(0.0, -200.0, -60.0).normalized())
 	t.check(hit.distance_to(c) < 1.5, "View: a ray finds the ground it points at")
 	t.check(view._known_nodes.is_empty(), "View: no enemy base is drawn before anyone has seen one")
+	war.tech["west"].learn_all()
 	war.place("west", home, "mg_garrison", Vector3(60.0, 0.0, 20.0), 0.0)
 	var s: Dictionary = war.buildings(home, "mg_garrison", false)[0]
 	t.check(view.base_metres(view.structure_pos(s), home).distance_to(Vector3(60.0, 0.0, 20.0)) < 0.01, "View: a building is drawn where it was put")
@@ -98,6 +99,24 @@ func _test_screen(t: SceneTree) -> void:
 	t.check(is_equal_approx(gs.time_speed, 4.0), "Screen: time may run faster here, as at the map table")
 	gs.set_time_speed(1.0)
 
+	screen.window.open(home)
+	screen.window.refresh()
+	t.check(screen.window.visible and not war.stock(home) == null, "Screen: a click opens the window of a base")
+	var pressed: Callable = func(words: String) -> void:
+		for b in screen.window.find_children("*", "Button", true, false):
+			if b.text == words:
+				b.pressed.emit()
+				return
+	pressed.call("Defences")
+	t.check(screen.window.page == "Defences", "Screen: a base has pages")
+	pressed.call("Technology")
+	t.check(screen.tech.visible and not screen.window.visible, "Screen: the home town opens the technology tree")
+	screen.tech.press("posts")
+	t.check(war.tech["west"].queue == (["wire", "posts"] as Array[String]), "Screen: clicking a step lists it with what it needs")
+	screen.tech.press("wire")
+	t.check(war.tech["west"].queue.is_empty(), "Screen: clicking it again takes it off")
+	screen._on_escape()
+	t.check(not screen.tech.visible, "Screen: Escape closes the tree")
 	screen.start_placing(home, "trench")
 	t.check(screen._placing == "trench" and not screen.window.visible, "Screen: picking something hands it to the pointer")
 	screen.stop_placing()

@@ -12,6 +12,7 @@ const NOTE_SEC: float = 14.0
 
 var view: ContinentView
 var window: WarWindow
+var tech: TechWindow
 var enemy: CountryCommander
 var camera: Camera3D
 
@@ -67,7 +68,9 @@ func _ready() -> void:
 	WarDirector.radio_message.connect(_on_message)
 	WarDirector.campaign_ended.connect(_on_ended)
 	if war.clock_sec < 1.0:
-		_note("Click your town to build. Soldiers come by themselves as kit and rifles allow. Click ground next to it to build a new base. Turn the view with the right mouse button.", "normal")
+		_note("Click your town to build. Soldiers come by themselves as rations, kits and rifles allow.", "normal")
+		_note("Click ground next to it to build a new base. Press T for technology.", "normal")
+		_note("Drag with the right mouse button to turn the view, and use the wheel to come closer.", "normal")
 	if bool(WarDirector._last_victory_status.get("decided", false)):
 		_on_ended(WarDirector._last_victory_status)
 
@@ -126,10 +129,14 @@ func _build_screen(war: CountryWar, me: String) -> void:
 	window = WarWindow.new()
 	layer.add_child(window)
 	window.setup(war, me, _icons)
-	for id in ["bmats", "rmats", "emats", "salvage", "coal", "components"] + CountryWar.BUILDABLE + CountryWar.DEFENCE_WORTH.keys():
+	for id in ["bmats", "rmats", "emats", "salvage", "coal", "components"] + CountryWar.FACTORY_ITEMS + CountryWar.BUILDABLE + CountryWar.DEFENCE_WORTH.keys():
 		_icons.of(id) # photographed before the first window opens
 	window.close_wanted.connect(func() -> void: window.visible = false)
 	window.place_wanted.connect(start_placing)
+	window.tech_wanted.connect(show_tech)
+	tech = TechWindow.new()
+	layer.add_child(tech)
+	tech.setup(war, me)
 	_menu = PanelContainer.new()
 	_menu.visible = false
 	_menu.add_theme_stylebox_override("panel", WarWindow._flat(Color(0.055, 0.06, 0.058, 0.93), 18.0))
@@ -150,6 +157,7 @@ func _process(delta: float) -> void:
 	if _tick <= 0.0:
 		_tick = 0.2
 		window.refresh()
+		tech.refresh()
 	_place_window()
 	_move_ghost()
 	for n in _notes:
@@ -326,6 +334,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1, KEY_2, KEY_3: _set_speed(SPEEDS[event.keycode - KEY_1])
 			KEY_H: _focus = view.centre_of(WarDirector.country.home_of(WarDirector.player_faction))
 			KEY_F5: _save()
+			KEY_T: show_tech()
 			KEY_R: _place_yaw += PI / 12.0 * (-1.0 if event.shift_pressed else 1.0)
 
 
@@ -335,6 +344,14 @@ func _set_speed(speed: float) -> void:
 	if speed > 0.0:
 		_last_speed = speed
 	GameState.set_time_speed(speed)
+
+
+func show_tech() -> void:
+	window.visible = false
+	tech.visible = not tech.visible
+	tech.refresh()
+	tech.reset_size()
+	tech.position = ((get_viewport().get_visible_rect().size - tech.get_combined_minimum_size()) * 0.5).round()
 
 
 func start_placing(coord: Vector2i, def_id: String) -> void:
@@ -421,6 +438,8 @@ func _on_escape() -> void:
 		_close_menu()
 	elif not _placing.is_empty():
 		stop_placing()
+	elif tech.visible:
+		tech.visible = false
 	elif window.visible:
 		window.visible = false
 	else:
@@ -435,6 +454,7 @@ func _open_menu(title: String, words: String, choices: Array) -> void:
 		_last_speed = GameState.time_speed
 	GameState.set_time_speed(0.0)
 	window.visible = false
+	tech.visible = false
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = 300.0
 	box.add_theme_constant_override("separation", 8)

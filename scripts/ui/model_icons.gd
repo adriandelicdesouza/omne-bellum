@@ -9,6 +9,7 @@ const PLAIN: Dictionary = { ## Goods without a model of their own: [shape, colou
 	"hemats": ["drum", Color(0.6, 0.12, 0.1)], "salvage": ["heap", Color(0.38, 0.28, 0.2)], "components": ["heap", Color(0.36, 0.4, 0.44)],
 	"sulfur": ["heap", Color(0.72, 0.62, 0.16)], "coal": ["heap", Color(0.09, 0.09, 0.1)], "crude_oil": ["drum", Color(0.12, 0.12, 0.13)],
 	"petrol": ["drum", Color(0.35, 0.36, 0.2)], "ammo_rifle": ["rounds", Color(0.68, 0.5, 0.2)], "ammo_mg": ["rounds", Color(0.5, 0.42, 0.2)],
+	"rations": ["tins", Color(0.5, 0.42, 0.26)], "bandage": ["rolls", Color(0.5, 0.48, 0.42)],
 	"rocket_at": ["shells", Color(0.3, 0.33, 0.2)], "shell_tank_75": ["shells", Color(0.66, 0.5, 0.22)], "shell_arty_105": ["shells", Color(0.36, 0.38, 0.27)],
 }
 
@@ -147,6 +148,13 @@ func _pile(root: Node3D, spec: Array) -> void:
 			for i in range(3):
 				_tube(root, Vector3(0.3 * i, 0.0, 0.0), 0.12, 0.6, color, false)
 				_lump(root, Vector3(0.3 * i, 0.32, 0.0), Vector3(0.11, 0.32, 0.11), Color(0.25, 0.27, 0.2))
+		"tins":
+			for i in range(5):
+				_tube(root, Vector3(0.34 * (i % 3) + 0.17 * (i / 3), 0.36 * (i / 3), 0.0), 0.16, 0.32, color * (0.9 + 0.08 * (i % 3)), false)
+				_tube(root, Vector3(0.34 * (i % 3) + 0.17 * (i / 3), 0.36 * (i / 3) + 0.165, 0.0), 0.15, 0.02, Color(0.6, 0.6, 0.58), false)
+		"rolls":
+			for i in range(3):
+				_tube(root, Vector3(0.0, 0.26 * (i / 2), 0.34 * (i % 2) + 0.17 * (i / 2)), 0.16, 0.5, color, true)
 		_:
 			_block(root, Vector3.ZERO, Vector3(0.9, 0.55, 0.6), color)
 

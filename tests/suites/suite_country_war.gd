@@ -21,6 +21,8 @@ func run(t: SceneTree) -> void:
 	_test_defences_count_where_they_stand(t)
 	_test_men_follow_the_mark(t)
 	_test_soldiers_live_on_supply(t)
+	_test_kept_rations_set_the_men(t)
+	_test_technology(t)
 	_test_victory_towns_need_a_garrison(t)
 	_test_speed_does_not_change_the_war(t)
 	_test_war_grows_and_survives_saving(t)
@@ -114,6 +116,7 @@ func _hand_over(war: CountryWar, coord: Vector2i, faction: String, men: int, amm
 		war.towns[coord]["site"] = false
 		war.world.set_hex_owner(coord, faction)
 	var sp: Stockpile = war.stock(coord)
+	sp.add_crates("rations", 60)
 	sp.add_crates("soldier_supplies", 20)
 	sp.add_crates("bolt_rifle", 20)
 	sp.add_crates("ammo_rifle", ammo_crates)
@@ -145,6 +148,8 @@ func _test_defences_count_where_they_stand(t: SceneTree) -> void:
 	var east_of: Vector2i = HexMath.neighbor(home, 0) # +X
 	var west_of: Vector2i = HexMath.neighbor(home, 3) # -X
 	var bare: float = war.cover_of(home, east_of)
+	t.check(not war.place("west", home, "mg_garrison", Vector3(60.0, 0.0, 0.0), 0.0)["ok"], "CountryWar: a bunker nobody has learned to build cannot be placed")
+	war.tech["west"].learn("bunkers")
 	t.check(war.place("west", home, "trench", Vector3(70.0, 0.0, -12.0), 0.0, Vector3(70.0, 0.0, 12.0))["ok"], "CountryWar: a trench can be drawn from one point to another")
 	t.check(not war.place("west", home, "mg_garrison", Vector3(70.0, 0.0, 0.0), 0.0)["ok"], "CountryWar: nothing can stand on top of it")
 	t.check(war.place("west", home, "mg_garrison", Vector3(60.0, 0.0, 0.0), 0.0)["ok"], "CountryWar: a gun can stand behind it")
@@ -178,13 +183,56 @@ func _test_soldiers_live_on_supply(t: SceneTree) -> void:
 	var home: Vector2i = war.home_of("west")
 	_hand_over(war, home, "west", 100)
 	var sp: Stockpile = war.stock(home)
-	var before: int = sp.get_material("bmats")
-	war._tick_rations("west")
-	t.check(before - sp.get_material("bmats") == 6, "CountryWar: a hundred men use up 6 materials in ten seconds")
-	sp.materials.clear()
+	var before: int = war.items_in(home, "rations")
+	for _i in range(432):
+		war._tick_rations("west")
+	t.check(absi(before - war.items_in(home, "rations") - 300) <= 1, "CountryWar: a hundred men eat 300 rations a day")
+	sp.crates.erase("rations")
+	sp.unboxed.erase("rations")
 	for _i in range(20):
 		war._tick_rations("west")
 	t.check(war.town(home)["hungry"] and war.men_in(home, "west") < 100, "CountryWar: men without supply go home")
+
+
+func _test_kept_rations_set_the_men(t: SceneTree) -> void:
+	var war: CountryWar = _start()
+	var home: Vector2i = war.home_of("west")
+	_hand_over(war, home, "west", 10)
+	t.check(war.set_keep("west", home, "rations", 6)["ok"] and not war.set_keep("east", home, "rations", 6)["ok"], "CountryWar: only its owner decides what a base keeps")
+	for _i in range(60):
+		_wd.step_simulation(5.0)
+	t.check(war.men_in(home, "west") == 40, "CountryWar: six crates of rations feed 40 men for a day, so 40 come (%d)" % war.men_in(home, "west"))
+	t.check(war.set_keep("west", home, "bmats", 500)["ok"] and int(war.needs_of(home)["materials"]["bmats"]) >= 500, "CountryWar: trucks go by what a base is told to keep")
+	war.set_keep("west", home, "rations", -1)
+	t.check(not war.town(home)["keep"].has("rations"), "CountryWar: the staff can have it back")
+
+
+func _test_technology(t: SceneTree) -> void:
+	for step in TechTree.STEPS:
+		for before in TechTree.STEPS[step]["needs"]:
+			t.check(TechTree.STEPS.has(before), "Technology: %s builds on something that exists" % step)
+		for id in TechTree.STEPS[step]["opens"]:
+			t.check(CountryWar.BUILDABLE.has(id) or CountryWar.DEFENCE_WORTH.has(id) or CountryWar.FACTORY_ITEMS.has(id) or CountryWar.GARAGE_ITEMS.has(id), "Technology: %s opens something the game has (%s)" % [step, id])
+	var war: CountryWar = _start()
+	var home: Vector2i = war.home_of("west")
+	t.check(war.place("west", home, "trench", Vector3(70.0, 0.0, -12.0), 0.0, Vector3(70.0, 0.0, 12.0))["ok"], "Technology: everyone can dig a trench")
+	var tree: TechTree = war.tech["west"]
+	tree.want("posts")
+	t.check(tree.queue == (["wire", "posts"] as Array[String]), "Technology: what comes before is put on the list as well")
+	var sp: Stockpile = war.stock(home)
+	sp.materials["rmats"] = 90
+	war._tick_tech("west")
+	t.check(sp.get_material("rmats") == 87 and is_equal_approx(tree.part_paid("wire"), 0.1), "Technology: it is paid for bit by bit at the home town")
+	var copy := TechTree.new()
+	copy.deserialize(JSON.parse_string(JSON.stringify(tree.serialize())))
+	t.check(copy.serialize() == tree.serialize(), "Technology: it survives saving")
+	for _i in range(29):
+		war._tick_tech("west")
+	t.check(tree.has("posts") and sp.get_material("rmats") == 0, "Technology: paid steps are learned")
+	t.check(war.can_build("west", home, "mg_pillbox")["ok"] and not war.can_build("east", war.home_of("east"), "mg_pillbox")["ok"], "Technology: each side learns for itself")
+	tree.want("concrete")
+	tree.drop("bunkers")
+	t.check(not tree.queue.has("concrete") and tree.queue.has("obstacles"), "Technology: dropping a step drops what needed it")
 
 
 func _test_victory_towns_need_a_garrison(t: SceneTree) -> void:

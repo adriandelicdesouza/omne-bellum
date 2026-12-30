@@ -29,12 +29,15 @@ const FACTORY_KEEP: Dictionary = {"bmats": 400, "rmats": 60, "emats": 160} ## Wh
 const SWEEP_SEC: float = 10.0
 const INTEL_SEC: float = 30.0
 const BATTLE_STEP_SEC: float = 5.0
+const AMMO_A_MAN: int = 2 ## Rounds of supply each man needs before the staff attacks: eight minutes of fighting.
+const LATE_SEC: float = 6.0 ## Every so many seconds a base waits for a truck make it a point more urgent.
 const TRUCK_MATERIALS: int = 400
 const TRUCK_CRATES: int = 15
 const TRUCK_SPEED_MPS: float = 14.5 ## Same as the logi_truck blueprint.
 const MARCH_SPEED_MPS: float = 4.0 ## Men ride part of the way.
-const RATION_PER_SEC: float = 0.006 ## Basic materials one soldier uses up. This is what limits an army.
-const RATION_STORE_SEC: float = 900.0 ## What trucks try to keep ahead for the men in a base.
+const MEALS_A_DAY: float = 3.0 ## Rations one soldier eats. This is what limits an army.
+const DAY_SEC: float = 4320.0
+const CANS_LAST: float = 0.75 ## What canned food leaves of that.
 const HUNGRY_POWER: float = 0.5 ## How hard men fight with nothing left to live on,
 const HUNGRY_LEAVE: float = 0.01 ## and the part of them that goes home every sweep.
 const HOME_WATCH: int = 8 ## Men the staff keeps in a home or victory town that sees no enemy.
@@ -60,7 +63,7 @@ const MORALE_REGEN_PER_SEC: float = 0.00001
 const VOLUNTEERS_PER_HOUR: float = 2.0 ## New men a side can call up each hour,
 const VOLUNTEERS_PER_TOWN: float = 0.7 ## and what each base adds.
 const MAX_SITES: int = 2 ## New bases under construction per side, so nobody wins by land grab.
-const VICTORY_GARRISON: int = 8 ## A victory town counts only with this many soldiers in it.
+const VICTORY_GARRISON: int = 1 ## A victory town counts only with somebody in it.
 const BUILD_RESERVE_MAX: int = 400 ## Materials kept back from the factory while something waits to be built.
 const WEARY_AFTER_SEC: float = 25920.0 ## 6 days at 180 s an hour. From here on fewer victory towns are needed,
 const WEARY_EVERY_SEC: float = 4320.0 ## one less every day.
@@ -77,9 +80,15 @@ const COVER_HALFWAY: float = 5.0
 const DEFENCES_MAX: int = 80
 const REACH_M: float = 200.0 ## How far from its middle a base can build.
 ## What can be built from the country level.
-const BUILDABLE: Array[String] = ["refinery", "factory", "vehicle_garage", "resource_mine", "barracks", "watchtower"]
-const ONE_PER_TOWN: Array[String] = ["refinery", "factory", "vehicle_garage", "barracks", "watchtower"]
-const FACTORY_ITEMS: Array[String] = ["soldier_supplies", "bolt_rifle", "ammo_rifle", "lmg", "ammo_mg", "rpg_launcher", "rocket_at", "shell_tank_75", "shell_arty_105"]
+const BUILDABLE: Array[String] = ["refinery", "factory", "vehicle_garage", "resource_mine", "barracks", "field_hospital", "watchtower"]
+const ONE_PER_TOWN: Array[String] = ["refinery", "factory", "vehicle_garage", "barracks", "field_hospital", "watchtower"]
+const FACTORY_ITEMS: Array[String] = ["rations", "soldier_supplies", "bolt_rifle", "ammo_rifle", "bandage", "lmg", "ammo_mg", "rpg_launcher", "rocket_at", "shell_tank_75", "shell_arty_105"]
+const KEEP_MATERIALS: Array[String] = ["bmats", "rmats", "emats"] ## These can be kept in store as well, by the hundred.
+const KEEP_MOST: int = 200 ## Crates of one thing, or hundreds of a material times ten.
+const SAVED_BY_HOSPITAL: float = 0.4
+const LMG_POWER: float = 1.2
+const ROCKETS_LEAVE: float = 0.66 ## What enemy tanks still count for.
+const STORM_MINDS: float = 0.66 ## What defences still count for against assault troops.
 const GARAGE_ITEMS: Array[String] = ["logi_truck", "armored_car", "light_tank", "medium_tank", "towed_howitzer"]
 
 var world: HexWorld
@@ -89,6 +98,7 @@ var deployment: DeploymentManager
 var vehicles: VehicleRegistry
 
 var objectives: Dictionary = {} ## faction -> {Vector2i: "take" or "hold"}
+var tech: Dictionary = {} ## faction -> TechTree
 var towns: Dictionary = {} ## Vector2i -> town record
 var marches: Array[Dictionary] = [] ## {kind, id, faction, from, to, left, total}
 var truck_returns: Array[Dictionary] = [] ## {faction, left}
@@ -115,6 +125,7 @@ func bind(p_world: HexWorld, p_economy: LogisticsEconomy, p_builder: BaseBuilder
 	deployment = p_deployment
 	vehicles = p_vehicles
 	world.victory_garrison = VICTORY_GARRISON
+	tech = {world.west_faction: TechTree.new(), world.east_faction: TechTree.new()}
 
 
 ## Gives each side its home town. Nothing else belongs to anybody.
@@ -241,6 +252,16 @@ func buildings(coord: Vector2i, def_id: String = "", built_only: bool = true) ->
 	return out
 
 
+func knows(faction: String, step: String) -> bool:
+	return (tech[faction] as TechTree).has(step)
+
+
+func _needs_step(faction: String, id: String) -> Dictionary:
+	if (tech[faction] as TechTree).can_make(id):
+		return {"ok": true, "reason": ""}
+	return _no("That needs %s from technology." % String(TechTree.STEPS[TechTree.step_for(id)]["name"]).to_lower())
+
+
 func works_in(coord: Vector2i) -> int:
 	return buildings(coord).filter(func(s: Dictionary) -> bool: return DEFENCE_WORTH.has(s["def_id"])).size()
 
@@ -255,7 +276,7 @@ func _worth(coord: Vector2i, table: Dictionary, from: Variant) -> float:
 	for s in buildings(coord):
 		if not table.has(s["def_id"]):
 			continue
-		var worth: float = table[s["def_id"]]
+		var worth: float = float(table[s["def_id"]]) * float(s["hp"]) / maxf(1.0, float(s["max_hp"]))
 		var at := Vector2(s["pos"].x, s["pos"].z)
 		var end := Vector2(s["end_pos"].x, s["end_pos"].z)
 		if BaseCatalog.is_linear(s["def_id"]) and end != Vector2.ZERO:
@@ -268,9 +289,10 @@ func _worth(coord: Vector2i, table: Dictionary, from: Variant) -> float:
 
 
 ## How much harder a defender in this hexagon is to hit than a man in an open field.
-func cover_of(coord: Vector2i, from: Variant = null) -> float:
+func cover_of(coord: Vector2i, from: Variant = null, storm: bool = false) -> float:
 	var ground: float = float(TERRAIN_COVER.get(world.get_region(coord).get("terrain", "plains"), 1.0))
-	return DEFENDER_COVER * ground * (1.0 + COVER_MOST * (1.0 - exp(-_worth(coord, DEFENCE_WORTH, from) / COVER_HALFWAY)))
+	var works: float = _worth(coord, DEFENCE_WORTH, from) * (STORM_MINDS if storm else 1.0)
+	return DEFENDER_COVER * ground * (1.0 + COVER_MOST * (1.0 - exp(-works / COVER_HALFWAY)))
 
 
 ## Whole crates plus loose items, counted in single items.
@@ -298,6 +320,9 @@ func can_build(faction: String, coord: Vector2i, def_id: String) -> Dictionary:
 		return _no("You need a finished base here first.")
 	if not BUILDABLE.has(def_id) and not DEFENCE_WORTH.has(def_id):
 		return _no("That cannot be built from here.")
+	var learned: Dictionary = _needs_step(faction, def_id)
+	if not learned["ok"]:
+		return learned
 	if ONE_PER_TOWN.has(def_id) and not buildings(coord, def_id, false).is_empty():
 		return _no("This base already has one.")
 	var fields: int = world.get_region(coord)["resource_fields"].size()
@@ -359,6 +384,9 @@ func order(faction: String, coord: Vector2i, item: String, count: int, repeat: b
 		return _no("You need a finished base here first.")
 	if count <= 0 or not (FACTORY_ITEMS.has(item) or GARAGE_ITEMS.has(item)):
 		return _no("That cannot be made here.")
+	var learned: Dictionary = _needs_step(faction, item)
+	if not learned["ok"]:
+		return learned
 	var needs: String = "vehicle_garage" if GARAGE_ITEMS.has(item) else "factory"
 	if buildings(coord, needs).is_empty():
 		return _no("Build a garage here first." if needs == "vehicle_garage" else "Build a factory here first.")
@@ -384,6 +412,77 @@ func reduce_order(faction: String, coord: Vector2i, item: String, count: int = 1
 				t["orders"].erase(o)
 			return true
 	return false
+
+
+## How much of one thing a base should have in store: crates, or units of a material. Less than nothing
+## leaves it to the staff again. The rations it keeps decide how many soldiers can live there.
+func set_keep(faction: String, coord: Vector2i, good: String, amount: int) -> Dictionary:
+	var t: Dictionary = towns.get(coord, {})
+	if t.is_empty() or t["faction"] != faction or t["site"]:
+		return _no("You need a finished base here first.")
+	if not FACTORY_ITEMS.has(good) and not KEEP_MATERIALS.has(good):
+		return _no("That cannot be kept in store.")
+	if amount < 0:
+		t["keep"].erase(good)
+	else:
+		t["keep"][good] = mini(amount, KEEP_MOST * (10 if KEEP_MATERIALS.has(good) else 1))
+	return {"ok": true, "reason": ""}
+
+
+## What a base should have in store: what the player set, and the staff's own idea of the rest.
+func keep_of(coord: Vector2i) -> Dictionary:
+	var t: Dictionary = towns[coord]
+	var faction: String = t["faction"]
+	var wanted: int = int(t["men_wanted"])
+	var men: int = men_in(coord, faction)
+	var out: Dictionary = {}
+	if wanted > 0 or men > 0:
+		out["rations"] = ceili(float(maxi(men, wanted)) * meals_a_day(faction) * 1.25 / _crate("rations")) # a day, and what is eaten meanwhile
+	if wanted > 0:
+		var short: int = maxi(0, wanted - men - men_coming(coord, faction))
+		out["soldier_supplies"] = ceili(float(short) / _crate("soldier_supplies"))
+		out["bolt_rifle"] = ceili(float(short) / _crate("bolt_rifle"))
+		var fights: bool = _touches_enemy(coord, faction)
+		out["ammo_rifle"] = ceili(float(wanted) * (AMMO_A_MAN * 2.0 if fights else 1.0) / _crate("ammo_rifle"))
+		if fights:
+			for item in ["lmg", "rpg_launcher"]:
+				if short > 0 and tech[faction].can_make(item):
+					out[item] = 1
+			if knows(faction, "lmg"):
+				out["ammo_mg"] = ceili(float(wanted) / 60.0)
+			if knows(faction, "rockets"):
+				out["rocket_at"] = 1
+		if not buildings(coord, "field_hospital").is_empty():
+			out["bandage"] = ceili(float(wanted) / 50.0)
+	for v in vehicles_in(coord, faction):
+		if v["blueprint_id"] == "towed_howitzer":
+			out["shell_arty_105"] = int(out.get("shell_arty_105", 0)) + 4
+		elif TANK_POWER.has(v["blueprint_id"]):
+			out["shell_tank_75"] = int(out.get("shell_tank_75", 0)) + 2
+	out.merge(t["keep"], true)
+	return out
+
+
+static func _crate(item: String) -> float:
+	return float(ItemCatalog.crate_size(item))
+
+
+func meals_a_day(faction: String) -> float:
+	return MEALS_A_DAY * (CANS_LAST if knows(faction, "cans") else 1.0)
+
+
+## Soldiers the rations a base is meant to keep would feed for a day.
+func room_for(coord: Vector2i, crates: int) -> int:
+	return int(float(crates) * _crate("rations") / meals_a_day(towns[coord]["faction"]))
+
+
+## Crates of one thing that bases still ask for, beyond what they hold and what is on the road.
+func asked_for(faction: String, item: String) -> int:
+	var coming: Dictionary = _on_the_road(faction)
+	var n: int = 0
+	for coord in towns_of(faction):
+		n += maxi(0, int(keep_of(coord).get(item, 0)) - stock(coord).get_crates(item) - int(coming.get(town_id(coord), {}).get(item, 0)))
+	return n
 
 
 ## Marks a base to take, or one of your own to hold. Men, ammunition and trucks go by these marks.
@@ -498,6 +597,7 @@ func _step_part(dt: float) -> void:
 			sides.reverse() # always going first would be an advantage
 		for faction in sides:
 			_tick_refineries(faction)
+			_tick_tech(faction)
 			_tick_orders(faction)
 			_tick_rations(faction)
 			_tick_staff(faction)
@@ -532,6 +632,8 @@ func _tick_gathering(dt: float) -> void:
 			var rate: float = HAND_RATE_PER_SEC
 			if mines > 0:
 				rate += MINE_RATE_PER_SEC
+				if knows(t["faction"], "diggers"):
+					rate *= 1.5
 				mines -= 1
 			var due: float = float(t["carry"].get(f["id"], 0.0)) + rate * dt
 			var whole: int = int(due)
@@ -551,16 +653,30 @@ func _tick_building(dt: float) -> void:
 	for coord in towns.keys():
 		var t: Dictionary = towns[coord]
 		var sp: Stockpile = stock(coord)
+		var work: float = (CREW_WORK_PER_SEC + SOLDIER_WORK_PER_SEC * float(men_in(coord, t["faction"]))) * dt * (1.5 if knows(t["faction"], "engineers") else 1.0)
+		var busy: bool = false
+		var hurt: Dictionary = {}
 		for s in _structures(coord, t["faction"]):
+			if s["state"] == "built" and float(s["hp"]) < float(s["max_hp"]) - 0.5:
+				hurt = s
 			if s["state"] != "blueprint" and s["state"] != "upgrading":
 				continue
+			busy = true
 			var have: Dictionary = sp.materials.duplicate()
-			var res: Dictionary = builder.work_structure(s["id"], (CREW_WORK_PER_SEC + SOLDIER_WORK_PER_SEC * float(men_in(coord, t["faction"]))) * dt, have)
+			var res: Dictionary = builder.work_structure(s["id"], work, have)
 			for mat in res["consumed"]:
 				sp.take_material(mat, res["consumed"][mat])
 			if res["completed"]:
 				_on_built(coord, s)
 			break # one crew, one building at a time
+		t["mending"] = float(t.get("mending", 0.0)) + dt
+		if not busy and not hurt.is_empty() and float(t["mending"]) >= SWEEP_SEC:
+			var have: Dictionary = sp.materials.duplicate()
+			var res: Dictionary = builder.repair_structure(hurt["id"], work / dt * float(t["mending"]), have)
+			for mat in res["consumed"]:
+				sp.take_material(mat, res["consumed"][mat])
+		if float(t["mending"]) >= SWEEP_SEC:
+			t["mending"] = 0.0
 
 
 func _on_built(coord: Vector2i, s: Dictionary) -> void:
@@ -598,17 +714,39 @@ func _tick_refineries(faction: String) -> void:
 				var recipe: String = {"salvage": "salvage_to_bmats", "coal": "coal_to_bmats", "components": "components_to_rmats", "sulfur": "sulfur_to_hemats", "crude_oil": "crude_oil_to_petrol"}[res]
 				if res == "salvage" and sp.get_material("bmats") > 200 and sp.get_material("emats") < 200:
 					recipe = "salvage_to_emats"
-				economy.queue_refine(s["id"], recipe, REFINE_BATCH, faction)
+				if economy.queue_refine(s["id"], recipe, REFINE_BATCH, faction)["ok"] and knows(faction, "furnaces"):
+					economy.refineries[s["id"]]["queues"].back()["sec_per_unit"] *= 0.75
 
 
-## Building comes before making: a factory leaves alone what its own base and the bases it feeds still need.
-func _tick_orders(faction: String) -> void:
+## Building materials that sites still lack and that nobody is bringing yet.
+func _waiting(faction: String) -> Dictionary:
 	var coming: Dictionary = _on_the_road(faction)
 	var waiting: Dictionary = {}
 	for coord in towns_of(faction, true):
 		var build: Dictionary = _build_needs(coord)
 		for mat in build:
 			waiting[mat] = int(waiting.get(mat, 0)) + maxi(0, int(build[mat]) - int(coming.get(town_id(coord), {}).get(mat, 0)))
+	return waiting
+
+
+## The home town pays for technology out of what building work leaves over.
+func _tick_tech(faction: String) -> void:
+	var home: Vector2i = home_of(faction)
+	if towns.get(home, {}).get("faction", "") != faction:
+		return
+	var tree: TechTree = tech[faction]
+	var step: String = tree.pay(stock(home), _waiting(faction))
+	if step.is_empty():
+		return
+	report.emit(faction, "We have learned %s. %s" % [String(TechTree.STEPS[step]["name"]).to_lower(), TechTree.STEPS[step]["does"]], "high", home)
+	if tree.queue.is_empty():
+		report.emit(faction, "Nothing is being developed. Choose the next technology.", "high", home)
+	country_changed.emit()
+
+
+## Building comes before making: a factory leaves alone what its own base and the bases it feeds still need.
+func _tick_orders(faction: String) -> void:
+	var waiting: Dictionary = _waiting(faction)
 	for coord in towns_of(faction):
 		var t: Dictionary = towns[coord]
 		var sp: Stockpile = stock(coord)
@@ -622,12 +760,16 @@ func _tick_orders(faction: String) -> void:
 				for s in buildings(coord, "vehicle_garage"):
 					if (economy.garages[s["id"]]["vehicle_queue"] as Array).is_empty():
 						started = economy.queue_vehicle(s["id"], item, faction)["ok"]
+						if started and knows(faction, "assembly"):
+							economy.garages[s["id"]]["vehicle_queue"].back()["total_sec"] *= 0.75
 						break
 			else:
 				var line: String = ItemCatalog.get_item(item)["factory_line"]
 				for s in buildings(coord, "factory"):
 					if (economy.factories[s["id"]]["queues_by_line"].get(line, []) as Array).is_empty():
 						started = economy.queue_production(s["id"], item, 1, faction)["ok"]
+						if started and knows(faction, "assembly"):
+							economy.factories[s["id"]]["queues_by_line"][line].back()["total_sec"] *= 0.75
 						break
 			if not started:
 				continue
@@ -644,13 +786,13 @@ func _tick_rations(faction: String) -> void:
 	for coord in towns_of(faction):
 		var t: Dictionary = towns[coord]
 		var men: int = men_in(coord, faction)
-		var due: float = float(t["carry"].get("rations", 0.0)) + float(men) * RATION_PER_SEC * SWEEP_SEC
+		var due: float = float(t["carry"].get("rations", 0.0)) + float(men) * meals_a_day(faction) * SWEEP_SEC / DAY_SEC
 		var whole: int = int(due)
-		var got: int = stock(coord).take_material("bmats", mini(whole, stock(coord).get_material("bmats")))
+		var got: int = _take_items(coord, "rations", whole)
 		t["carry"]["rations"] = due - float(whole)
 		var hungry: bool = got < whole
 		if hungry and not t.get("hungry", false):
-			report.emit(faction, "The men at %s have nothing left to live on." % _name(coord), "critical", coord)
+			report.emit(faction, "The men at %s have nothing left to eat." % _name(coord), "critical", coord)
 		if whole > 0 or men == 0:
 			t["hungry"] = hungry
 		if t.get("hungry", false):
@@ -675,9 +817,11 @@ func _tick_staff(faction: String) -> void:
 			wanted = maxi(wanted, LINE_WATCH + int(float(known["force_estimate"]) * 0.5))
 			if marks.get(n, "") == "take":
 				wanted = maxi(wanted, ceili(men_needed(faction, n) * 1.25))
-				if items_in(coord, "ammo_rifle") >= men_in(coord, faction) * 2:
+				if items_in(coord, "ammo_rifle") >= men_in(coord, faction) * AMMO_A_MAN:
 					(ready.get_or_add(n, []) as Array).append(coord)
 		t["men_wanted"] = wanted * 2 + 20 if marks.get(coord, "") == "hold" else wanted
+		if t["keep"].has("rations"):
+			t["men_wanted"] = room_for(coord, t["keep"]["rations"]) # whoever sets the rations sets the men
 	for target in ready:
 		var men: int = 0
 		for from in ready[target]:
@@ -730,6 +874,7 @@ func _recruit(coord: Vector2i, faction: String, short: int) -> void:
 	var batch: int = RECRUIT_BATCH if buildings(coord, "barracks").is_empty() else BARRACKS_BATCH
 	var n: int = mini(short, batch)
 	n = mini(n, mini(items_in(coord, "soldier_supplies"), items_in(coord, "bolt_rifle")))
+	n = mini(n, int(float(items_in(coord, "rations")) / meals_a_day(faction)) - men_in(coord, faction)) # a day's food for everyone
 	n = mini(n, int(world.manpower[faction]) - deployment.living_count(faction))
 	if n <= 0:
 		return
@@ -779,24 +924,15 @@ func needs_of(coord: Vector2i) -> Dictionary:
 	if not t["orders"].is_empty():
 		for mat in FACTORY_KEEP:
 			mats[mat] = maxi(int(mats.get(mat, 0)), int(FACTORY_KEEP[mat]))
-	var crates: Dictionary = {}
-	var wanted: int = int(t["men_wanted"])
-	var men: int = men_in(coord, t["faction"])
-	mats["bmats"] = int(mats.get("bmats", 0)) + ceili(float(maxi(men, wanted)) * RATION_PER_SEC * RATION_STORE_SEC)
-	if wanted > 0:
-		var short: int = maxi(0, wanted - men - men_coming(coord, t["faction"]))
-		crates["soldier_supplies"] = ceili(float(short) / float(ItemCatalog.crate_size("soldier_supplies")))
-		crates["bolt_rifle"] = ceili(float(short) / float(ItemCatalog.crate_size("bolt_rifle")))
-		var fights: bool = _touches_enemy(coord, t["faction"])
-		crates["ammo_rifle"] = ceili(float(wanted) / 20.0) * (3 if fights else 1)
-		if fights:
-			crates["lmg"] = 1
-			crates["rpg_launcher"] = 1
-	for v in vehicles_in(coord, t["faction"]):
-		if v["blueprint_id"] == "towed_howitzer":
-			crates["shell_arty_105"] = int(crates.get("shell_arty_105", 0)) + 4
-		elif TANK_POWER.has(v["blueprint_id"]):
-			crates["shell_tank_75"] = int(crates.get("shell_tank_75", 0)) + 2
+	if coord == home_of(t["faction"]) and not tech[t["faction"]].queue.is_empty():
+		var step: Dictionary = tech[t["faction"]].left_to_pay(tech[t["faction"]].queue[0])
+		for mat in step:
+			mats[mat] = int(mats.get(mat, 0)) + int(step[mat])
+	var crates: Dictionary = keep_of(coord) if not t["site"] else {}
+	for mat in KEEP_MATERIALS:
+		if crates.has(mat):
+			mats[mat] = maxi(int(mats.get(mat, 0)), int(crates[mat]))
+			crates.erase(mat)
 	return {"materials": mats, "build": build, "crates": crates}
 
 
@@ -837,6 +973,7 @@ func _tick_trucks(faction: String) -> void:
 	var needs: Dictionary = {}
 	for coord in own:
 		needs[coord] = needs_of(coord)
+		towns[coord]["late"] = float(towns[coord]["late"]) + SWEEP_SEC
 	var sorted: Array[Vector2i] = own.duplicate()
 	sorted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return _urgency(a) > _urgency(b))
 	for coord in sorted:
@@ -857,17 +994,33 @@ func _tick_trucks(faction: String) -> void:
 				best = src
 				best_load = load
 		if best_load.is_empty():
+			if not lacking(coord, needs[coord], on_road):
+				towns[coord]["late"] = 0.0
 			continue
 		var id: String = economy.dispatch_convoy(town_id(best), town_id(coord), faction, best_load["crates"], best_load["materials"], float(hops[best]) * HexMath.SQRT3 * world.hex_radius_m, TRUCK_SPEED_MPS)
 		if not id.is_empty():
 			free -= 1
+			towns[coord]["late"] = 0.0
+
+
+## Whether a base is still short of anything that is not already on its way.
+func lacking(coord: Vector2i, needs: Dictionary, on_road: Dictionary) -> bool:
+	var sp: Stockpile = stock(coord)
+	for item in needs["crates"]:
+		if int(needs["crates"][item]) > sp.get_crates(item) + int(on_road.get(item, 0)):
+			return true
+	for mat in needs["materials"]:
+		if int(needs["materials"][mat]) > sp.get_material(mat) + int(on_road.get(mat, 0)):
+			return true
+	return false
 
 
 func _load_from(src: Vector2i, src_needs: Dictionary, dst: Vector2i, dst_needs: Dictionary, on_road: Dictionary) -> Dictionary:
 	var from_sp: Stockpile = stock(src)
 	var to_sp: Stockpile = stock(dst)
 	var out: Dictionary = {"materials": {}, "crates": {}, "worth": 0.0}
-	var room: int = TRUCK_CRATES
+	var bigger: float = 1.4 if knows(towns[src]["faction"], "haul") else 1.0
+	var room: int = int(TRUCK_CRATES * bigger)
 	for item in dst_needs["crates"]:
 		var short: int = int(dst_needs["crates"][item]) - to_sp.get_crates(item) - int(on_road.get(item, 0))
 		var n: int = mini(mini(short, from_sp.get_crates(item) - int(src_needs["crates"].get(item, 0))), room)
@@ -875,7 +1028,7 @@ func _load_from(src: Vector2i, src_needs: Dictionary, dst: Vector2i, dst_needs: 
 			out["crates"][item] = n
 			room -= n
 			out["worth"] += float(n) * 40.0
-	var weight: int = TRUCK_MATERIALS * room / TRUCK_CRATES
+	var weight: int = TRUCK_MATERIALS * room / TRUCK_CRATES # room already counts the bigger trucks
 	for mat in dst_needs["materials"]:
 		var short: int = int(dst_needs["materials"][mat]) - to_sp.get_material(mat) - int(on_road.get(mat, 0))
 		var have: int = from_sp.get_material(mat)
@@ -893,13 +1046,13 @@ func _load_from(src: Vector2i, src_needs: Dictionary, dst: Vector2i, dst_needs: 
 
 func _urgency(coord: Vector2i) -> int:
 	var t: Dictionary = towns[coord]
-	return _weight(coord, t["faction"]) + (20 if t["site"] else 0)
+	return _weight(coord, t["faction"]) + (20 if t["site"] else 0) + int(float(t["late"]) / LATE_SEC)
 
 
 # ------------------------------------------------------------------ moving
 
 func _march(kind: String, id: String, faction: String, from: Vector2i, to: Vector2i, hops: int) -> void:
-	var speed: float = MARCH_SPEED_MPS if kind == "squad" else float(ItemCatalog.get_vehicle(vehicles.get_vehicle(id)["blueprint_id"])["max_speed_mps"])
+	var speed: float = MARCH_SPEED_MPS * (2.0 if knows(faction, "lifts") else 1.0) if kind == "squad" else float(ItemCatalog.get_vehicle(vehicles.get_vehicle(id)["blueprint_id"])["max_speed_mps"])
 	var sec: float = float(hops) * HexMath.SQRT3 * world.hex_radius_m / maxf(1.0, speed)
 	_men_dirty = true
 	marches.append({"kind": kind, "id": id, "faction": faction, "from": from, "to": to, "left": sec, "total": sec})
@@ -981,14 +1134,14 @@ func _tick_battles(dt: float) -> void:
 
 func _fight(to: Vector2i, attackers: Array, dt: float) -> void:
 	var holder: String = towns[to]["faction"]
-	var defence: float = _power(to, holder, dt, true)
+	var defence: float = _power(to, holder, dt, true, _rockets(attackers[0]["from"], attackers[0]["faction"], to, holder, dt))
 	var forces: Array[float] = []
 	var total: float = 0.0
 	for b in attackers:
-		var p: float = _power(b["from"], b["faction"], dt, false, 1.0 / (1.0 + _worth(to, STOPS_TANKS, b["from"])))
+		var p: float = _power(b["from"], b["faction"], dt, false, _rockets(to, holder, b["from"], b["faction"], dt) / (1.0 + _worth(to, STOPS_TANKS, b["from"])))
 		forces.append(p)
 		total += p
-		_lose(to, holder, p * KILL_RATE / cover_of(to, b["from"]) * dt)
+		_lose(to, holder, p * KILL_RATE / cover_of(to, b["from"], knows(b["faction"], "storm")) * dt)
 		_shell(b["from"], b["faction"], to, dt)
 	_hurt_tanks(to, holder, total, dt)
 	for i in range(attackers.size()):
@@ -1008,6 +1161,16 @@ func _fight(to: Vector2i, attackers: Array, dt: float) -> void:
 			country_changed.emit()
 
 
+## What the tanks at `there` count for against the men at `here`, who may have rockets.
+func _rockets(here: Vector2i, faction: String, there: Vector2i, foe: String, dt: float) -> float:
+	if not knows(faction, "rockets") or items_in(here, "rocket_at") <= 0:
+		return 1.0
+	if not vehicles_in(there, foe).any(func(v: Dictionary) -> bool: return TANK_POWER.has(v["blueprint_id"])):
+		return 1.0
+	_ammo_factor(here, "rocket_at", dt / 60.0)
+	return ROCKETS_LEAVE
+
+
 ## Fighting strength in supplied men. Uses up ammunition as it goes.
 func _power(coord: Vector2i, faction: String, dt: float, holds: bool, tanks_pass: float = 1.0) -> float:
 	var t: Dictionary = towns[coord]
@@ -1015,6 +1178,9 @@ func _power(coord: Vector2i, faction: String, dt: float, holds: bool, tanks_pass
 	if t.get("hungry", false):
 		men *= HUNGRY_POWER
 	var p: float = men * _ammo_factor(coord, "ammo_rifle", men * dt / SEC_PER_ROUND)
+	if knows(faction, "lmg") and men >= 1.0 and items_in(coord, "ammo_mg") > 0:
+		_ammo_factor(coord, "ammo_mg", men * dt / (SEC_PER_ROUND * 2.0))
+		p *= LMG_POWER
 	var tanks: float = 0.0
 	var count: int = 0
 	for v in vehicles_in(coord, faction):
@@ -1034,16 +1200,21 @@ func _ammo_factor(coord: Vector2i, item: String, use: float) -> float:
 	var t: Dictionary = towns[coord]
 	var due: float = float(t["carry"].get(item, 0.0)) + use
 	var whole: int = int(due)
-	var sp: Stockpile = stock(coord)
-	var got: int = whole
-	if whole > 0:
-		while sp.get_unboxed(item) < whole and sp.get_crates(item) > 0:
-			sp.unbox_crates(item, 1)
-		got = sp.take_unboxed(item, whole)
+	var got: int = _take_items(coord, item, whole)
 	t["carry"][item] = due - float(whole)
 	if whole == 0:
 		return 1.0 if items_in(coord, item) > 0 else NO_AMMO_FACTOR
 	return lerpf(NO_AMMO_FACTOR, 1.0, float(got) / float(whole))
+
+
+## Takes single items out of the stores, opening crates as needed. Returns how many there were.
+func _take_items(coord: Vector2i, item: String, count: int) -> int:
+	if count <= 0:
+		return 0
+	var sp: Stockpile = stock(coord)
+	while sp.get_unboxed(item) < count and sp.get_crates(item) > 0:
+		sp.unbox_crates(item, 1)
+	return sp.take_unboxed(item, count)
 
 
 func _shell(from: Vector2i, faction: String, to: Vector2i, dt: float) -> void:
@@ -1052,10 +1223,12 @@ func _shell(from: Vector2i, faction: String, to: Vector2i, dt: float) -> void:
 		return
 	var shells: float = float(guns) * dt / GUN_SEC_PER_SHELL
 	_ammo_factor(from, "shell_arty_105", shells)
+	if knows(faction, "ranging"):
+		shells *= 1.33 # more of them land where they should
 	_lose(to, towns[to]["faction"], shells * GUN_MEN_PER_SHELL)
 	var targets: Array[Dictionary] = buildings(to).filter(func(s: Dictionary) -> bool: return DEFENCE_WORTH.has(s["def_id"]))
 	if not targets.is_empty():
-		builder.damage_structure(targets[_rng.randi_range(0, targets.size() - 1)]["id"], 60.0 * shells, 1.0)
+		builder.damage_structure(targets[_rng.randi_range(0, targets.size() - 1)]["id"], 60.0 * shells * (2.0 if knows(faction, "fuzes") else 1.0) * (0.5 if knows(towns[to]["faction"], "concrete") else 1.0), 1.0)
 
 
 ## Takes whole men off a side as the losses add up. Townspeople stand in front of nobody: soldiers first.
@@ -1070,6 +1243,9 @@ func _lose(coord: Vector2i, faction: String, men: float, leave: bool = false) ->
 		if alive.is_empty():
 			var t: Dictionary = towns[coord]
 			t["guard"] = maxf(0.0, float(t["guard"]) - 1.0)
+			continue
+		if not leave and items_in(coord, "bandage") > 0 and not buildings(coord, "field_hospital").is_empty() and _rng.randf() < SAVED_BY_HOSPITAL:
+			_take_items(coord, "bandage", 1)
 			continue
 		_men_dirty = true
 		deployment.record_casualty(alive[_rng.randi_range(0, alive.size() - 1)], ("left %s hungry" if leave else "battle at %s") % _name(coord), clock_sec)
@@ -1106,7 +1282,10 @@ func _capture(to: Vector2i, attackers: Array) -> void:
 	for v in vehicles_in(to, loser):
 		v["faction"] = winner
 	for s in _structures(to):
-		if s["state"] == "blueprint" and s["def_id"] != "fob":
+		var works: bool = DEFENCE_WORTH.has(s["def_id"])
+		if works and s["state"] == "built" and BaseCatalog.is_linear(s["def_id"]):
+			s["hp"] = float(s["hp"]) * 0.5 # whoever takes a trench can use it
+		elif works or (s["state"] == "blueprint" and s["def_id"] != "fob"):
 			builder.damage_structure(s["id"], 1.0e6, 1.0)
 			builder.remove_ruined(s["id"])
 			_indexed = -1
@@ -1124,7 +1303,7 @@ func _capture(to: Vector2i, attackers: Array) -> void:
 			if goods[k] == 0:
 				goods.erase(k)
 	economy.depots[town_id(to)]["faction"] = winner
-	t.merge({"faction": winner, "orders": [], "men_wanted": moved, "guard": 0.0, "carry": {}}, true)
+	t.merge({"faction": winner, "orders": [], "men_wanted": moved, "guard": 0.0, "carry": {}, "keep": {}, "late": 0.0}, true)
 	if not t["site"]:
 		world.set_hex_owner(to, winner)
 	var drop: float = MORALE_PER_BASE * (2.0 if world.get_region(to)["is_victory_town"] else 1.0)
@@ -1189,7 +1368,7 @@ func serialize() -> Dictionary:
 		for c in objectives[f]:
 			marks_out[f][HexMath.coord_key(c)] = objectives[f][c]
 	return {
-		"version": VERSION, "objectives": marks_out, "towns": towns_out, "marches": marches_out, "battles": battles_out,
+		"version": VERSION, "objectives": marks_out, "tech": {world.west_faction: tech[world.west_faction].serialize(), world.east_faction: tech[world.east_faction].serialize()}, "towns": towns_out, "marches": marches_out, "battles": battles_out,
 		"truck_returns": truck_returns.duplicate(true), "clock_sec": clock_sec, "losses": _losses.duplicate(),
 		"accum": [_sweep_accum, _intel_accum, _battle_accum], "next_order": _next_order,
 		"rng": [str(_rng.seed), str(_rng.state)], # as text: JSON numbers cannot hold 64 bits
@@ -1202,6 +1381,10 @@ func deserialize(data: Dictionary) -> void:
 		var t: Dictionary = (raw as Dictionary).duplicate(true)
 		t["coord"] = _coord(t["coord"])
 		t["men_wanted"] = int(t["men_wanted"])
+		t["late"] = float(t.get("late", 0.0))
+		t["keep"] = t.get("keep", {})
+		for good in t["keep"]:
+			t["keep"][good] = int(t["keep"][good])
 		for o in t["orders"]:
 			for key in ["id", "count", "done"]:
 				o[key] = int(o[key])
@@ -1229,6 +1412,15 @@ func deserialize(data: Dictionary) -> void:
 	for raw in data.get("truck_returns", []):
 		truck_returns.append((raw as Dictionary).duplicate())
 	clock_sec = float(data.get("clock_sec", 0.0))
+	for f in tech:
+		tech[f] = TechTree.new()
+		if data.has("tech"):
+			tech[f].deserialize(data["tech"].get(f, {}))
+			continue
+		# A war saved before there was technology or food: nobody loses what they had.
+		tech[f].learn_all()
+		for coord in towns_of(f):
+			stock(coord).add_crates("rations", 2 + ceili(float(men_in(coord, f)) * MEALS_A_DAY / _crate("rations")))
 	_set_weariness()
 	_losses = (data.get("losses", {}) as Dictionary).duplicate()
 	var accum: Array = data.get("accum", [0.0, 0.0, 0.0])
@@ -1263,7 +1455,7 @@ func _structures(coord: Vector2i, faction: String = "") -> Array:
 
 func _new_town(coord: Vector2i, faction: String) -> void:
 	economy.register_depot(town_id(coord), coord, faction, Stockpile.new(town_id(coord), 2000), false)
-	towns[coord] = {"coord": coord, "faction": faction, "site": true, "men_wanted": 0, "orders": [], "guard": 0.0, "carry": {}}
+	towns[coord] = {"coord": coord, "faction": faction, "site": true, "men_wanted": 0, "orders": [], "guard": 0.0, "carry": {}, "keep": {}, "late": 0.0}
 
 
 func _place(def_id: String, faction: String, coord: Vector2i, at: Vector3, yaw: float, end: Vector3 = Vector3.ZERO) -> String:

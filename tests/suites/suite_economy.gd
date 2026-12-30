@@ -27,7 +27,7 @@ func _test_item_catalog_integrity(t: SceneTree) -> void:
 		t.check(ItemCatalog.has_material(mat_id), "Catalog: material present: " + mat_id)
 
 	t.check(ItemCatalog.REFINERY_RECIPES.size() == 8, "Catalog: exactly 8 refinery conversion recipes")
-	t.check(ItemCatalog.ITEMS.size() == 50, "Catalog: exactly 50 equipable/supply items (%d)" % ItemCatalog.ITEMS.size())
+	t.check(ItemCatalog.ITEMS.size() == 51, "Catalog: exactly 51 equipable/supply items (%d)" % ItemCatalog.ITEMS.size())
 	t.check(ItemCatalog.VEHICLE_BLUEPRINTS.size() == 8, "Catalog: exactly 8 vehicle blueprints")
 	t.check(ItemCatalog.PRESET_KITS.size() == 10, "Catalog: exactly 10 preset Armory kits")
 

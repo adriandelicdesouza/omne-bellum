@@ -7,9 +7,17 @@ const THINK_SEC: float = 20.0
 # assumption: how much stronger than the reported defenders it wants to be before it attacks
 const ODDS: Dictionary = {"methodical": 1.7, "aggressive": 1.3, "fortress": 2.2, "maneuver": 1.5}
 const HOME_CHAIN: Array[String] = ["refinery", "factory", "vehicle_garage", "resource_mine", "barracks"]
-const STORE: Dictionary = {"soldier_supplies": 8, "bolt_rifle": 8, "ammo_rifle": 24, "lmg": 2, "rpg_launcher": 2, "shell_tank_75": 6} ## Crates.
+const STORE: Dictionary = {"rations": 8, "soldier_supplies": 8, "bolt_rifle": 8, "ammo_rifle": 20, "bandage": 2, "lmg": 2, "ammo_mg": 3, "rpg_launcher": 1, "rocket_at": 2, "shell_tank_75": 4, "shell_arty_105": 4} ## Crates at a factory, on top of what the bases ask for.
+## What it learns, in this order. Each doctrine starts with its own favourites.
+const LEARNS: Dictionary = {
+	"methodical": ["wire", "cans", "lmg", "posts", "howitzers", "medics", "diggers", "bunkers"],
+	"aggressive": ["lmg", "cars", "medics", "storm", "haul", "light_tanks", "cans"],
+	"fortress": ["wire", "posts", "bunkers", "cans", "obstacles", "at_guns", "concrete", "lmg"],
+	"maneuver": ["cars", "haul", "lmg", "lifts", "light_tanks", "cans", "medics"],
+}
 const LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire"]
 const FORTRESS_LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire", "at_pillbox", "mg_garrison", "tank_traps", "tank_traps", "minefield", "trench", "mg_pillbox"]
+const BASES_PER_FACTORY: int = 7
 const PATIENCE_SEC: float = 9000.0 ## Seconds of quiet that lower the odds it asks for by 1.
 
 var faction: String
@@ -33,14 +41,37 @@ func step(dt: float, war: CountryWar) -> void:
 	var own: Array[Vector2i] = war.towns_of(faction)
 	if own.is_empty():
 		return
+	_plan_learning(war)
 	_plan_building(war, own)
 	_plan_orders(war, own)
 	_plan_claims(war, own)
 	_plan_army(war, own)
 
 
+func _plan_learning(war: CountryWar) -> void:
+	var tree: TechTree = war.tech[faction]
+	if not tree.queue.is_empty() or war.buildings(war.home_of(faction), "vehicle_garage").is_empty():
+		return # industry first
+	for step in LEARNS[doctrine] + TechTree.STEPS.keys():
+		if tree.want(step):
+			return
+
+
+## The next piece of the line it can already make, or "" when the line stands.
+func _next_work(war: CountryWar, coord: Vector2i) -> String:
+	var tally: Dictionary = {}
+	for def_id in FORTRESS_LINE if doctrine == "fortress" else LINE:
+		tally[def_id] = int(tally.get(def_id, 0)) + 1
+		if war.tech[faction].can_make(def_id) and war.buildings(coord, def_id, false).size() < tally[def_id]:
+			return def_id
+	return ""
+
+
 func _plan_building(war: CountryWar, own: Array[Vector2i]) -> void:
 	var centre: Vector2i = war.home_of(faction) if own.has(war.home_of(faction)) else own[0]
+	var factories: int = 0
+	for coord in own:
+		factories += war.buildings(coord, "factory", false).size()
 	for coord in own:
 		if war.buildings(coord, "", false).size() != war.buildings(coord).size():
 			continue # finish what is started
@@ -53,9 +84,15 @@ func _plan_building(war: CountryWar, own: Array[Vector2i]) -> void:
 			continue
 		var facing: Array[Dictionary] = enemy_next_to(war, coord)
 		if not facing.is_empty():
-			var line: Array = FORTRESS_LINE if doctrine == "fortress" else LINE
-			if war.works_in(coord) < line.size():
-				war.build(faction, coord, line[war.works_in(coord)], facing[0]["coord"])
+			var next: String = _next_work(war, coord)
+			if not next.is_empty():
+				war.build(faction, coord, next, facing[0]["coord"])
+				continue
+			if war.build(faction, coord, "field_hospital")["ok"]:
+				continue
+		elif factories * BASES_PER_FACTORY < own.size() and HexMath.distance(coord, centre) <= 2 and not war.buildings(coord, "refinery").is_empty():
+			if war.build(faction, coord, "factory")["ok"]:
+				factories += 1
 				continue
 		var fields: Array = war.world.get_region(coord)["resource_fields"]
 		if fields.any(func(f: Dictionary) -> bool: return f["type"] in ["salvage", "coal", "components"]):
@@ -71,10 +108,14 @@ func _plan_orders(war: CountryWar, own: Array[Vector2i]) -> void:
 			listed[o["item"]] = true
 		var sp: Stockpile = war.stock(coord)
 		if not war.buildings(coord, "factory").is_empty():
-			var kinds: Array = STORE.keys()
-			kinds.sort_custom(func(a: String, b: String) -> bool: return float(sp.get_crates(a)) / STORE[a] < float(sp.get_crates(b)) / STORE[b])
+			var aim: Dictionary = {}
+			for item in STORE:
+				if war.tech[faction].can_make(item):
+					aim[item] = float(int(STORE[item]) + war.asked_for(faction, item))
+			var kinds: Array = aim.keys()
+			kinds.sort_custom(func(a: String, b: String) -> bool: return float(sp.get_crates(a)) / aim[a] < float(sp.get_crates(b)) / aim[b])
 			for item in kinds:
-				if listed.size() >= 3 or sp.get_crates(item) >= int(STORE[item]):
+				if listed.size() >= 4 or sp.get_crates(item) >= int(aim[item]):
 					break
 				if not listed.has(item) and _has_parts(sp, item):
 					war.order(faction, coord, item, 1)
@@ -83,8 +124,25 @@ func _plan_orders(war: CountryWar, own: Array[Vector2i]) -> void:
 			if war.trucks_total(faction) < 2 + own.size():
 				if not listed.has("logi_truck"):
 					war.order(faction, coord, "logi_truck", 1)
-			elif sp.get_material("rmats") >= 200 and not listed.has("light_tank"):
-				war.order(faction, coord, "light_tank", 1)
+			else:
+				_plan_armour(war, coord, listed)
+
+
+## The heaviest tank it can make, and a howitzer for every two.
+func _plan_armour(war: CountryWar, coord: Vector2i, listed: Dictionary) -> void:
+	var guns: int = 0
+	var tanks: int = 0
+	for v in war.vehicles.vehicles_for_faction(faction):
+		guns += 1 if v["blueprint_id"] == "towed_howitzer" else 0
+		tanks += 1 if CountryWar.TANK_POWER.has(v["blueprint_id"]) else 0
+	var pick: String = ""
+	for id in ["towed_howitzer"] if guns * 2 <= tanks else ["medium_tank", "light_tank", "armored_car"]:
+		if pick.is_empty() and war.tech[faction].can_make(id):
+			pick = id
+	if pick.is_empty() or listed.has(pick):
+		return
+	if war.stock(coord).get_material("rmats") >= int(ItemCatalog.get_vehicle(pick)["craft_cost"]["rmats"]) + 60:
+		war.order(faction, coord, pick, 1)
 
 
 ## A factory cannot start something for which the special materials are missing altogether.

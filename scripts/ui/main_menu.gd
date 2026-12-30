@@ -202,7 +202,7 @@ func _settings() -> void:
 		UserSettings.apply()
 		name_it.call())
 	_gap(8.0)
-	for words in ["Left mouse: pick, or drag the land", "Right mouse: turn and tilt", "Wheel: closer and further", "W A S D: move    Q E: turn    H: home", "Space: pause    1 2 3: speed    F5: save"]:
+	for words in ["Left mouse: pick, or drag the land", "Right mouse: turn and tilt", "Wheel: closer and further", "W A S D: move    Q E: turn    H: home", "Space: pause    1 2 3: speed    T: technology    F5: save"]:
 		_page.add_child(WarWindow._text(words, 14, WarWindow.DIM))
 	_choice("Back", func() -> void: show_page("home"))
 
