@@ -11,6 +11,7 @@ var lost: Array[int] = [] ## Joints a blast has taken off him.
 var _going := Vector3.ZERO
 var _pinned: Array = [] ## [stain, joint, where it sits on it]
 var _told: int = 0
+var _thud: bool = false
 var _drawn: bool = false ## He has been seen on his feet, so there is a pose to fall from.
 
 func follow(m: Rifleman) -> void:
@@ -121,6 +122,13 @@ func _carry_stains() -> void:
 		if is_instance_valid(p[0]):
 			(p[0] as Decal).global_transform = Transform3D(turn * _turned[p[1]], joint_at(p[1])) * (p[2] as Transform3D)
 			(p[0] as Decal).visible = visible and not _shadow_only
+
+## True once, when his body meets the ground.
+func lands() -> bool:
+	var now := limp != null and limp.landed > 0.0
+	var just := now and not _thud
+	_thud = now
+	return just
 
 ## Joints lost since this was last asked.
 func newly_torn() -> Array[int]:

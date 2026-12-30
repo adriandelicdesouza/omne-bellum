@@ -187,6 +187,8 @@ func _draw_men(delta: float) -> void:
 			fx.views[m.id] = v
 		var view: FighterView = views[m.id]
 		view.update_pose(delta, true)
+		if view.lands():
+			sound.send("get_down", view.limp.at[Ragdoll.PELVIS], 0.7 / (1.0 + sound.ear.distance_to(m.pos) * 0.15), 0.85)
 		view.shadow_only(m == driver.man and not driver.third and m.fit())
 		if m == driver.man and not m.fit():
 			driver.falling = view.eyes()

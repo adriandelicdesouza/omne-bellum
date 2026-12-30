@@ -35,6 +35,17 @@ and timed runs. Squad publishes no numbers for sway, recoil or suppression, so o
 
 The computer's soldiers live by the same rules, and save some breath for the fight.
 
+## When men fall
+
+A man who dies or passes out goes limp: `ragdoll.gd` drops fifteen weights joined by sticks from the pose he was in, with his
+own speed and the push of what hit him, and he folds over walls and into trenches. This is picture only. Where he lies for
+bullets, bandages and pouches stays `Rifleman.pos`, so nobody is thrown further than a step or two. The player sees his own fall
+from his own head.
+
+`fight_gore.gd` draws the blood: spray where a bullet comes out, marks on whatever is behind, stains that move with the wound,
+drops behind a man who bleeds as he walks, and a pool that spreads under one who lies. A grenade right beside a man can take a
+limb off. Every kind has a fixed number of pieces, so a long fight does not get slower. The main menu's settings switch it off.
+
 ## Trenches
 
 In a battle from the country the trenches, sandbags and pillboxes stand where they were built there, turned so that

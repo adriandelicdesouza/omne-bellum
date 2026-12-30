@@ -21,7 +21,8 @@ const SPRAWL: Array = [[9, 11, 0.80, 0.035], [12, 14, 0.80, 0.035], [10, 1, 0.80
 const STEP: float = 1.0 / 60.0
 const ROUNDS: int = 6
 const FASTEST: float = 7.0 ## assumption: keeps a man thrown by a grenade within a step or two of where he stood
-const GRIP: float = 0.45 ## How much of its sliding a part loses in each step on the ground.
+const LEASH_M: float = 1.4 ## Past this he slows down as if the ground were rougher.
+const GRIP: float = 0.55 ## How much of its sliding a part loses in each step on the ground.
 const LONGEST_SEC: float = 8.0
 
 var at := PackedVector3Array()
@@ -34,6 +35,7 @@ var _ground: FightGround
 var _left_over: float = 0.0
 var _calm: int = 0
 var _bend: Array[Vector3] = [Vector3.BACK, Vector3.BACK, Vector3.FORWARD, Vector3.FORWARD] ## Which way each elbow and knee points.
+var _from := Vector3.ZERO
 var _gun_turn := Basis.IDENTITY
 var _gun_mid := Vector3.ZERO
 var _gun_down: bool = false
@@ -42,6 +44,7 @@ var _gun_down: bool = false
 func _init(ground: FightGround, joints: PackedVector3Array, size: float, gun: Transform3D, vel: Vector3) -> void:
 	_ground = ground
 	at = joints.duplicate()
+	_from = joints[PELVIS]
 	at.append(gun * Vector3(0.0, -0.01, 0.26))
 	at.append(gun * Vector3(0.0, 0.01, -0.42))
 	_gun_turn = gun.basis.orthonormalized()
@@ -87,8 +90,10 @@ func run(dt: float) -> void:
 func _step() -> void:
 	age += STEP
 	var moved := 0.0
+	var gone := Vector2(at[PELVIS].x - _from.x, at[PELVIS].z - _from.z).length()
+	var drag := 0.995 if gone < LEASH_M else 0.86
 	for i in range(at.size()):
-		var v := (at[i] - _was[i]) * 0.995
+		var v := (at[i] - _was[i]) * Vector3(drag, 0.995, drag)
 		v = v.limit_length(FASTEST * STEP)
 		moved = maxf(moved, v.length())
 		_was[i] = at[i]
@@ -114,7 +119,7 @@ func _step() -> void:
 	if _gun_down: # it falls over onto its side
 		var x := _gun_turn.x
 		var flat := Vector3.UP if x.y >= 0.0 else Vector3.DOWN
-		_gun_turn = _gun_turn.slerp(_frame_of(at[MUZZLE] - at[BUTT], flat), 0.14)
+		_gun_turn = _gun_turn.orthonormalized().slerp(_frame_of(at[MUZZLE] - at[BUTT], flat).orthonormalized(), 0.14)
 	_calm = _calm + 1 if moved < 0.0022 else 0
 	still = _calm > 25 or age > LONGEST_SEC
 

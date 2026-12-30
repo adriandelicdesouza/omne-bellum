@@ -14,6 +14,7 @@ func run(t: SceneTree) -> void:
 	_test_wounds(t)
 	_test_eyes(t)
 	_test_weapon_shapes(t)
+	_test_falls(t)
 	_test_fight_ends(t)
 	_test_handover(t)
 	_test_screen(t)
@@ -358,6 +359,50 @@ func _test_weapon_shapes(t: SceneTree) -> void:
 			t.check(not solid.intersect_ray((eye - Vector3(0.0, 0.0045, 0.0)) * 100.0, Vector3.FORWARD).is_empty(), "Shapes: and there is a post to aim with")
 
 
+## A body falls, comes to rest on the ground, stays in one piece and close by, wherever he stood.
+func _test_falls(t: SceneTree) -> void:
+	var f := Firefight.new({"seed": 5, "terrain": "hills", "works": 0.9, "attackers": "west", "west": _men(12, "w"), "east": _men(12, "e")})
+	var farthest := 0.0
+	var worst := 0.0
+	var under := 0.0
+	var slowest := 0.0
+	var i := 0
+	for m in f.men:
+		i += 1
+		if i % 2 == 0:
+			m.vel = m.ahead() * 4.0
+		m.want_stance = [1.0, 0.5, 0.0][i % 3]
+		m.stance = m.want_stance
+		var v := FighterView.new()
+		t.root.add_child(v)
+		v.follow(m)
+		v.ground = f.ground
+		v.update_pose(0.1, true)
+		m.shoved(m.body()[1], Vector3(2.0, 0.5, 1.0) if i % 4 else Vector3(3.0, 3.0, 2.0), i % 4 == 0)
+		m.dead = true
+		for _k in range(600):
+			v.update_pose(1.0 / 60.0, true)
+			if v.limp.still:
+				break
+		slowest = maxf(slowest, v.limp.age)
+		var hips := v.limp.at[Ragdoll.PELVIS]
+		farthest = maxf(farthest, Vector2(hips.x - m.pos.x, hips.z - m.pos.z).length())
+		for p in v.limp.at:
+			under = maxf(under, f.ground.height(p.x, p.z) - p.y)
+		for n in range(16): # the bones themselves
+			var s: Array = Ragdoll.STICKS[n]
+			worst = maxf(worst, absf(v.limp.at[s[0]].distance_to(v.limp.at[s[1]]) / v.limp._long[n] - 1.0))
+		if i == 1:
+			m.dead = false
+			v.update_pose(1.0 / 60.0, true)
+			t.check(v.limp == null, "Falling: a man who comes round gets up again")
+		v.free()
+	t.check(slowest <= Ragdoll.LONGEST_SEC + 0.1, "Falling: every body comes to rest (%.1f s at most)" % slowest)
+	t.check(farthest < 3.0, "Falling: near where he stood (%.1f m at most)" % farthest)
+	t.check(under < 0.06, "Falling: on the ground and not in it (%.2f m)" % under)
+	t.check(worst < 0.12, "Falling: in one piece (%.0f%% off)" % (worst * 100.0))
+
+
 func _test_fight_ends(t: SceneTree) -> void:
 	var f := Firefight.new({"seed": 9, "terrain": "plains", "works": 0.3, "attackers": "west", "west": _men(12, "w"), "east": _men(4, "e")})
 	var minds := FightMind.new(f, 9)
@@ -452,6 +497,15 @@ func _test_screen(t: SceneTree) -> void:
 	for i in range(4):
 		screen._process(1.0)
 	t.check(was.dead and screen._prompt.text.contains("[Space]"), "Soldier: when he dies the screen offers another man")
+	t.check(screen.views[was.id].limp != null, "Soldier: and his body falls")
+	var hurt: Rifleman = screen.fight.fit_men("west")[0]
+	hurt.pos = was.pos
+	for i in range(300):
+		hurt.shoved(hurt.body()[1], Vector3.FORWARD * 2.0, i % 2 == 0)
+		screen.fight.hit.emit(hurt, ["head", "torso", "arm", "leg"][i % 4], was.id)
+	hurt.wounds.append({"part": "leg", "bleed": 0.02, "dressed": false, "tied": false})
+	screen._process(1.0 / 60.0)
+	t.check(screen.gore._splats.all(func(d: Decal) -> bool: return d.visible) and screen.gore.get_child_count() == FightGore.SPLATS + FightGore.POOLS + FightGore.STAINS + 1, "Soldier: blood uses the same pieces again, however much is shed")
 	screen._become(screen.fight.take_over("east", was.pos))
 	t.check(screen.driver.man != was and screen.driver.man.fit() and screen.driver.man.player and not was.player, "Soldier: and you go on as him")
 	t.check(not t.root.get_node("WarDirector").is_processing(), "Soldier: the country waits meanwhile")
