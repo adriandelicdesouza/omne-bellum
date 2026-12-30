@@ -97,7 +97,9 @@ func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = false
 
-## A fight on its own, away from any campaign. Nobody is told how many men are on the other side.
+## A fight on its own, away from any campaign. `wish` holds what the player chose; the rest is left to
+## chance: {seed, side, attacking, kit, terrain, hour, works, wreck, men, enemy}. Nobody is told how many
+## men are on the other side unless he asked for that number.
 static func invent(wish: Dictionary) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -107,14 +109,27 @@ static func invent(wish: Dictionary) -> Dictionary:
 	var attacking: bool = wish.get("attacking", true)
 	var theirs := "east" if mine == "west" else "west"
 	var strong := rng.randi_range(16, 34)
+	var terrain := String(wish.get("terrain", ""))
+	if terrain.is_empty():
+		terrain = "plains" if wish.has("seed") else ["plains", "coast", "forest", "hills", "marsh", "pass"].pick_random()
 	var setup := {
-		"seed": rng.randi() & 0xffffff, "terrain": wish.get("terrain", ["plains", "coast", "forest", "hills", "marsh", "pass"].pick_random() if not wish.has("seed") else "plains"),
+		"seed": rng.randi() & 0xffffff, "terrain": terrain, "hour": wish.get("hour", ""),
 		"works": rng.randf_range(0.15, 0.9), "wreck": maxf(0.0, rng.randf_range(-0.5, 0.7)),
 		"attackers": mine if attacking else theirs, "side": mine, "kit": wish.get("kit", "rifleman")
 	}
 	var weak := roundi(strong * rng.randf_range(0.45, 0.95)) # assumption: whoever attacks has usually gathered more men
 	setup[setup["attackers"]] = range(strong).map(func(i: int) -> String: return "a%d" % i)
 	setup["east" if setup["attackers"] == "west" else "west"] = range(weak).map(func(i: int) -> String: return "d%d" % i)
+	for chosen in ["works", "wreck"]:
+		if float(wish.get(chosen, -1.0)) >= 0.0:
+			setup[chosen] = float(wish[chosen])
+	for who in [["men", mine], ["enemy", theirs]]:
+		var many := int(wish.get(who[0], 0))
+		if many > 0:
+			var tag := "a" if who[1] == setup["attackers"] else "d"
+			setup[who[1]] = range(many).map(func(i: int) -> String: return "%s%d" % [tag, i])
+	setup["wish"] = wish.duplicate()
+	setup["wish"].erase("seed") # the next one is somewhere else
 	return setup
 
 func begin(setup: Dictionary) -> void:
@@ -465,7 +480,7 @@ func _result() -> void:
 	_page.add_child(_wrapped("You fired %d rounds, %d of them hit, and %d men fell to you.%s" % [tally["shots"], tally["hits"], tally["felled"], "" if tally["men"] == 1 else " You were %d different men." % tally["men"]]))
 	if not next.has("handover"):
 		_choice("Fight somewhere else", func() -> void:
-			next = invent({"side": side, "attacking": attacked, "kit": next.get("kit", "rifleman")})
+			next = invent(next.get("wish", {"side": side, "attacking": attacked, "kit": next.get("kit", "rifleman")}))
 			get_tree().reload_current_scene())
 	_choice("Back to the country" if next.has("handover") else "Main menu", _leave)
 

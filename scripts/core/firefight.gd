@@ -168,6 +168,8 @@ func take_over(side: String, near: Vector3, kit: String = "") -> Rifleman:
 	if best != null:
 		for m in men:
 			m.player = false
+		if not kit.is_empty() and best.kit != kit:
+			best.equip(kit) # too few men for one of them to have had the job: he takes it
 		best.player = true
 		best.digging = false
 		best.trigger = false

@@ -5,7 +5,10 @@ The third of the three levels: country, sector, soldier. One fight is played man
 
 ## Where it starts
 
-- **Main menu, "Fight as a soldier".** Pick attack or defence, a side and a job. The place and the numbers are made up and not told in advance.
+- **Main menu, "Fight as a soldier".** Pick attack or defence, a side and a job, and if wanted the country, the time and
+  weather, how dug in and how damaged the village is, and how many men each side has. What is left at "Any" or "Not said" is
+  made up and not told in advance. "Fight somewhere else" after a fight keeps the choices. With fewer men than jobs, the player
+  still gets the job picked.
 - **A battle in the country.** The window of a base that is fighting has a button, "Fight as a soldier at ...". `FightHandover` takes every man at both bases into the fight, and writes the dead, the ammunition fired and the winner back. Leaving early keeps the losses, and the battle goes on without the player. The country waits meanwhile.
 
 ## Rules
