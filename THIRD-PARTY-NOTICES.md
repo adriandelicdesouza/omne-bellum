@@ -59,13 +59,13 @@ https://github.com/zuujis-cc0. Names are the uploaders'.
 
 | Recording | Author | Source | Used for |
 | --- | --- | --- | --- |
-| Free Firearm Sound Library | Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney | https://github.com/buddingmonkey/FreeFirearmsSFXLibrary | Shots, bullet cracks, blasts and guns, reloads, bolts and triggers |
+| Free Firearm Sound Library | Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney | https://github.com/buddingmonkey/FreeFirearmsSFXLibrary | Shots, bullet cracks, blasts and guns, reloads, bolts, triggers and weapon handling |
 | Fantozzi's Footsteps | qubodup | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | Steps on fields and roads |
 | 25 CC0 mud SFX | rubberduck | https://opengameart.org/content/25-cc0-mud-sfx | Steps in trenches, earth |
 | Footsteps Leather, Cloth, Armor | HaelDB | https://opengameart.org/content/footsteps-leather-cloth-armor | Clothes and kit |
 | Impact | qubodup | https://opengameart.org/content/impact | Hits, hammering |
 | 35 wooden cracks/hits/destructions | qubodup | https://opengameart.org/content/35-wooden-crackshitsdestructions | Hits on wood |
-| Metal impact sounds | BMacZero | https://opengameart.org/content/metal-impact-sounds | Hits on steel |
+| Metal impact sounds | BMacZero | https://opengameart.org/content/metal-impact-sounds | Hits on steel, empty cases |
 | Breaking Rock | themightyglider | https://opengameart.org/content/breaking-rock | Hits on stone |
 | Shovel Sound | themightyglider | https://opengameart.org/content/shovel-sound | Digging |
 | Various Paper Sound Effects | Luckius | https://opengameart.org/content/various-paper-sound-effects | Paper |

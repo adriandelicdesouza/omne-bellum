@@ -11,8 +11,9 @@ const HITS_HEARD_M: float = 70.0
 const FADE_DB_SEC: float = 420.0 ## How fast an echo makes way for the next.
 const GROUND: Array[String] = ["step_field", "step_road", "step_road", "step_mud"] ## By FightGround.mark.
 ## What a reload sounds like and when, as a share of its time. HeldWeapon shows the same moments.
-const RELOAD: Array = [["out", 0.13], ["in", 0.60], ["bolt", 0.76]]
-const HERE: Array[String] = ["cloth", "dig", "smoke", "crack", "grenade_impact", "hit_earth", "hit_stone", "hit_wood", "hit_body", "hit_steel", "step_field", "step_road", "step_mud"]
+const RELOAD: Array = [["out", 0.13], ["pouch", 0.34], ["in", 0.60], ["bolt", 0.76]]
+const FOLEY_DB: float = -14.0 ## assumption: clear in a quiet moment, gone under fire
+const HERE: Array[String] = ["cloth", "dig", "smoke", "weapon_up", "weapon_down", "weapon_rattle", "weapon_rest", "pouch", "get_down", "brass", "belt", "crack", "grenade_impact", "hit_earth", "hit_stone", "hit_wood", "hit_body", "hit_steel", "step_field", "step_road", "step_mud"]
 
 var fight: Firefight
 var ear := Vector3.ZERO
@@ -22,6 +23,8 @@ var _coming: Array[Dictionary] = []
 var _echo_of: Dictionary = {} ## id of a man -> the player his last echo is on
 var _making_way: Array[Node] = []
 var _look_up: float = 0.0
+var _was: Dictionary = {} ## What the player's man was doing a moment ago.
+var _rattled: float = 0.0
 
 func _open() -> void:
 	for kind in HERE:
@@ -30,7 +33,7 @@ func _open() -> void:
 		for part in ["own", "own_echo", "near", "near_echo", "far"]:
 			fetch("%s_%s" % [SmallArms.arm(id)["report"], part])
 	for set in ["rifle_west", "rifle_east", "pistol_west"]:
-		for part in ["out", "in", "bolt", "empty"]:
+		for part in ["out", "in", "bolt", "empty", "action"]:
 			fetch("%s_%s" % [set, part])
 	for set in ["rifle_west", "rifle_east"]:
 		fetch(set + "_switch")
@@ -44,11 +47,13 @@ func watch(p_fight: Firefight) -> void:
 	fight.did.connect(_on_did)
 
 func _process(delta: float) -> void:
-	deafened = maxf(0.0, deafened - delta * 0.18)
+	deafened = maxf(0.0, deafened - delta * 0.28)
 	_look_up -= delta
 	if _look_up <= 0.0 and fight != null:
 		_look_up = 0.25
 		indoors = not fight.ground.trace(ear, ear + Vector3.UP * 5.0).is_empty()
+	if fight != null:
+		_handle(fight.player(), delta)
 	for p in _making_way:
 		p.volume_db -= FADE_DB_SEC * delta
 		if p.volume_db < -60.0:
@@ -70,12 +75,12 @@ func send(kind: String, at: Vector3, loud: float, pitch: float = 1.0, late: floa
 	var far := ear.distance_to(at)
 	var hz := air_hz(far)
 	if far > 6.0 and fight != null and not fight.ground.trace(at, ear).is_empty():
-		hz *= 0.38
+		hz *= 0.5
 		loud *= 0.72
 	_coming.append({"kind": kind, "at": at, "gain": loud, "hz": hz, "pitch": pitch, "echo_of": echo_of, "wait": far / AudioAcoustics.SPEED_OF_SOUND_MPS if late < 0.0 else late})
 
 static func air_hz(far: float) -> float:
-	return clampf(18000.0 / (1.0 + far * 0.010), 700.0, 18000.0)
+	return clampf(22000.0 / (1.0 + far * 0.006), 1200.0, 22000.0)
 
 func _play_at(s: Dictionary) -> void:
 	if s.has("only_while"): # his own hands: nothing is heard of a reload he broke off
@@ -87,7 +92,7 @@ func _play_at(s: Dictionary) -> void:
 	var gain: float = s["gain"] * (1.0 - 0.6 * minf(1.0, deafened))
 	if gain < 0.004:
 		return
-	var v := _play_world(s["kind"], s["at"], gain, float(s["hz"]) * (1.0 - 0.85 * minf(1.0, deafened)), s["pitch"])
+	var v := _play_world(s["kind"], s["at"], gain, float(s["hz"]) * (1.0 - 0.7 * minf(1.0, deafened)), s["pitch"])
 	if int(s.get("echo_of", -1)) >= 0 and v != null:
 		_new_echo(s["echo_of"], v)
 
@@ -116,7 +121,7 @@ func play_local(kind: String, volume_db: float = -8.0, pitch: float = 1.0, bus: 
 	return p
 
 func _here() -> StringName:
-	return &"Room" if indoors else (&"Air2" if deafened > 0.55 else &"Master")
+	return &"Room" if indoors else (&"Air1" if deafened > 0.55 else &"Master")
 
 func _on_shot(who: Rifleman, from: Vector3, _dir: Vector3) -> void:
 	var set: String = who.arm()["report"]
@@ -126,6 +131,9 @@ func _on_shot(who: Rifleman, from: Vector3, _dir: Vector3) -> void:
 		var echo := play_local(set + "_own_echo", 0.0 if not indoors else -9.0, pitch)
 		if echo != null:
 			_new_echo(who.id, echo)
+		play_local(parts_of(who) + "_action", -7.0, pitch, _here())
+		if fight.ground.mark(who.pos.x, who.pos.z) in [1, 2]: # only a hard floor rings
+			_coming.append({"kind": "brass", "at": who.pos + Vector3(randf_range(0.4, 1.2), 0.0, 0.0).rotated(Vector3.UP, who.yaw), "gain": 0.09, "hz": 20000.0, "pitch": randf_range(0.92, 1.08), "wait": randf_range(0.45, 0.62)})
 		return
 	var far := ear.distance_to(from)
 	var loud := others_gain(far)
@@ -171,8 +179,33 @@ func _reload(who: Rifleman) -> void:
 		if step[0] == "bolt" and who.gun()["chamber"]:
 			continue
 		var far := ear.distance_to(who.pos)
-		_coming.append({"kind": "%s_%s" % [parts_of(who), step[0]], "at": who.eye(), "gain": 0.4 / (1.0 + far * 0.25), "db": -5.0, "hz": air_hz(far), "pitch": who.arm()["sound"],
+		var kind: String = "%s_%s" % [parts_of(who), step[0]]
+		if step[0] == "pouch":
+			kind = "belt" if who.arm()["kind"] == "machine_gun" else "pouch"
+		_coming.append({"kind": kind, "at": who.eye(), "gain": 0.4 / (1.0 + far * 0.25), "db": -5.0, "hz": air_hz(far), "pitch": who.arm()["sound"],
 			"wait": total * float(step[1]), "who": who, "only_while": who.action})
+
+## The weapon in the player's own hands: brought up, let down, turned, set on something, carried at a run.
+func _handle(m: Rifleman, delta: float) -> void:
+	if m == null or not m.fit():
+		_was = {}
+		return
+	var now := {"id": m.id, "up": m.aim > (0.6 if _was.get("up", false) else 0.05), "rested": m.rested, "low": roundi(m.stance * 2.0), "hasty": m.hasty(), "yaw": m.yaw}
+	_rattled -= delta
+	if _was.get("id", -1) == m.id:
+		if now["up"] != _was["up"]:
+			play_local("weapon_up" if now["up"] else "weapon_down", FOLEY_DB, 1.0, _here())
+		if now["rested"] and not _was["rested"]:
+			play_local("weapon_rest", FOLEY_DB + 1.0, 1.0, _here())
+		if now["low"] != _was["low"]:
+			play_local("get_down", FOLEY_DB + (2.0 if int(now["low"]) == 0 else -2.0), 1.0, _here())
+		if now["hasty"] and not _was["hasty"]:
+			play_local("weapon_down", FOLEY_DB + 2.0, 1.1, _here())
+		# assumption: a turn of 200 degrees a second shakes it
+		if _rattled <= 0.0 and delta > 0.0 and absf(wrapf(m.yaw - float(_was["yaw"]), -PI, PI)) / delta > deg_to_rad(200.0):
+			_rattled = 0.45
+			play_local("weapon_rattle", FOLEY_DB - 5.0, 1.0, _here())
+	_was = now
 
 func _step_on(p: Vector3) -> String:
 	return GROUND[clampi(fight.ground.mark(p.x, p.z), 0, GROUND.size() - 1)]
@@ -187,10 +220,15 @@ func _on_did(who: Rifleman, event: Array) -> void:
 			"step":
 				var pace := clampf(float(event[1]) / 5.0, 0.0, 1.0)
 				play_local(_step_on(who.pos), lerpf(-27.0, -15.0, pace), 1.0, _here())
-				if pace > 0.75: # what he carries shifts about when he runs
-					play_local("cloth", -27.0, 1.2, _here())
+				# What he carries shifts about, more so when he runs
+				play_local("weapon_rattle", lerpf(-34.0, -20.0, pace), 1.0, _here())
+				if pace > 0.75:
+					play_local("cloth", -25.0, 1.2, _here())
 			"reload": _reload(who)
-			"draw", "climb", "care": play_local("cloth", -15.0, 1.0, _here())
+			"draw":
+				play_local("cloth", -15.0, 1.0, _here())
+				play_local("weapon_up", FOLEY_DB + 3.0, 0.95, _here())
+			"climb", "care": play_local("cloth", -15.0, 1.0, _here())
 			"throw": play_local("cloth", -15.0, 1.3, _here())
 			"click": play_local(parts_of(who) + "_switch", -16.0, 1.0, _here())
 			"empty": play_local(parts_of(who) + "_empty", -9.0, 1.0, _here())
