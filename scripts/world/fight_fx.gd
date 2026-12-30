@@ -23,6 +23,8 @@ func _ready() -> void:
 	_smoke_material = _puff_material(Color(1, 1, 1, 1), true)
 	_dirt_material = _puff_material(Color(1, 1, 1, 1), true)
 	_flash_material = _puff_material(Color(3.6, 2.4, 1.1, 1.0), false)
+	for m in [_smoke_material, _dirt_material, _flash_material]:
+		m.billboard_keep_scale = true # or every puff would be a metre wide, whatever size it is given
 	_pool("flash", 14, _flash_material, 3, 0.055, Color(1, 1, 1, 1), Color(1, 0.7, 0.3, 0.7), Vector2(1.0, 6.0), 14.0, Vector2(0.10, 0.30), 1.3, 0.0, 0.0, 0.01)
 	_pool("haze", 14, _smoke_material, 4, 0.9, Color(0.62, 0.61, 0.58, 0.16), Color(0.65, 0.64, 0.62, 0.06), Vector2(0.8, 3.0), 16.0, Vector2(0.25, 0.7), 4.0, -0.25, 2.4, 0.03)
 	_pool("earth", 22, _dirt_material, 11, 0.7, Color(0.15, 0.115, 0.080, 0.95), Color(0.22, 0.18, 0.13, 0.45), Vector2(1.2, 5.6), 20.0, Vector2(0.08, 0.34), 2.0, 8.0, 1.0, 0.04)
@@ -30,6 +32,10 @@ func _ready() -> void:
 	_pool("chips", 14, _dirt_material, 7, 0.5, Color(0.27, 0.20, 0.13, 1.0), Color(0.30, 0.23, 0.15, 0.6), Vector2(1.5, 5.0), 40.0, Vector2(0.03, 0.10), 1.1, 9.0, 0.5, 0.02)
 	_pool("leaf", 8, _dirt_material, 6, 0.9, Color(0.16, 0.20, 0.07, 0.9), Color(0.20, 0.22, 0.09, 0.5), Vector2(0.4, 1.6), 70.0, Vector2(0.03, 0.09), 1.1, 3.0, 1.0, 0.15)
 	_pool("cloth", 8, _dirt_material, 5, 0.35, Color(0.17, 0.10, 0.08, 0.7), Color(0.18, 0.13, 0.10, 0.25), Vector2(0.4, 1.5), 50.0, Vector2(0.06, 0.18), 1.8, 3.0, 1.0, 0.04)
+	# Fine red fog that hangs for a moment, drops that fall, and what runs out of a bad wound
+	_pool("mist", 12, _smoke_material, 5, 0.34, Color(0.085, 0.006, 0.005, 0.50), Color(0.075, 0.007, 0.006, 0.10), Vector2(0.5, 2.6), 20.0, Vector2(0.14, 0.38), 2.4, 1.2, 5.0, 0.04)
+	_pool("drops", 16, _dirt_material, 16, 0.75, Color(0.085, 0.005, 0.004, 1.0), Color(0.075, 0.005, 0.004, 0.9), Vector2(0.8, 4.0), 24.0, Vector2(0.010, 0.040), 1.0, 9.8, 0.6, 0.04)
+	_pool("trickle", 8, _dirt_material, 7, 0.55, Color(0.085, 0.005, 0.004, 1.0), Color(0.075, 0.005, 0.004, 0.9), Vector2(0.5, 1.7), 14.0, Vector2(0.012, 0.035), 1.0, 9.8, 0.3, 0.015)
 	_holes = _many(_hole_mesh(), HOLES)
 	var streak := BoxMesh.new()
 	streak.size = Vector3(0.028, 0.028, 1.0)

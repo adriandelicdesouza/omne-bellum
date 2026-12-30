@@ -4,7 +4,7 @@ extends RefCounted
 ## in user://settings.cfg. Anything missing or out of range falls back to the default.
 
 const PATH: String = "user://settings.cfg"
-const DEFAULTS: Dictionary = {"volume": 0.8, "mouse": 1.0, "fullscreen": false, "shake": true, "invert": false, "fov": 74.0, "guide": true, "detail": 0.0}
+const DEFAULTS: Dictionary = {"volume": 0.8, "mouse": 1.0, "fullscreen": false, "shake": true, "blood": true, "invert": false, "fov": 74.0, "guide": true, "detail": 0.0}
 const STEPS: Dictionary = {"volume": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0], "mouse": [0.4, 0.7, 1.0, 1.4, 2.0], "fov": [60.0, 67.0, 74.0, 82.0, 90.0], "detail": [0.0, 1.0, 2.0, 3.0]} # detail: PictureDetail.Level
 
 static var values: Dictionary = DEFAULTS.duplicate()

@@ -25,6 +25,31 @@ the soldier's fingers closed.
 The small arms, the hands that hold them, the howitzer, tracked carrier, surveillance drone, uniforms, helmets and field kit are built
 by this project's own code.
 
+## Surface pictures
+
+The pictures in `assets/surfaces/` are from [Poly Haven](https://polyhaven.com) and are in the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Each is the 1K colour (`_d`) and surface-slope (`_n`)
+picture of one material, unchanged apart from the file name. The country view uses them for ground, walls and roofs.
+
+- [withered_grass](https://polyhaven.com/a/withered_grass)
+- [leafy_grass](https://polyhaven.com/a/leafy_grass)
+- [farm_soil](https://polyhaven.com/a/farm_soil)
+- [dirt_aerial_02](https://polyhaven.com/a/dirt_aerial_02)
+- [snow_02](https://polyhaven.com/a/snow_02)
+- [snow_03](https://polyhaven.com/a/snow_03)
+- [aerial_sand](https://polyhaven.com/a/aerial_sand)
+- [rock_face_03](https://polyhaven.com/a/rock_face_03)
+- [forest_leaves_03](https://polyhaven.com/a/forest_leaves_03)
+- [cracked_concrete_wall](https://polyhaven.com/a/cracked_concrete_wall)
+- [brick_wall_001](https://polyhaven.com/a/brick_wall_001)
+- [sandstone_blocks_05](https://polyhaven.com/a/sandstone_blocks_05)
+- [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02)
+- [corrugated_iron_03](https://polyhaven.com/a/corrugated_iron_03)
+- [roof_planks](https://polyhaven.com/a/roof_planks)
+- [concrete_wall_008](https://polyhaven.com/a/concrete_wall_008)
+- [tarred_gravel](https://polyhaven.com/a/tarred_gravel)
+- [worn_plaster_wall](https://polyhaven.com/a/worn_plaster_wall)
+
 ## Sounds
 
 These recordings were given to the public domain under
@@ -34,13 +59,13 @@ https://github.com/zuujis-cc0. Names are the uploaders'.
 
 | Recording | Author | Source | Used for |
 | --- | --- | --- | --- |
-| Free Firearm Sound Library | Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney | https://github.com/buddingmonkey/FreeFirearmsSFXLibrary | Shots, bullet cracks, blasts and guns, reloads, bolts and triggers |
+| Free Firearm Sound Library | Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney | https://github.com/buddingmonkey/FreeFirearmsSFXLibrary | Shots, bullet cracks, blasts and guns, reloads, bolts, triggers and weapon handling |
 | Fantozzi's Footsteps | qubodup | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | Steps on fields and roads |
 | 25 CC0 mud SFX | rubberduck | https://opengameart.org/content/25-cc0-mud-sfx | Steps in trenches, earth |
 | Footsteps Leather, Cloth, Armor | HaelDB | https://opengameart.org/content/footsteps-leather-cloth-armor | Clothes and kit |
 | Impact | qubodup | https://opengameart.org/content/impact | Hits, hammering |
 | 35 wooden cracks/hits/destructions | qubodup | https://opengameart.org/content/35-wooden-crackshitsdestructions | Hits on wood |
-| Metal impact sounds | BMacZero | https://opengameart.org/content/metal-impact-sounds | Hits on steel |
+| Metal impact sounds | BMacZero | https://opengameart.org/content/metal-impact-sounds | Hits on steel, empty cases |
 | Breaking Rock | themightyglider | https://opengameart.org/content/breaking-rock | Hits on stone |
 | Shovel Sound | themightyglider | https://opengameart.org/content/shovel-sound | Digging |
 | Various Paper Sound Effects | Luckius | https://opengameart.org/content/various-paper-sound-effects | Paper |

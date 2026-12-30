@@ -15,6 +15,7 @@ const ERROR_LEAST: float = 0.0034 ## and how good a frightened man's aim gets.
 const SETTLE_SEC: float = 1.3
 
 class Mind:
+	var spent: bool = false ## Out of breath: he does not run until he has some again.
 	var man: Rifleman
 	var facts: Dictionary = {}
 	var goal: String = "HoldSector"
@@ -265,6 +266,13 @@ func _carry_out(mind: Mind, step_name: String, threat: Vector3, goal_at: Vector3
 			m.pace = 0.8
 		_:
 			m.want_stance = _firing_stance(mind)
+	# He keeps some breath for the fight, unless he is being shot at
+	if m.stamina < 0.25:
+		mind.spent = true
+	elif m.stamina > 0.6:
+		mind.spent = false
+	if mind.spent and m.suppression < 0.3:
+		m.sprint = false
 	if going == Vector3.INF:
 		mind.spot = Vector3.INF
 		if contact and mind.target == null and not m.busy():
@@ -532,7 +540,7 @@ func _point(mind: Mind, dt: float) -> void:
 	var yaw := atan2(-to.x, -to.z)
 	var pitch := atan2(to.y, Vector2(to.x, to.z).length()) + lift
 	_turn(m, yaw + mind.error.x + wander.x, pitch + mind.error.y + wander.y - m.recoil.y * 0.5, dt, 1.0)
-	m.climb = Vector2.ZERO
+	m.pull_in(-m.ride) # he holds it down, as the player does with the mouse
 	if m.rounds_left() == 0:
 		m.reload()
 		return
