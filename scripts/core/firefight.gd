@@ -18,6 +18,12 @@ const HOLD_SEC: float = 25.0 ## The attackers must have the place to themselves 
 const PLACE_R: float = 34.0
 const NEAR_M: float = 7.5 ## A bullet that passes further off than this is nothing to him.
 const BREAK_OFF: float = 0.3 ## Same as CountryWar.BREAK_OFF_RATIO.
+const SPEED_SPREAD: float = 0.007 ## assumption: no two cartridges are quite alike, 6 or 7 m/s for a rifle
+const TUMBLING: float = 0.35 ## assumption: how well a bullet flying sideways keeps its speed, against one flying straight
+## Sine of the steepest angle at which a bullet still skips off: 8, 14 and 20 degrees. An assumption.
+const SKIPS: Dictionary = {"earth": 0.14, "stone": 0.24, "steel": 0.34}
+const DUST_M: float = 3.0 ## assumption: the dust a hand grenade throws up hides a man for a few seconds
+const DUST_SEC: float = 4.0
 
 var ground: FightGround
 var men: Array[Rifleman] = []
@@ -43,7 +49,7 @@ var _due: Dictionary = {}
 ## setup: {seed, terrain, works, wreck, attackers, west: [soldier ids], east: [...]}
 func _init(setup: Dictionary) -> void:
 	_rng.seed = int(setup.get("seed", 1))
-	ground = FightGround.new(int(setup.get("seed", 1)), setup.get("terrain", "plains"), float(setup.get("works", 0.4)), float(setup.get("wreck", 0.0)), setup.get("lines"))
+	ground = FightGround.new(int(setup.get("seed", 1)), setup.get("terrain", "plains"), float(setup.get("works", 0.4)), float(setup.get("wreck", 0.0)), setup.get("lines"), setup.get("hour", ""))
 	attackers = setup.get("attackers", "west")
 	defenders = "east" if attackers == "west" else "west"
 	at_once = int(setup.get("at_once", at_once))
@@ -201,7 +207,7 @@ func step(dt: float) -> void:
 func _loose(m: Rifleman, from: Vector3, dir: Vector3) -> void:
 	var id: String = m.gun()["id"]
 	fired[m.side] = int(fired[m.side]) + 1
-	bullets.append({"pos": from, "vel": dir * float(SmallArms.arm(id)["speed"]) + m.vel, "arm": id, "by": m.id, "side": m.side, "g7": float(SmallArms.cartridge(id)["g7"]), "start": from, "gone": 0.0, "near": {}, "through": {}, "n": fired[m.side]})
+	bullets.append({"pos": from, "vel": dir * float(SmallArms.arm(id)["speed"]) * _rng.randfn(1.0, SPEED_SPREAD) + m.vel, "arm": id, "by": m.id, "side": m.side, "g7": float(SmallArms.cartridge(id)["g7"]), "start": from, "gone": 0.0, "near": {}, "through": {}, "n": fired[m.side]})
 	shot.emit(m, from, dir)
 
 func _fly(dt: float) -> void:
@@ -209,7 +215,7 @@ func _fly(dt: float) -> void:
 	for b in bullets:
 		var time_left := dt
 		for _turn in range(5): # it may go through several things in one step
-			var next := SmallArms.fly(b["pos"], b["vel"], b["g7"], time_left)
+			var next := SmallArms.fly(b["pos"], b["vel"], b["g7"], time_left, ground.air.wind)
 			time_left = _advance(b, next[0], next[1], time_left)
 			if time_left <= 0.0:
 				break
@@ -280,15 +286,22 @@ func _wound(b: Dictionary, m: Rifleman, part: String) -> void:
 	struck.emit(b["pos"], -(b["vel"] as Vector3).normalized(), "body")
 	b["vel"] = (b["vel"] as Vector3).rotated(Vector3.UP, _rng.randfn(0.0, 0.10)) * (0.78 if part in ["arm", "leg"] else 0.5)
 	b["pos"] = (b["pos"] as Vector3) + (b["vel"] as Vector3).normalized() * 0.02
+	_tumble(b)
+
+## A bullet that has gone through something or skipped off it flies on sideways, and the air stops it soon.
+static func _tumble(b: Dictionary) -> void:
+	b["g7"] = minf(float(b["g7"]), float(SmallArms.cartridge(b["arm"])["g7"]) * TUMBLING)
 
 func _through(b: Dictionary, meets: Dictionary, v: Vector3, time_left: float) -> float:
 	var dir := v.normalized()
 	struck.emit(meets["pos"], meets["normal"], meets["mat"])
 	var square := absf(dir.dot(meets["normal"]))
 	var speed := v.length()
-	# A flat strike on earth or stone skips off
-	if square < 0.16 and meets["mat"] in ["earth", "stone"] and _rng.randf() < 0.5:
-		b["vel"] = (dir.bounce(meets["normal"]) + Vector3(_rng.randfn(0.0, 0.08), _rng.randf_range(0.0, 0.1), _rng.randfn(0.0, 0.08))).normalized() * speed * 0.45
+	# A flat strike skips off, the likelier the flatter it is, and loses the more the steeper it was
+	var steepest := float(SKIPS.get(meets["mat"], 0.0))
+	if square < steepest and _rng.randf() < 1.0 - square / steepest:
+		b["vel"] = (dir.bounce(meets["normal"]) + Vector3(_rng.randfn(0.0, 0.08), _rng.randf_range(0.0, 0.1), _rng.randfn(0.0, 0.08))).normalized() * speed * lerpf(0.8, 0.4, square / steepest)
+		_tumble(b)
 		b["pos"] = (meets["pos"] as Vector3) + (meets["normal"] as Vector3) * 0.03
 		return time_left
 	var after := SmallArms.after(b["arm"], speed, meets["mat"], meets["thick"])
@@ -299,6 +312,8 @@ func _through(b: Dictionary, meets: Dictionary, v: Vector3, time_left: float) ->
 	b["vel"] = (dir + Vector3(_rng.randfn(0.0, bent), _rng.randfn(0.0, bent), _rng.randfn(0.0, bent))).normalized() * after
 	b["pos"] = (meets["pos"] as Vector3) + dir * (float(meets["thick"]) + 0.02)
 	b["gone"] = float(b["gone"]) + float(meets["thick"])
+	if meets["mat"] != "leaf":
+		_tumble(b)
 	struck.emit(b["pos"], dir, meets["mat"])
 	return time_left
 
@@ -332,6 +347,7 @@ func _go_off(g: Dictionary) -> void:
 		burst.emit(at, "smoke")
 		return
 	burst.emit(at, "frag")
+	ground.add_smoke(at, DUST_M, DUST_SEC, 0.4, 2.6)
 	for m in men:
 		if m.dead:
 			continue

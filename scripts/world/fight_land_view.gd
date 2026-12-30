@@ -8,13 +8,15 @@ const FAR_M: Array[float] = [0.0, 5.0, 14.0, 30.0, 60.0, 110.0, 190.0, 320.0, 52
 const TILE_M: float = 10.0
 const TILES: int = 10
 const TUFTS: int = 900
-## Hours of the day a fight can have: [height of the sun, its colour, strength, horizon, zenith, cloud, mist]
+## How each hour of FightAir looks, in the same order: [colour of the sun, strength, horizon, zenith, cloud]
 const SKIES: Array = [
-	[0.24, Color(1.0, 0.80, 0.60), 1.65, Color(0.70, 0.63, 0.56), Color(0.33, 0.40, 0.50), 0.45, 0.0011],
-	[0.62, Color(1.0, 0.95, 0.86), 1.75, Color(0.62, 0.66, 0.69), Color(0.30, 0.39, 0.51), 0.50, 0.0006],
-	[0.46, Color(1.0, 0.91, 0.79), 1.55, Color(0.63, 0.65, 0.65), Color(0.34, 0.40, 0.48), 0.68, 0.0008],
-	[0.40, Color(0.92, 0.94, 1.0), 0.95, Color(0.56, 0.59, 0.61), Color(0.38, 0.42, 0.46), 0.98, 0.0016],
-	[0.19, Color(1.0, 0.72, 0.48), 1.65, Color(0.72, 0.61, 0.50), Color(0.31, 0.38, 0.49), 0.55, 0.0009]
+	[Color(1.0, 0.80, 0.60), 1.65, Color(0.70, 0.63, 0.56), Color(0.33, 0.40, 0.50), 0.45],
+	[Color(1.0, 0.95, 0.86), 1.75, Color(0.62, 0.66, 0.69), Color(0.30, 0.39, 0.51), 0.50],
+	[Color(1.0, 0.91, 0.79), 1.55, Color(0.63, 0.65, 0.65), Color(0.34, 0.40, 0.48), 0.68],
+	[Color(0.92, 0.94, 1.0), 0.95, Color(0.56, 0.59, 0.61), Color(0.38, 0.42, 0.46), 0.98],
+	[Color(1.0, 0.72, 0.48), 1.65, Color(0.72, 0.61, 0.50), Color(0.31, 0.38, 0.49), 0.55],
+	[Color(0.94, 0.94, 0.92), 0.45, Color(0.60, 0.61, 0.60), Color(0.50, 0.52, 0.53), 1.0],
+	[Color(1.0, 0.56, 0.36), 0.55, Color(0.38, 0.30, 0.29), Color(0.11, 0.14, 0.21), 0.60]
 ]
 
 var ground: FightGround
@@ -32,7 +34,7 @@ func build(p_ground: FightGround, seed_value: int) -> void:
 	_rng.seed = seed_value
 	_beyond.seed = seed_value & 0xffff
 	_beyond.frequency = 0.0032
-	_sky(SKIES[_rng.randi() % SKIES.size()])
+	_sky(SKIES[ground.air.hour])
 	var paint := ShaderMaterial.new()
 	paint.shader = load("res://shaders/fight_land.gdshader")
 	_grass_paint = ShaderMaterial.new()
@@ -41,6 +43,9 @@ func build(p_ground: FightGround, seed_value: int) -> void:
 		m.set_shader_parameter("fields_tex", _fields())
 		m.set_shader_parameter("marks_tex", _marks())
 		m.set_shader_parameter("noise_tex", MeshKit.noise())
+	var blows := ground.air.wind
+	_grass_paint.set_shader_parameter("wind", clampf(blows.length() / 6.0, 0.08, 1.2))
+	_grass_paint.set_shader_parameter("wind_way", Vector2(blows.x, blows.z).normalized() * 1.1)
 	_land(paint)
 	_country_beyond(paint)
 	_plants = VegetationView.new() # only for its leaves
@@ -49,6 +54,7 @@ func build(p_ground: FightGround, seed_value: int) -> void:
 	_plants.foliage_material.set_shader_parameter("leaf_tex", VegetationView._leaf_texture())
 	_plants.foliage_material.set_shader_parameter("part_m", 1.7)
 	_plants.foliage_material.set_shader_parameter("wetness", 0.25)
+	_plants.foliage_material.set_shader_parameter("wind", clampf(blows.length() / 6.0, 0.08, 1.2))
 	_hedges()
 	_trees()
 	_houses()
@@ -73,13 +79,12 @@ func _sky(s: Array) -> void:
 	var paint := ShaderMaterial.new()
 	paint.shader = load("res://shaders/sky.gdshader")
 	paint.set_shader_parameter("noise_tex", MeshKit.noise())
-	paint.set_shader_parameter("horizon_color", s[3])
-	paint.set_shader_parameter("zenith_color", s[4])
-	paint.set_shader_parameter("cloud_cover", s[5])
-	var turn := _rng.randf() * TAU
-	var toward := Vector3(cos(turn), 0.0, sin(turn)) * sqrt(1.0 - s[0] * s[0]) + Vector3(0.0, s[0], 0.0)
+	paint.set_shader_parameter("horizon_color", s[2])
+	paint.set_shader_parameter("zenith_color", s[3])
+	paint.set_shader_parameter("cloud_cover", s[4])
+	var toward := ground.air.toward_sun
 	paint.set_shader_parameter("sun_dir", toward)
-	paint.set_shader_parameter("glow_color", s[1])
+	paint.set_shader_parameter("glow_color", s[0])
 	var sky := Sky.new()
 	sky.sky_material = paint
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
@@ -96,16 +101,16 @@ func _sky(s: Array) -> void:
 	environment.glow_intensity = 0.4
 	environment.glow_bloom = 0.02
 	environment.fog_enabled = true
-	environment.fog_light_color = (s[3] as Color) * 0.95
-	environment.fog_density = s[6]
+	environment.fog_light_color = (s[2] as Color) * 0.95
+	environment.fog_density = ground.air.haze() # what the enemy's eyes are dimmed by
 	environment.fog_aerial_perspective = 0.5
 	environment.fog_sky_affect = 0.2
 	environment.adjustment_enabled = true
 	environment.adjustment_saturation = 0.94
 	environment.adjustment_contrast = 1.07
 	sun = DirectionalLight3D.new()
-	sun.light_color = s[1]
-	sun.light_energy = s[2]
+	sun.light_color = s[0]
+	sun.light_energy = s[1]
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.2
 	sun.directional_shadow_blend_splits = true

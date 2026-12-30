@@ -13,6 +13,7 @@ func run(t: SceneTree) -> void:
 	_test_pressed(t)
 	_test_wounds(t)
 	_test_eyes(t)
+	_test_air(t)
 	_test_weapon_shapes(t)
 	_test_falls(t)
 	_test_fight_ends(t)
@@ -328,6 +329,76 @@ func _test_eyes(t: SceneTree) -> void:
 	t.check(minds.mind_of(him).target == null, "Eyes: nobody sees behind his own back")
 	t.check(minds.describe(him).contains("Goal: ") and minds.describe(him).contains("Blocked: "), "Eyes: what he is about can be read in the inspector (D19)")
 
+
+## How well a man makes out his enemy decides how well he aims (D12), and the air carries his bullets.
+func _test_air(t: SceneTree) -> void:
+	var noon := FightAir.new(1, "noon")
+	var from := Vector3(0, 1.6, 0)
+	var at := Vector3(0, 1.2, -100)
+	var plain := FightAir.made_out(noon.contrast(from, at, 1.0), 1.75, 100.0)
+	t.check(plain > 0.85, "Air: a standing man at 100 m by day is made out well (%.2f)" % plain)
+	for hour in ["fog", "dusk"]:
+		var dim := FightAir.made_out(FightAir.new(1, hour).contrast(from, at, 1.0), 1.75, 100.0)
+		t.check(dim < plain * 0.65, "Air: and much worse in %s (%.2f)" % [hour, dim])
+	t.check(FightAir.made_out(noon.contrast(from, at, 0.4), 1.75, 100.0) < plain * 0.5, "Air: worse through leaves or smoke")
+	t.check(FightAir.made_out(noon.contrast(from, at, 1.0), 0.25, 100.0) < plain * 0.6, "Air: worse when only his head shows")
+	t.check(FightAir.made_out(noon.contrast(from, at * 3.0, 1.0), 1.75, 300.0) < plain, "Air: and worse further off")
+	t.check(FightAir.made_out(0.9, 0.4, 300.0, 6.0) > FightAir.made_out(0.9, 0.4, 300.0) * 2.0, "Air: a scope helps")
+	var low := FightAir.new(1, "evening")
+	var toward := from + Vector3(low.toward_sun.x, 0.0, low.toward_sun.z).normalized() * 100.0
+	t.check(low.contrast(from, toward, 1.0) < low.contrast(toward, from, 1.0) * 0.8, "Air: a low sun behind a man hides him")
+	var same := FightAir.new(77)
+	t.check(same.hour == FightAir.new(77).hour and same.wind == FightAir.new(77).wind, "Air: a fight's weather follows from its seed")
+	var spread := {"noon": _aim_error("noon", 0.0), "fog": _aim_error("fog", 0.0), "pressed": _aim_error("noon", 0.8)}
+	t.check(spread["fog"] > spread["noon"] * 1.4, "Air: the enemy aims worse in fog (%.2f m off against %.2f m at 90 m)" % [spread["fog"], spread["noon"]])
+	t.check(spread["pressed"] > spread["noon"] * 1.4, "Air: and worse under fire (%.2f m)" % spread["pressed"])
+	# US Army FM 3-22.9, chapter 5: about 15 inches (0.38 m) at 300 m in a side wind of 10 mph, for the lighter M193
+	var off := SmallArms.off_by_wind("rifle_west", 300.0) * 4.47
+	t.check(off > 0.25 and off < 0.40, "Wind: 10 mph from the side takes a 5.56 mm bullet %.2f m off at 300 m" % off)
+	var p := Vector3.ZERO
+	var v := Vector3(0, 0, -948)
+	while p.z > -300.0:
+		var next := SmallArms.fly(p, v, 0.151, 0.004, Vector3(4.47, 0, 0))
+		p = next[0]
+		v = next[1]
+	t.check(absf(p.x - off) < 0.03, "Wind: and a bullet in flight goes off by as much (%.2f m)" % p.x)
+	var b := {"g7": 0.151, "arm": "rifle_west"}
+	Firefight._tumble(b)
+	Firefight._tumble(b)
+	t.check(is_equal_approx(b["g7"], 0.151 * Firefight.TUMBLING), "Bullets: one that has gone through something tumbles and slows sooner")
+	var f := _bare(1, 1)
+	f.ground.air.wind = Vector3(4, 0, 0)
+	f.ground.add_smoke(Vector3.ZERO, 7.0, 55.0)
+	for i in range(600):
+		f.ground.step(0.02)
+	var x: float = f.ground.smokes[0]["pos"].x
+	t.check(x > 2.0 and x < 6.0, "Wind: smoke leans downwind of its grenade (%.1f m)" % x)
+
+## Mean distance in metres between where a man points his weapon and his target 90 m off, once he has settled.
+func _aim_error(hour: String, pressed: float) -> float:
+	var sum := 0.0
+	var n := 0
+	for run in range(4):
+		var f := _bare(1, 1)
+		f.ground.air = FightAir.new(run, hour)
+		f.ground.air.wind = Vector3.ZERO
+		var minds := FightMind.new(f, run + 1)
+		var him := f.men[0]
+		var foe := f.men[1]
+		him.pos = Vector3.ZERO
+		foe.pos = Vector3(0, 0, -90)
+		him.yaw = 0.0
+		var mind := minds.mind_of(him)
+		mind.eye_for_range = 0.0
+		mind.target = foe
+		for i in range(720):
+			him.suppression = pressed
+			minds._point(mind, 1.0 / 60.0)
+			if i > 240:
+				var to := foe.body()[1].lerp(foe.body()[2], 0.35) - him.eye()
+				sum += absf(wrapf(him.yaw - atan2(-to.x, -to.z), -PI, PI)) * 90.0
+				n += 1
+	return sum / n
 
 ## Lengths in metres of the well-known weapons of the 1980s these follow, from general knowledge.
 const LONG: Dictionary = {

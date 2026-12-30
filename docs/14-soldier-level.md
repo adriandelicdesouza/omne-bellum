@@ -13,6 +13,7 @@ The third of the three levels: country, sector, soldier. One fight is played man
 | Part | File | What it does |
 |---|---|---|
 | Weapons | `schemas/small_arms/arms.json`, `small_arms.gd` | Bullets slow down and fall (G7 drag), sights are set to a distance, materials stop a bullet or let it through. Sources are listed in the file; what has none is marked there as an assumption. |
+| The air | `fight_air.gd` | Hour, haze, light, sun and wind, from the fight's seed. The picture, the eyes, the bullets and the smoke all read it. |
 | Ground | `fight_ground.gd` | 360 by 360 m of fields, hedgerows, houses and trenches, the same every time for the same place. |
 | A man | `rifleman.gd` | Any height between standing and lying, weapon sway and recoil, separate magazines, wounds, blood, pain and fear. |
 | The fight | `firefight.gd` | Steps 60 times a second, separately from the picture, until one side holds the village or gives up. |
@@ -34,6 +35,29 @@ and timed runs. Squad publishes no numbers for sway, recoil or suppression, so o
 - **Suppression.** Every near miss presses him, by the kind of weapon (`press` in `arms.json`). The deeper it goes, the longer it takes to fade. He flinches, sways more, and the distance goes soft while what is near stays clear. His own side's bullets do not press him, but their explosions do.
 
 The computer's soldiers live by the same rules, and save some breath for the fight.
+
+## What a man makes out
+
+The enemy aims as well as he sees (D12). `FightAir.contrast` takes what leaves, smoke and dust let through, then dims it by
+the haze (Koschmieder's law, with the same density the picture's fog is drawn with), by poor light and by a low sun behind the
+target. `FightAir.made_out` adds distance: how large he looks, how much of him shows, and what a scope enlarges. Near misses
+halve it at worst. The poorer the result, the further beside his target a man aims, the longer he takes to settle, the worse he
+judges distance and lead, and the longer he waits between shots. F3 shows it as "makes out". How much each of these counts is an
+assumption, tuned by play.
+
+`Rifleman.nerves()` is the one place where suppression and pain turn into bad aim. Stress will be added there.
+
+## How bullets fly
+
+- Air slows them by the G7 drag curve, and gravity pulls them down. Sights are set to a distance.
+- Wind carries them off by the time they lose to the air. A 5.56 mm bullet goes 0.30 m off at 300 m in 10 mph from the side; US
+  Army FM 3-22.9 gives 15 inches (0.38 m) for the older, lighter M193. Grass and smoke show the wind. It makes no sound.
+- Every cartridge is a little faster or slower than the last, and every weapon has its own spread.
+- Materials let a bullet through, slower and bent, or stop it (US Army FM 3-06.11). Behind anything but leaves it tumbles and soon
+  runs out. A flat strike on earth, stone or steel skips off, the likelier the flatter it is.
+- Wounds follow the energy it has left. A bullet can go through one man into the next.
+
+Left out, because it is a few centimetres at these ranges: drift from the spin, the turning earth, temperature and height.
 
 ## When men fall
 

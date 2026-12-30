@@ -7,6 +7,7 @@ uniform sampler2D height_tex : filter_nearest, repeat_disable;
 uniform vec2 focus = vec2(0.0);
 uniform float patch_m = 90.0;
 uniform float wind = 0.4;
+uniform vec2 wind_way = vec2(1.0, 0.5); // the way it blows: a marksman reads it here
 
 varying vec3 tint;
 
@@ -35,7 +36,7 @@ void vertex() {
 	float tall = grown * (0.50 + 1.0 * mid) * keep;
 	vec3 local = (VERTEX - root) * vec3(1.0, tall, 1.0) * (tall > 0.03 ? 1.0 : 0.0);
 	float t = TIME * (1.2 + wind) + p.x * 0.35 + p.y * 0.2;
-	local.xz += vec2(1.0, 0.5) * (sin(t) * 0.5 + 0.35) * wind * 0.30 * max(local.y, 0.0);
+	local.xz += wind_way * (sin(t) * 0.5 + 0.35) * wind * 0.30 * max(local.y, 0.0);
 	VERTEX = vec3(p.x, h - 0.02, p.y) + local;
 	NORMAL = vec3(0.0, 1.0, 0.0);
 	tint = paint * mix(0.62, 1.42, UV.y);
