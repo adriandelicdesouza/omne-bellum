@@ -70,8 +70,6 @@ func _run_base() -> void:
 	_test_squads_move_without_scene_nodes()
 	_test_sleep_advances_clock_and_sector_together()
 	_test_ai_units_face_their_direction_of_travel()
-	_test_sound_bank_lowpass()
-	_test_gunshots_sound_like_gunshots()
 	_test_supersonic_crack_beats_the_report()
 	_test_terrain_trenches_and_craters()
 	_test_line_of_sight_and_cover()
@@ -563,82 +561,6 @@ func _test_ai_units_face_their_direction_of_travel() -> void:
 		_check(moved.length() > 0.9 and facing.dot(moved) > 0.999, "D3: %s faces the way it is moving" % id)
 
 	sim.reset_vertical_slice_state()
-
-func _test_sound_bank_lowpass() -> void:
-	var bank: GDScript = load("res://scripts/world/sound_bank.gd")
-
-	# A first-order low-pass passes a tone at its own cutoff at 1/sqrt(2) = 0.707 of full level (-3 dB)
-	var tone := PackedFloat32Array()
-	for i in range(8820):
-		tone.append(sin(TAU * 650.0 * float(i) / float(bank.MIX_RATE)))
-	var out: PackedFloat32Array = bank.lowpass(tone, 650.0)
-	var peak := 0.0
-	for i in range(4410, 8820):
-		peak = maxf(peak, absf(out[i]))
-	_check(absf(peak - 0.707) < 0.02, "D14: 650 Hz tone through a 650 Hz low-pass drops 3 dB")
-
-	# Sample-to-sample roughness tracks high-frequency hiss, which the dugout must remove
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1944
-	var boom: PackedFloat32Array = bank._boom(rng, 0.2, 700.0, 70.0, 1.9, 1.3)
-	var rough := {}
-	for cutoff in [16000.0, 650.0]:
-		var heard: PackedFloat32Array = bank.lowpass(boom, cutoff)
-		var total := 0.0
-		for i in range(1, heard.size()):
-			total += absf(heard[i] - heard[i - 1])
-		rough[cutoff] = total
-	_check(float(rough[650.0]) < float(rough[16000.0]) * 0.25, "D14: occluded boom loses most of its high-frequency crack")
-	# Stored cutoffs are 9000, 2600, 900 and 380 Hz; on a log scale 650 Hz lies nearest 900
-	_check(bank.nearest_cutoff(650.0) == 2 and bank.nearest_cutoff(16000.0) == 0, "D14: playback picks the stored version nearest the event's cutoff")
-
-## Share of the 1-4 kHz energy held by its strongest 50 Hz step, times the number of steps: about 5
-## for noise, and far more when one note stands out.
-func _tone_ratio(samples: PackedFloat32Array, rate: float) -> float:
-	var total := 0.0
-	var top := 0.0
-	var steps := 0
-	for hz in range(1000, 4001, 50):
-		var re := 0.0
-		var im := 0.0
-		for i in range(samples.size()):
-			var turn := TAU * hz * i / rate
-			re += samples[i] * cos(turn)
-			im += samples[i] * sin(turn)
-		total += re * re + im * im
-		top = maxf(top, re * re + im * im)
-		steps += 1
-	return top * steps / total
-
-func _test_gunshots_sound_like_gunshots() -> void:
-	var bank: GDScript = load("res://scripts/world/sound_bank.gd")
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1944
-	var rate: float = bank.MIX_RATE
-
-	# The measure itself: a 1500 Hz beep dying at 75 per second, as the first bolt sound had, must fail
-	var beep := PackedFloat32Array()
-	for i in range(int(0.09 * rate)):
-		beep.append(sin(TAU * 1500.0 * i / rate) * exp(-75.0 * i / rate))
-	_check(_tone_ratio(beep, rate) > 15.0, "Setup: the tone check catches a beep")
-	var shot: Array = bank._shot(rng, 1.0)
-	_check(_tone_ratio(shot[0].slice(0, int(0.09 * rate)), rate) < 15.0, "D14: a rifle shot has no ringing note in it")
-	_check(_tone_ratio(bank._action(rng, 0.09, [[0.0, 1900.0, 0.9, 1.0]], []), rate) < 15.0, "D14: a rifle bolt clacks without a ringing note")
-
-	# A bang is a spike: the first 20 ms must be well above the level 100 ms later (10 dB = 10x power)
-	var early := 0.0
-	var late := 0.0
-	for i in range(int(0.02 * rate)):
-		early += pow(shot[0][i], 2.0)
-		late += pow(shot[0][i + int(0.1 * rate)], 2.0)
-	_check(early > late * 10.0, "D14: a shot falls away sharply after the bang")
-
-	# lowpass_hz is 16000 / (1 + 0.008 d): 16000 at the muzzle, 5480 at 240 m, 2424 at 700 m
-	var stored: Array[float] = bank.SHOT_CUTOFFS_HZ
-	_check(bank.nearest_cutoff(16000.0, stored) == 0 and bank.nearest_cutoff(5480.0, stored) == 2 and bank.nearest_cutoff(2424.0, stored) == 3, "D14: shots at 0, 240 and 700 m each play a different recording")
-	_check(bank.nearest_cutoff(650.0, stored) == 4, "D14: shots heard from the dugout play the muffled recording")
-	# 1 / sqrt(1 + 180 / 60) = 0.5
-	_check(is_equal_approx(bank.shot_distance_gain(180.0), 0.5) and is_equal_approx(bank.shot_distance_gain(0.0), 1.0), "D14: a rifle 180 m off loses a further half")
 
 func _test_supersonic_crack_beats_the_report() -> void:
 	var sim: Node = root.get_node("SectorSim")

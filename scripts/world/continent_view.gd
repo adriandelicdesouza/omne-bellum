@@ -4,6 +4,9 @@ extends Node3D
 ## bases, trucks, men and fighting of CountryWar standing on it. It draws records and decides nothing.
 ## The other side is drawn only as far as `viewer` has been told about it (D12).
 
+signal flashed(at: Vector3) ## a shot in a battle
+signal finished(at: Vector3) ## a building of the viewer's stands
+
 const HEX_R: float = 60.0 ## Size of a hexagon in this model, whatever it measures in the world.
 const SCALE: float = 0.24 ## Metres in a base to model units. Bases are drawn larger than the country round them.
 const VEHICLE_SCALE: float = 0.34
@@ -70,6 +73,14 @@ var _smoke: Dictionary = {} # battle key -> Node3D
 var _slow: float = 0.0
 var _flash: float = 0.0
 var _border_sig: String = ""
+
+
+func battle_places() -> Dictionary:
+	var out: Dictionary = {}
+	for key in _smoke:
+		if war.battles.has(key):
+			out[key] = _smoke[key].position
+	return out
 
 
 func build(p_war: CountryWar, p_viewer: String) -> void:
@@ -885,6 +896,8 @@ func _sync_buildings() -> void:
 			if _base_nodes.has(s["id"]) and _base_nodes[s["id"]][0] == sig:
 				continue
 			if _base_nodes.has(s["id"]):
+				if s["state"] == "built" and not String(_base_nodes[s["id"]][0]).begins_with("built"):
+					finished.emit(structure_pos(s))
 				_base_nodes[s["id"]][1].queue_free()
 			else:
 				_grass.trample(structure_pos(s))
@@ -1361,6 +1374,7 @@ func _show_flash(root: Node3D) -> void:
 	var across := Vector3(-dir.z, 0.0, dir.x)
 	var spot: Vector3 = root.position + across * randf_range(-8.0, 8.0) + dir * randf_range(-3.0, 3.0)
 	spot.y = ground(spot.x, spot.z)
+	flashed.emit(spot)
 	for child in root.get_children():
 		if child is OmniLight3D:
 			child.position = spot - root.position + Vector3.UP
