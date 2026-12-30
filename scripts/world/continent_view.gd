@@ -43,7 +43,7 @@ var _paths: Dictionary = {} # id -> PackedVector3Array
 var _men: Array[MultiMeshInstance3D] = [] ## One for each pose.
 var _land: Array[MeshInstance3D] = []
 var _plants: Array[MultiMeshInstance3D] = []
-var _houses: Dictionary = {} # coord -> [node, places, how much of it is shot down]
+var _houses: Dictionary = {} # coord -> [node, places, how much of it is shot down, houses pulled down for what was built, how much was built]
 var _pits: Dictionary = {} # coord -> places of its resource fields
 var _shade: Array[Vector3] = [] # x, z and size of what darkens the ground around it
 var _churned: Array[Vector3] = [] # the same for bare earth
@@ -518,30 +518,48 @@ func _build_villages() -> void:
 		var node: MeshInstance3D = PaintKit.stand(_town_mesh(coord, placed, 0.0))
 		node.position = c
 		add_child(node)
-		_houses[coord] = [node, placed, 0]
+		_houses[coord] = [node, placed, 0, {}, 0]
 		for o in placed:
 			_shade.append(Vector3(o[0].x, o[0].z, 2.6 if o[2] < 0.0 else 1.5))
 			_churned.append(Vector3(o[0].x, o[0].z, 2.0))
 		_churned.append(Vector3(c.x, c.z, 15.0))
 
 
-## wreck: how many of the houses are shot down, 0 to 1.
-func _town_mesh(coord: Vector2i, placed: Array[Array], wreck: float) -> ArrayMesh:
+## wreck: how many of the houses are shot down, 0 to 1. gone: numbers of the houses that had to make way.
+func _town_mesh(coord: Vector2i, placed: Array[Array], wreck: float, gone: Dictionary = {}) -> ArrayMesh:
 	var k := PaintKit.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(coord)
 	var c: Vector3 = centre_of(coord)
-	for o in placed:
+	for i in range(placed.size()):
+		var o: Array = placed[i]
 		var p: Vector3 = o[0] - c
 		k.at(p.x, p.y - 0.03, p.z, o[1], SCALE)
 		if o[2] < 0.0:
-			CountryModels.church(k)
+			if not gone.has(i):
+				CountryModels.church(k)
 			continue
 		var own := RandomNumberGenerator.new()
 		own.seed = rng.randi()
 		var size := Vector3(rng.randf_range(5.6, 7.8), rng.randf_range(4.2, 5.2), 5.3 if rng.randf() < 0.45 else 2.9)
-		CountryModels.house(k, size.x, size.y, size.z, own, o[2] < wreck * 0.85)
+		if not gone.has(i):
+			CountryModels.house(k, size.x, size.y, size.z, own, o[2] < wreck * 0.85)
 	return k.mesh()
+
+
+## Houses that stand where the army has built.
+func _in_the_way(coord: Vector2i) -> Dictionary:
+	var out: Dictionary = {}
+	var c: Vector3 = centre_of(coord)
+	for s in war.buildings(coord, "", false):
+		var a := Vector2(s["pos"].x, s["pos"].z)
+		var b: Vector2 = Vector2(s["end_pos"].x, s["end_pos"].z) if s["end_pos"] != Vector3.ZERO else a
+		for i in range(_houses[coord][1].size()):
+			var o: Array = _houses[coord][1][i]
+			var p: Vector2 = Vector2(o[0].x - c.x, o[0].z - c.z) / SCALE
+			if p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b)) < (9.0 if o[2] < 0.0 else 6.0):
+				out[i] = true
+	return out
 
 
 ## The scars of a town show on its houses.
@@ -549,9 +567,17 @@ func _sync_wrecks() -> void:
 	for coord in _houses:
 		var kept: Array = _houses[coord]
 		var now: int = int(float(war.town(coord).get("wreck", 0.0)) * 6.0) if war.town(coord).get("faction", "") == viewer or _known_nodes.has(coord) else kept[2]
+		var built: int = war.buildings(coord, "", false).size() if war.town(coord).get("faction", "") == viewer else kept[4]
+		if built != kept[4]:
+			kept[4] = built
+			var gone: Dictionary = _in_the_way(coord)
+			gone.merge(kept[3])
+			if gone.size() != kept[3].size():
+				kept[3] = gone
+				(kept[0] as MeshInstance3D).mesh = _town_mesh(coord, kept[1], kept[2] / 6.0, gone)
 		if now != kept[2]:
 			kept[2] = now
-			(kept[0] as MeshInstance3D).mesh = _town_mesh(coord, kept[1], now / 6.0)
+			(kept[0] as MeshInstance3D).mesh = _town_mesh(coord, kept[1], now / 6.0, kept[3])
 			var c: Vector3 = centre_of(coord)
 			for _i in range(now * 6):
 				var a: float = randf() * TAU
@@ -945,6 +971,29 @@ func _sync_known() -> void:
 			_known_nodes.erase(coord)
 
 
+## Where men stand in the trenches of a base: the front first, and all along it before anyone doubles up.
+func _trench_spots(coord: Vector2i) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var c: Vector2 = HexMath.to_world_2d(coord, HEX_R)
+	var pieces: Array[Dictionary] = war.buildings(coord, "trench")
+	var middle: Callable = func(s: Dictionary) -> float:
+		var e: Array[Vector2] = CountryTrenches.ends(s)
+		return ((e[0] + e[1]) * 0.5).length()
+	pieces.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return middle.call(a) > middle.call(b))
+	for start in [1.5, 3.0]:
+		for s in pieces:
+			if not CountryTrenches.is_open(s):
+				continue
+			var e: Array[Vector2] = CountryTrenches.ends(s)
+			var far: float = e[0].distance_to(e[1])
+			var m: float = start
+			while m < far:
+				var q: Vector2 = e[0].lerp(e[1], m / far)
+				out.append(_on_ground(c, Vector3(q.x, 0.0, q.y)))
+				m += 3.0
+	return out
+
+
 func _sync_men() -> void:
 	var at: Array[Array] = [[], [], []]
 	var tint: Array[Array] = [[], [], []]
@@ -959,7 +1008,14 @@ func _sync_men() -> void:
 			continue
 		var toward: float = _facing(coord, side)
 		var c: Vector3 = centre_of(coord)
-		for i in range(figures):
+		var dug: Array[Vector3] = []
+		if side == 0:
+			dug = _trench_spots(coord)
+		for i in range(mini(figures, dug.size())):
+			var way: float = atan2(dug[i].x - c.x, dug[i].z - c.z)
+			at[i % 2].append(Transform3D(Basis(Vector3.UP, way + 0.3 * sin(i * 3.3)).scaled(Vector3.ONE * MAN_SCALE), dug[i]))
+			tint[i % 2].append(SIDE_COLORS[side])
+		for i in range(maxi(0, figures - dug.size())):
 			var a: float = toward + (float(i % 12) - 5.5) * 0.07 + 0.03 * sin(i * 5.1)
 			var far: float = 13.0 + 1.25 * float(i / 12) + 0.35 * sin(i * 2.7)
 			var p := Vector3(c.x + sin(a) * far, 0.0, c.z + cos(a) * far)

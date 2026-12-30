@@ -29,6 +29,7 @@ var _turn: float = 0.0
 var _tilt: float = 0.95 ## radians above the ground
 var _spin: bool = false
 var _placing: String = "" ## what the pointer is about to put down
+var _place_tip: String = "" ## what a trench in hand would be good for
 var _place_in: Vector2i
 var _place_yaw: float = 0.0
 var _line_from: Variant = null ## where a trench or wall begins
@@ -272,6 +273,8 @@ func _draw_overlay() -> void:
 	if not _placing.is_empty():
 		var tip: String = _place_why
 		if tip.is_empty():
+			tip = _place_tip
+		if tip.is_empty():
 			tip = ("Click where it ends" if _line_from != null else "Click where it starts") if BaseCatalog.is_linear(_placing) else "Click to place, R to turn"
 		_words(font, _overlay.get_local_mouse_position() + Vector2(0.0, 40.0), tip, 14, Color(0.93, 0.92, 0.87) if _place_why.is_empty() else Color(0.98, 0.62, 0.48))
 	var y: float = room.y - 22.0
@@ -383,6 +386,7 @@ func stop_placing() -> void:
 	_placing = ""
 	_line_from = null
 	_place_why = ""
+	_place_tip = ""
 	view.hide_ghost()
 
 
@@ -392,6 +396,8 @@ func _place_spot(at: Vector2) -> Array:
 	if p == Vector3.INF:
 		return []
 	var here: Vector3 = view.base_metres(p, _place_in)
+	if _placing == "trench":
+		here = CountryTrenches.snap(WarDirector.country.buildings(_place_in, "", false), here)
 	if not BaseCatalog.is_linear(_placing) or _line_from == null:
 		return [here, Vector3.ZERO, p]
 	var from: Vector3 = _line_from
@@ -408,12 +414,20 @@ func _move_ghost() -> void:
 		return
 	var check: Dictionary = _place_check(spot)
 	_place_why = "" if check["ok"] else check["reason"]
+	_place_tip = _trench_words(CountryTrenches.outlook(WarDirector.country, WarDirector.player_faction, _place_in, spot[0], spot[1])) if _placing == "trench" and _line_from != null and check["ok"] else ""
 	view.show_ghost(_placing, _place_in, spot[0], _yaw_at(spot[0]), spot[1], check["ok"])
+
+
+func _trench_words(o: Dictionary) -> String:
+	var words: String = "Room for %d men, %s" % [o["men"], "joined to the base" if o["joined"] else "not joined to the base yet"]
+	return words if o["along"].is_empty() else "%s. %s can fire straight along it" % [words, " and ".join(o["along"])]
 
 
 func _place_check(spot: Array) -> Dictionary:
 	if view.ground(spot[2].x, spot[2].z) < 0.3:
 		return {"ok": false, "reason": "That is water."}
+	if BaseCatalog.is_linear(_placing) and _line_from == null and Vector2(spot[0].x, spot[0].z).length() <= CountryWar.REACH_M:
+		return WarDirector.country.can_build(WarDirector.player_faction, _place_in, _placing) # a line may start on another one
 	return WarDirector.country.can_place(WarDirector.player_faction, _place_in, _placing, spot[0], _yaw_at(spot[0]), spot[1])
 
 

@@ -292,7 +292,7 @@ func garrison_level(coord: Vector2i) -> int:
 
 
 func guard_most(coord: Vector2i) -> float:
-	return GUARD_MAX * (1.0 + GUARD_TIER * float(base_tier(coord) - 1))
+	return GUARD_MAX * (1.0 + GUARD_TIER * float(base_tier(coord) - 1)) + float(int(towns.get(coord, {}).get("posts", 0)) * CountryTrenches.POST_GUARD)
 
 
 ## New bases under construction. Ruins being put up again do not count.
@@ -303,9 +303,10 @@ func new_sites(faction: String) -> int:
 	return n
 
 
-## What needs maintenance supplies: everything the army put up itself. Town halls and industry do not.
+## What needs maintenance supplies: everything the army put up itself. Town halls and industry do not, and a
+## trench that is only earth is kept up by digging.
 func upkept_in(coord: Vector2i) -> Array[Dictionary]:
-	return buildings(coord, "", false).filter(func(s: Dictionary) -> bool: return s["state"] != "blueprint" and (DEFENCE_WORTH.has(s["def_id"]) or s["def_id"] in ["fob", "watchtower"]))
+	return buildings(coord, "", false).filter(func(s: Dictionary) -> bool: return s["state"] != "blueprint" and not (CountryTrenches.is_trench(s) and int(s["tier"]) == 1) and (DEFENCE_WORTH.has(s["def_id"]) or s["def_id"] in ["fob", "watchtower"]))
 
 
 ## Hours until the first structure here starts to fall apart, or -1 when they are looked after.
@@ -367,6 +368,9 @@ func _worth(coord: Vector2i, table: Dictionary, from: Variant) -> float:
 	var toward := Vector2.ZERO
 	if from != null:
 		toward = (HexMath.to_world_2d(from, 1.0) - HexMath.to_world_2d(coord, 1.0)).normalized()
+	var trenches: Dictionary = {}
+	if table.has("trench"):
+		trenches = CountryTrenches.worths(_structures(coord), toward, float(men_in(coord, towns[coord]["faction"])) + float(towns[coord]["guard"]) if towns.has(coord) else 0.0)
 	for s in buildings(coord, "", false):
 		if s["state"] == "blueprint" or not table.has(s["def_id"]):
 			continue
@@ -378,7 +382,7 @@ func _worth(coord: Vector2i, table: Dictionary, from: Variant) -> float:
 			at = (at + end) * 0.5
 		if from != null and at.length() > 1.0:
 			worth *= 0.25 + 0.75 * maxf(0.0, at.normalized().dot(toward))
-		sum += worth
+		sum += worth * float(trenches.get(s["id"], 1.0))
 	return sum
 
 
@@ -782,7 +786,7 @@ func _tick_building(dt: float) -> void:
 				continue
 			busy = true
 			var have: Dictionary = sp.materials.duplicate()
-			var res: Dictionary = builder.work_structure(s["id"], work, have)
+			var res: Dictionary = builder.work_structure(s["id"], work / _digging(s), have)
 			for mat in res["consumed"]:
 				sp.take_material(mat, res["consumed"][mat])
 			if res["completed"]:
@@ -791,11 +795,16 @@ func _tick_building(dt: float) -> void:
 		t["mending"] = float(t.get("mending", 0.0)) + dt
 		if not busy and not hurt.is_empty() and not t.get("decaying", false) and float(t["mending"]) >= SWEEP_SEC:
 			var have: Dictionary = sp.materials.duplicate()
-			var res: Dictionary = builder.repair_structure(hurt["id"], work / dt * float(t["mending"]), have)
+			var res: Dictionary = builder.repair_structure(hurt["id"], work / dt * float(t["mending"]) / _digging(hurt), have)
 			for mat in res["consumed"]:
 				sp.take_material(mat, res["consumed"][mat])
 		if float(t["mending"]) >= SWEEP_SEC:
 			t["mending"] = 0.0
+
+
+## A trench takes as long as it is: the catalogue's work digs 8 m.
+func _digging(s: Dictionary) -> float:
+	return maxf(1.0, CountryTrenches.length(s) / 8.0) if CountryTrenches.is_trench(s) else 1.0
 
 
 func _on_built(coord: Vector2i, s: Dictionary) -> void:
@@ -929,6 +938,7 @@ func _tick_upkeep(faction: String) -> void:
 	for coord in towns_of(faction):
 		var t: Dictionary = towns[coord]
 		var here: Array[Dictionary] = upkept_in(coord)
+		t["posts"] = CountryTrenches.posts_joined(_structures(coord))
 		if here.is_empty():
 			t["bare_sec"] = 0.0
 			continue
@@ -1411,7 +1421,24 @@ func _shells_land(faction: String, to: Vector2i, shells: float) -> void:
 	towns[to]["wreck"] = minf(1.0, float(towns[to].get("wreck", 0.0)) + shells * WRECK_PER_SHELL)
 	var targets: Array[Dictionary] = buildings(to, "", false).filter(func(s: Dictionary) -> bool: return s["state"] != "blueprint" and DEFENCE_WORTH.has(s["def_id"]))
 	if not targets.is_empty():
-		builder.damage_structure(targets[_rng.randi_range(0, targets.size() - 1)]["id"], 60.0 * shells * (2.0 if knows(faction, "fuzes") else 1.0), 1.0)
+		var hit: Dictionary = targets[_rng.randi_range(0, targets.size() - 1)]
+		var blast: float = 60.0 * shells * (2.0 if knows(faction, "fuzes") else 1.0)
+		if not CountryTrenches.is_trench(hit):
+			builder.damage_structure(hit["id"], blast, 1.0)
+			return
+		_cave_in(to, hit, blast)
+		for s in CountryTrenches.in_line(_structures(to), hit):
+			_cave_in(to, s, blast * CountryTrenches.BLAST_ALONG)
+
+
+## Shells fill a trench in. Below a point it is cut, until the men there have dug it out again.
+func _cave_in(coord: Vector2i, s: Dictionary, blast: float) -> void:
+	var was_open: bool = CountryTrenches.is_open(s)
+	var left: float = float(s["hp"]) - float(s["max_hp"]) * CountryTrenches.CAVED_IN
+	if left > 0.0:
+		builder.damage_structure(s["id"], minf(blast, left / BaseBuilder.WET_CONCRETE_DAMAGE_MULT), 1.0)
+	if was_open and not CountryTrenches.is_open(s):
+		report.emit(towns[coord]["faction"], "Shells have cut a trench at %s." % _name(coord), "normal", coord)
 
 
 ## The defenders' artillery answers whoever attacks: garrisons by themselves, field howitzers while shells last.

@@ -15,8 +15,8 @@ const LEARNS: Dictionary = {
 	"fortress": ["wire", "posts", "bunkers", "cans", "braced", "obstacles", "at_guns", "concrete", "lmg", "casemates"],
 	"maneuver": ["cars", "haul", "lmg", "lifts", "light_tanks", "cans", "medics", "braced"],
 }
-const LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire"]
-const FORTRESS_LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire", "at_pillbox", "mg_garrison", "tank_traps", "tank_traps", "minefield", "trench", "mg_pillbox", "howitzer_garrison"]
+const LINE: Array[String] = ["mg_garrison", "rifle_garrison", "barbed_wire", "barbed_wire"]
+const FORTRESS_LINE: Array[String] = ["mg_garrison", "rifle_garrison", "barbed_wire", "barbed_wire", "at_pillbox", "mg_garrison", "tank_traps", "tank_traps", "minefield", "mg_pillbox", "howitzer_garrison"]
 const BASES_PER_FACTORY: int = 7
 const PATIENCE_SEC: float = 9000.0 ## Seconds of quiet that lower the odds it asks for by 1.
 
@@ -57,6 +57,17 @@ func _plan_learning(war: CountryWar) -> void:
 			return
 
 
+## Marks out the next piece of a joined trench line towards an enemy, if one is missing.
+func _dig(war: CountryWar, coord: Vector2i, toward: Vector2i) -> bool:
+	var dug: Array[Dictionary] = war.buildings(coord, "trench", false)
+	for piece in CountryTrenches.plan(HexMath.to_world_2d(toward - coord, 1.0).normalized()):
+		if dug.any(func(s: Dictionary) -> bool: return (s["pos"] as Vector3).distance_to(piece[0]) < 1.0 and (s["end_pos"] as Vector3).distance_to(piece[1]) < 1.0):
+			continue
+		if war.place(faction, coord, "trench", piece[0], 0.0, piece[1])["ok"]:
+			return true
+	return false
+
+
 ## The next piece of the line it can already make, or "" when the line stands.
 func _next_work(war: CountryWar, coord: Vector2i) -> String:
 	var tally: Dictionary = {}
@@ -95,6 +106,8 @@ func _plan_building(war: CountryWar, own: Array[Vector2i]) -> void:
 		var facing: Array[Dictionary] = enemy_next_to(war, coord)
 		if not facing.is_empty():
 			var next: String = _next_work(war, coord)
+			if next != LINE[0] and _dig(war, coord, facing[0]["coord"]):
+				continue # a gun first, then the trench
 			if not next.is_empty():
 				war.build(faction, coord, next, facing[0]["coord"])
 				continue
