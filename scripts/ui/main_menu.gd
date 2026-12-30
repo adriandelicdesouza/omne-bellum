@@ -12,6 +12,7 @@ var _camera: Camera3D
 var _view: ContinentView
 var _where: String = "home"
 var _angle: float = 0.6
+var _wish: Dictionary = {"attacking": true, "side": "west", "kit": "rifleman"}
 
 
 func _ready() -> void:
@@ -101,6 +102,7 @@ func show_page(where: String) -> void:
 		"load": _saves()
 		"settings": _settings()
 		"credits": _credits()
+		"soldier": _soldier()
 		"setup": _new_campaign()
 
 
@@ -111,12 +113,33 @@ func _home() -> void:
 	if not saves.is_empty():
 		_choice("Go on with %s" % _save_name(saves[0]), func() -> void: load_save(saves[0]["slot"]))
 	_choice("New campaign", func() -> void: show_page("setup"))
+	_choice("Fight as a soldier", func() -> void: show_page("soldier"))
 	var b: Button = _choice("Load", func() -> void: show_page("load"))
 	b.disabled = saves.is_empty()
 	b.tooltip_text = "There are no saved campaigns yet." if saves.is_empty() else ""
 	_choice("Settings", func() -> void: show_page("settings"))
 	_choice("Credits", func() -> void: show_page("credits"))
 	_choice("Quit", func() -> void: get_tree().quit())
+
+
+## One fight away from any campaign. How many men there are on either side is not said.
+func _soldier() -> void:
+	_page.add_child(WarWindow._text("FIGHT AS A SOLDIER", 28))
+	_page.add_child(_long("One village, two sides, and you are one of the men. When he falls you go on as another."))
+	_gap(6.0)
+	for row in [["attacking", {true: "Take the village", false: "Hold the village"}], ["side", {"west": "Side: west", "east": "Side: east"}], ["kit", {"rifleman": "Rifleman", "machine_gunner": "Machine gunner", "marksman": "Marksman", "medic": "Medic"}]]:
+		var key: String = row[0]
+		var words: Dictionary = row[1]
+		var b: Button = _choice(words[_wish[key]], Callable())
+		b.pressed.connect(func() -> void:
+			var all: Array = words.keys()
+			_wish[key] = all[(all.find(_wish[key]) + 1) % all.size()]
+			b.text = words[_wish[key]])
+	_gap(6.0)
+	_choice("Go", func() -> void:
+		FightScreen.next = FightScreen.invent(_wish)
+		get_tree().change_scene_to_file(FightScreen.SCENE))
+	_choice("Back", func() -> void: show_page("home"))
 
 
 func _new_campaign() -> void:

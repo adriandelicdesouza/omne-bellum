@@ -21,9 +21,6 @@ the soldier's fingers closed.
 | `helicopter.glb` | Helicopter | Zsky | https://poly.pizza/m/hG2Qr0A3zR | Supply and evacuation helicopter |
 | `quadcopter.glb` | Drone | NateGazzard | https://poly.pizza/m/DNbUoMtG3H | Small drones |
 | `light_plane.glb` | Small Airplane | Vojtěch Balák | https://poly.pizza/m/7cvx6ex-xfL | Observation plane |
-| `bolt_rifle.glb` | Kar98k | AdamKokrito | https://poly.pizza/m/ntijptIGIw | Bolt-action rifles |
-| `assault_rifle.glb` | M4 Carbine | AdamKokrito | https://poly.pizza/m/vx8dQfkzNM | Assault rifle |
-| `curved_rifle.glb` | AKM | J-Toastie | https://poly.pizza/m/ZBBoDqAn0A | Assault rifle with a curved magazine |
 
-The machine guns, howitzer, tracked carrier, surveillance drone, uniforms, helmets and field kit are built
+The small arms, the hands that hold them, the howitzer, tracked carrier, surveillance drone, uniforms, helmets and field kit are built
 by this project's own code.

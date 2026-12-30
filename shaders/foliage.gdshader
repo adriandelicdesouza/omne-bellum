@@ -9,6 +9,7 @@ uniform vec3 leaf_tint = vec3(1.0);
 uniform float growth = 0.0;
 uniform float leafless = 0.0; // share of leaves on the ground
 uniform float snow = 0.0;
+uniform float part_m = 5.0; // how near the eye must be for the leaves to part
 
 varying vec3 tint;
 varying vec3 above_root; // metres from the plant's foot, world axes
@@ -38,7 +39,7 @@ void fragment() {
 	ALBEDO = col;
 	// Troops cut firing slits. SectorTerrain lets a man within 6 m see through a hedge, so draw it so.
 	float ragged = sin(above_root.x * 9.0 + above_root.z * 7.0) * 0.10 + sin(above_root.x * 23.0 - above_root.z * 19.0) * 0.06;
-	float slit = smoothstep(0.70, 0.85, above_root.y + ragged) * (1.0 - smoothstep(1.95, 2.10, above_root.y + ragged)) * (1.0 - smoothstep(5.0, 6.5, eye_gap));
+	float slit = smoothstep(0.70, 0.85, above_root.y + ragged) * (1.0 - smoothstep(1.95, 2.10, above_root.y + ragged)) * (1.0 - smoothstep(part_m, part_m * 1.3, eye_gap));
 	ALPHA = leaf.a * (1.0 - slit) * (1.0 - fallen);
 	ALPHA_SCISSOR_THRESHOLD = 0.42;
 	if (!FRONT_FACING) {

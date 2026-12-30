@@ -28,6 +28,7 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 - [11 — Bases and Formations](docs/11-bases-and-formations.md)
 - [12 — The Generated Country](docs/12-generated-country.md)
 - [13 — Ground-Up Architecture](docs/13-ground-up-architecture.md)
+- [14 — The Soldier Level](docs/14-soldier-level.md)
 
 ## Development Conventions & CI Gates
 - [CLAUDE.md](CLAUDE.md) — Binding rules & issue workflow
@@ -88,4 +89,4 @@ The enemy plays by the same rules, and you only know of him what your people hav
 | `Esc` | Close what is open, or the menu |
 
 ### Where the rebuild stands
-The game today is the country level. Zooming into a single hexagon, taking over one soldier and the walk-in headquarters are still to come. The earlier first-person game is not in the new menu. Its code is still here: open `scenes/main.tscn` in Godot and run that scene. [13: Ground-Up Architecture](docs/13-ground-up-architecture.md) describes the rebuild. The pillars and spec pages above describe the whole game, not only what is playable today.
+The game today is the country level and the soldier level: any battle can be fought as one of its soldiers ([14: The Soldier Level](docs/14-soldier-level.md)). Commanding a single hexagon and the walk-in headquarters are still to come. The earlier first-person game is not in the new menu. Its code is still here: open `scenes/main.tscn` in Godot and run that scene. [13: Ground-Up Architecture](docs/13-ground-up-architecture.md) describes the rebuild. The pillars and spec pages above describe the whole game, not only what is playable today.

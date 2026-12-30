@@ -40,9 +40,6 @@ const MODELS := {
 		"cut": {"rotor": AABB(Vector3(-9, 3.74, -9), Vector3(18, 0.13, 18))}},
 	"quadcopter": {"yaw": 0.0, "scale": 1.0, "move": Vector3(0, 0, 0), "turning": {"Rotor_FL": "rotor_0", "Rotor_FR": "rotor_1", "Rotor_BL": "rotor_2", "Rotor_BR": "rotor_3"}},
 	"light_plane": {"yaw": 0.0, "scale": 1.0, "move": Vector3(0, 1.24, 0), "slot": {"White": "paint", "Red": "paint"}, "turning": {"Propeller_Cone": "propeller"}},
-	"bolt_rifle": {"yaw": 90.0, "scale": 0.0939, "move": Vector3(0, -0.029, 0.07), "slot": {"Primary": "wood"}, "brightest": 0.055, "drop": ["Clip", "Bullet1", "Bullet2", "Bullet3", "Bullet4", "Bullet5"]},
-	"assault_rifle": {"yaw": 90.0, "scale": 0.120, "move": Vector3(0, -0.046, -0.06), "brightest": 0.034},
-	"curved_rifle": {"yaw": -90.0, "scale": 0.130, "move": Vector3(0, -0.072, 0), "brightest": 0.050, "slot": {"Wood": "wood"}}
 }
 
 var _spec: Dictionary

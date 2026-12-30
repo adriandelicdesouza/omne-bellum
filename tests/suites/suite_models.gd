@@ -3,7 +3,7 @@ extends RefCounted
 ## only read the records, so these tests check that every era can be drawn and that hands meet weapons.
 
 const ERAS: Array[String] = ["ww2_western_front", "cold_war_proxy", "afghanistan_modern", "ukraine_modern"]
-const MODELS: Dictionary = {"soldier": 1.8, "truck_bonneted": 6.2, "truck_cab_over": 5.6, "pickup": 5.4, "patrol_car": 4.9, "helicopter": 15.4, "quadcopter": 0.78, "light_plane": 9.3, "bolt_rifle": 1.1, "assault_rifle": 0.9, "curved_rifle": 0.88}
+const MODELS: Dictionary = {"soldier": 1.8, "truck_bonneted": 6.2, "truck_cab_over": 5.6, "pickup": 5.4, "patrol_car": 4.9, "helicopter": 15.4, "quadcopter": 0.78, "light_plane": 9.3}
 
 var _sim: Node
 var _era: Node

@@ -78,7 +78,7 @@ func refresh() -> void:
 
 func _signature() -> String:
 	var t: Dictionary = war.town(coord)
-	var parts: Array = [page, war.tech[faction].known.size(), coord, structure_id, t.get("faction", ""), t.get("site", false), t.get("decaying", false)]
+	var parts: Array = [page, war.tech[faction].known.size(), coord, structure_id, t.get("faction", ""), t.get("site", false), t.get("decaying", false), FightHandover.place_of(war, coord, faction)]
 	if t.get("faction", "") == faction:
 		for s in war.buildings(coord, "", false):
 			parts.append("%s%s%s" % [s["id"], s["state"], s["tier"]])
@@ -129,11 +129,28 @@ func _rebuild() -> void:
 					if CountryWar.DEFENCE_WORTH.has(s["def_id"]):
 						_strength(s)
 						_line(_reached.bind(s))
+	_into_battle()
 	_said = _text("", 13, BAD)
 	_said.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_said.visible = false
 	_box.add_child(_said)
 	reset_size()
+
+
+## Down to the level of a single soldier, in a battle of ours that is going on here.
+func _into_battle() -> void:
+	var place: Variant = FightHandover.place_of(war, coord, faction)
+	if place == null:
+		return
+	var b: Button = _button("Fight as a soldier at %s" % war.world.get_region(place)["name"], func() -> void:
+		var setup: Dictionary = FightHandover.setup_for(war, place, faction)
+		if setup.is_empty():
+			_try({"ok": false, "reason": "There is nobody left to fight there."})
+			return
+		FightScreen.next = setup
+		get_tree().change_scene_to_file.call_deferred(FightScreen.SCENE))
+	b.add_theme_color_override("font_color", GOLD)
+	_box.add_child(b)
 
 
 func _ground_words(reg: Dictionary) -> String:

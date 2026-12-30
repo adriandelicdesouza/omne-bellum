@@ -8,8 +8,7 @@ const MODELS: Array = [
 	["soldier.glb", "Soldier", "J-Toastie"], ["truck_bonneted.glb", "M939 Truck", "J-Toastie"],
 	["truck_cab_over.glb", "Military Truck - 2D/3D Collab", "Alex Safayan"], ["pickup.glb", "Toyota Hilux 97", "Muhammad Reyhan"],
 	["patrol_car.glb", "Humvee", "madtrollstudio"], ["helicopter.glb", "Helicopter", "Zsky"], ["quadcopter.glb", "Drone", "NateGazzard"],
-	["light_plane.glb", "Small Airplane", "Vojtěch Balák"], ["bolt_rifle.glb", "Kar98k", "AdamKokrito"],
-	["assault_rifle.glb", "M4 Carbine", "AdamKokrito"], ["curved_rifle.glb", "AKM", "J-Toastie"]
+	["light_plane.glb", "Small Airplane", "Vojtěch Balák"]
 ]
 
 static func fill(box: VBoxContainer) -> void:
