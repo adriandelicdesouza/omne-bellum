@@ -204,6 +204,7 @@ func _test_fight(t: SceneTree) -> void:
 	var sound := FightSound.new()
 	t.root.add_child(sound)
 	sound.watch(f)
+	t.check(sound._streams.values().all(func(one: Variant) -> bool: return one != null), "Sound: every sound the fight asks for is there")
 	var me: Rifleman = f.men[0]
 	var other: Rifleman = f.men[1]
 	me.player = true
@@ -315,6 +316,8 @@ func _test_country(t: SceneTree) -> void:
 	var sound := CountrySound.new()
 	t.root.add_child(sound)
 	await t.process_frame
+	for kind in ["rifle_west_near", "rifle_west_far", "rifle_east_near", "rifle_east_far"]:
+		t.check(sound._streams.get(kind) != null, "Sound: the country map has its %s" % kind)
 	t.check(sound._voices.all(func(v: AudioStreamPlayer3D) -> bool: return not v.playing) and sound._loops.is_empty(), "Sound: a country at peace is silent")
 	sound._fire(Vector3(10, 0, 0), Vector3(20, 0, 0))
 	t.check(sound._falling.size() == 1 and float(sound._falling[0]["in"]) > 1.0, "Sound: a gun fires first and its shell lands later")
