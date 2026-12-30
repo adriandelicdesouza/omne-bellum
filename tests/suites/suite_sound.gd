@@ -162,6 +162,22 @@ func _test_levels(t: SceneTree) -> void:
 
 ## The crack as built: the wave, the ground's answer when the geometry says, and returns from what is near.
 func _test_crack(t: SceneTree) -> void:
+	var dice := RandomNumberGenerator.new()
+	var made := func(miss: float, mach: float) -> PackedFloat32Array:
+		dice.seed = 5
+		return _floats(CrackSynth.make(miss, 0.0003, 0.004, [], dice, "rifle", mach))
+	t.check(_energy(made.call(2.0, 2.7), 0.1, 0.104) > 2.0 * _energy(made.call(2.0, 0.0), 0.1, 0.104), "Sound: a near supersonic bullet whizzes after its crack")
+	t.check(made.call(20.0, 2.7) == made.call(20.0, 0.0), "Sound: a wide one only cracks")
+	# The whiz falls as the path says: fast for a near pass, slower for a wide one, to the note over 1 + Mach
+	var at := func(after: float, miss: float) -> float: return CrackSynth.doppler(after, miss, 2.7, 6600.0)
+	t.check(at.call(0.001, 14.0) > at.call(0.05, 14.0) and at.call(0.05, 14.0) > at.call(0.2, 14.0), "Acoustics: a whiz falls in pitch")
+	t.check(at.call(0.05, 140.0) > 1.5 * float(at.call(0.05, 14.0)), "Acoustics: a wider pass falls more slowly")
+	t.check(absf(float(at.call(30.0, 14.0)) - 6600.0 / 3.7) < 20.0, "Acoustics: and settles at the note over 1 + Mach")
+	# Which parts play is the bullet's doing: the same pass sounds at the same pitch and length
+	var slow := GunshotAcoustics.pass_by("pistol_east", Vector3.ZERO, Vector3.FORWARD, Vector3(2.0, 0.0, -30.0), 400.0)
+	t.check(float(slow["mach"]) < 1.0 and is_equal_approx(float(slow["miss"]), 2.0), "Acoustics: a slow pistol bullet still goes by")
+	t.check(CrackSynth.whiz(2.0, slow["mach"], 9.0, dice).data.size() == CrackSynth.whiz(2.0, slow["mach"], 9.0, dice).data.size(), "Sound: and the same pass lasts the same")
+	t.check(CrackSynth.doppler(-0.05, 14.0, 0.9, 2000.0) > CrackSynth.doppler(0.05, 14.0, 0.9, 2000.0), "Acoustics: a slow bullet's pitch is higher coming than going")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
 	var bare := _floats(CrackSynth.make(3.0, 0.0003, 0.008, [], rng))
@@ -230,6 +246,9 @@ func _test_fight(t: SceneTree) -> void:
 	sound._coming.clear()
 	sound._on_shot(other, there, past)
 	t.check(sound._coming[0]["made"].data != first, "Sound: no two cracks are the same")
+	sound._coming.clear()
+	sound._whiz("pistol_east", there, past, 400.0)
+	t.check(_kinds(sound) == ["whiz"], "Sound: a slow bullet close by is a whiz with no crack")
 	sound._coming.clear()
 	sound._on_shot(other, there, Vector3.RIGHT)
 	var beside := _kinds(sound)

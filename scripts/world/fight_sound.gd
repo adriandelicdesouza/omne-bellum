@@ -24,6 +24,7 @@ const HITS_HEARD_M: float = 70.0
 const TURN_SHARE: float = 0.7 ## assumption: how much of the real difference between front and rear is played, since distance is shown shortened too.
 const CRACK_M: float = 3.0 ## The distance from the path at which a 5.56 mm crack is as loud as LOUD_CRACK.
 const LOUD_CRACK: float = 1.0 ## assumption: it should cut through everything but your own rifle
+const WHIZ_ALONE: float = 1.0 ## assumption: a near one without a crack, about as loud as the whiz under one
 const CRACK_UP_DB: float = 8.0 ## assumption: at 1 m a rifle's crack then peaks about as high as your own shot.
 const BOOM: float = 1.25 ## assumption: set by measurement against your own rifle
 const CRACKS_A_FRAME: int = 2 ## Building one takes a few milliseconds; past this the last one is heard again.
@@ -53,7 +54,7 @@ var _ring: AudioStreamPlayer
 var _rng := RandomNumberGenerator.new()
 var _built_in: int = -1
 var _built: int = 0
-var _last_crack: AudioStream
+var _last_crack: Dictionary = {} ## By which parts it has, for when too many come in one frame.
 var _bounced: Dictionary = {} ## id of a man -> when his bang last came back off something
 
 func _open() -> void:
@@ -69,6 +70,7 @@ func _open() -> void:
 		fetch(set + "_switch")
 
 func watch(p_fight: Firefight) -> void:
+	CrackSynth.warm() # not on the first shot
 	fight = p_fight
 	fight.shot.connect(_on_shot)
 	fight.struck.connect(_on_struck)
@@ -258,20 +260,34 @@ func _crack(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 	if dir.dot(ear - from) <= 0.0:
 		return
 	var stop := fight.ground.trace(from, from + dir * 400.0) # the fields end before that
-	var c := GunshotAcoustics.crack(who.gun()["id"], from, dir, ear, from.distance_to(stop["pos"]) if not stop.is_empty() else 400.0)
-	if c.is_empty():
+	var reach := from.distance_to(stop["pos"]) if not stop.is_empty() else 400.0
+	var id: String = who.gun()["id"]
+	var c := GunshotAcoustics.crack(id, from, dir, ear, reach)
+	var loud := 0.0
+	if not c.is_empty():
+		# assumption: half of the real fall-off in decibels, as with the blast
+		loud = minf(1.4, LOUD_CRACK * sqrt(float(c["pascal"]) / _usual_crack()))
+		loud *= float(CrackSynth.TYPES[CrackSynth.type_of(who.arm()["kind"])]["level"])
+	if loud <= CRACK_LEAST:
+		_whiz(id, from, dir, reach)
 		return
-	# assumption: half of the real fall-off in decibels, as with the blast
-	var loud := minf(1.4, LOUD_CRACK * sqrt(float(c["pascal"]) / _usual_crack()))
-	loud *= float(CrackSynth.TYPES[CrackSynth.type_of(who.arm()["kind"])]["level"])
-	if loud > CRACK_LEAST:
-		if _built_in != Engine.get_process_frames():
-			_built_in = Engine.get_process_frames()
-			_built = 0
-		if _built < CRACKS_A_FRAME or _last_crack == null:
-			_built += 1
-			_last_crack = _build_crack(who.gun()["id"], from, dir, c, stop)
-		send("crack", c["source"], loud, 1.0, float(c["delay"]), -1, _last_crack)
+	if _built_in != Engine.get_process_frames():
+		_built_in = Engine.get_process_frames()
+		_built = 0
+	var parts := int(c["miss"] < CrackSynth.SNAP_M) + int(c["miss"] < CrackSynth.WHIZ_M)
+	if _built < CRACKS_A_FRAME or not _last_crack.has(parts):
+		_built += 1
+		_last_crack[parts] = _build_crack(id, from, dir, c, stop)
+	send("crack", c["source"], loud, 1.0, float(c["delay"]), -1, _last_crack[parts])
+
+## A near bullet that does not crack still whizzes.
+func _whiz(id: String, from: Vector3, dir: Vector3, reach: float) -> void:
+	var by := GunshotAcoustics.pass_by(id, from, dir, ear, reach)
+	if by.is_empty() or by["miss"] >= CrackSynth.WHIZ_M:
+		return
+	var made := CrackSynth.whiz(by["miss"], by["mach"], float(SmallArms.cartridge(id)["bore_mm"]), _rng)
+	var late: float = float(by["time"]) + float(by["miss"]) / GunshotAcoustics.C
+	send("whiz", by["source"], WHIZ_ALONE / (1.0 + 0.25 * float(by["miss"])), 1.0, late, -1, made)
 
 ## The crack of this bullet where the listener stands: the wave, the ground's answer to it, and what the
 ## trees and walls about send back, each by the way the shock really takes to it and on to the ear.
@@ -293,7 +309,8 @@ func _build_crack(arm_id: String, from: Vector3, dir: Vector3, c: Dictionary, st
 		if late > 0.001 and late < CrackSynth.SECONDS - 0.02 and much > 0.02:
 			backs.append([late, minf(much, 0.8), there["miss"]])
 	backs.sort_custom(func(a: Array, b: Array) -> bool: return a[1] > b[1])
-	return CrackSynth.make(c["miss"], c["seconds"], ground_late, backs.slice(0, BACKS), _rng, CrackSynth.type_of(SmallArms.arm(arm_id)["kind"]))
+	return CrackSynth.make(c["miss"], c["seconds"], ground_late, backs.slice(0, BACKS), _rng, CrackSynth.type_of(SmallArms.arm(arm_id)["kind"]),
+		c["mach"], float(SmallArms.cartridge(arm_id)["bore_mm"]))
 
 ## The pressure of a 5.56 mm crack at the muzzle's speed, CRACK_M from the path.
 static func _usual_crack() -> float:

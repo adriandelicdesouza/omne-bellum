@@ -52,6 +52,24 @@ static func at(arm_id: String, gone: float) -> Array:
 		return [0.0, 0.0]
 	return [lerpf(f[i][0], f[i + 1][0], k - i), lerpf(f[i][1], f[i + 1][1], k - i)]
 
+## The bullet going by `ear`, crack or no crack: its closest point, how far off, its Mach number there and how
+## long after the shot it gets there. Empty when it never comes level: behind the muzzle, or stopped first.
+static func pass_by(arm_id: String, from: Vector3, dir: Vector3, ear: Vector3, reach: float) -> Dictionary:
+	var along := (ear - from).dot(dir)
+	if along <= 0.0 or along > reach:
+		return {}
+	var source := from + dir * along
+	var there := at(arm_id, along)
+	var speed: float = there[0]
+	var time: float = there[1]
+	if speed <= 0.0: # flight() ends where the bullet drops below the speed of sound
+		var table := flight(arm_id)
+		var last: Array = table.back()
+		speed = minf(float(last[0]), C * 0.95) # assumption: it slows little from there on
+		time = float(last[1]) + maxf(0.0, along - (table.size() - 1) * STEP_M) / speed
+	var miss := source.distance_to(ear)
+	return {"source": source, "miss": miss, "mach": speed / C, "time": time}
+
 ## The bullet's crack as it reaches `ear`: where on the path it was made, how far off, how long after the
 ## shot it is heard, its strength in Pa and its length in seconds. Empty when `ear` is outside the cone, or
 ## the bullet had stopped (`reach`) or slowed down before the part that would have been heard there.
