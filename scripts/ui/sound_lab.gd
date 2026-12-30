@@ -3,6 +3,12 @@ extends Control
 ## tools/build_lab.sh and left out of the game. It plays what CrackSynth builds, at the game's own levels.
 
 const FOLDER: String = "res://assets/sounds/"
+const Curve2: GDScript = preload("res://scripts/ui/sound_lab_curve.gd")
+const Plot: GDScript = preload("res://scripts/ui/sound_lab_plot.gd")
+const Range3: GDScript = preload("res://scripts/ui/sound_lab_range.gd")
+## The sliders every part has, over PLAIN's keys.
+const PART_ROWS: Array = [["gain", "Part volume", 0.0, 3.0, 0.05], ["delay_ms", "Delay (ms)", 0.0, 200.0, 1.0], ["hp_hz", "Cut lows below (Hz)", 20.0, 8000.0, 20.0],
+	["lp_hz", "Cut highs above (Hz)", 200.0, 20000.0, 100.0], ["drive", "Drive (squeeze)", 0.0, 8.0, 0.1]]
 ## [key, label, least, most, step] by heading. Keys are CrackSynth.tune's; those of TYPED are the chosen gun's.
 const PAGES: Array = [
 	["The bullet", [["miss", "Passes this far off (m)", 0.5, 30.0, 0.5], ["mach", "Speed (Mach)", 0.6, 3.0, 0.05], ["bore", "Caliber (mm)", 5.0, 14.5, 0.1]]],
@@ -24,6 +30,10 @@ const PRESETS: Array = [["Rifle, 1 m", 1.0, 2.7, 5.6, "rifle"], ["Rifle, 5 m", 5
 
 var shot: Dictionary = {"miss": 1.0, "mach": 2.7, "bore": 5.6}
 var gun: String = "rifle"
+var part: String = "crack" ## whose curves and filters are on the screen
+var muted: Dictionary = {}
+var soloed: String = ""
+var range_scene: Node3D
 var _sliders: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 var _voices: Array[AudioStreamPlayer] = []
@@ -33,6 +43,16 @@ var _said: Label
 var _notes: TextEdit
 var _gun_pick: OptionButton
 var _with_shot: CheckBox
+var _design: Control
+var _range_bar: Control
+var _back: ColorRect
+var _env: Control
+var _bend: Control
+var _plot: Control
+var _part_buttons: Dictionary = {}
+var _mute: CheckBox
+var _solo: CheckBox
+var _dirty: float = -1.0
 
 func _ready() -> void:
 	SoundBank.make_buses() # the game's limiter
@@ -42,6 +62,7 @@ func _ready() -> void:
 		_voices.append(p)
 	_build()
 	_show_values()
+	_dirty = 0.0
 
 ## --- Sound ---
 
@@ -50,7 +71,7 @@ func sound() -> Dictionary:
 	var miss: float = shot["miss"]
 	var mach: float = shot["mach"]
 	var wide: float = float(shot["bore"]) * 0.001
-	_rng.randomize()
+	_rng.seed = 7 # the same grain every time, so that only what you turn changes
 	CrackSynth.retune()
 	var parts: Array[String] = []
 	if mach > 1.0:
@@ -81,7 +102,8 @@ func _put(stream: AudioStream, db: float) -> void:
 	p.play()
 
 func play() -> void:
-	var s := sound()
+	var s: Dictionary = _heard(sound)
+	_dirty = 0.0
 	_parts.text = "You hear: %s" % (" + ".join(s["parts"]) if not s["parts"].is_empty() else "nothing")
 	if _with_shot.button_pressed:
 		var set_name := "pistol_west" if gun == "handgun" else ("marksman_west" if gun == "sniper" else "rifle_west")
@@ -95,15 +117,29 @@ func burst() -> void:
 		play()
 		await get_tree().create_timer(0.11).timeout
 
+## Runs `does` with muted parts silenced.
+func _heard(does: Callable) -> Variant:
+	var kept: Dictionary = CrackSynth.layers
+	CrackSynth.layers = kept.duplicate(true)
+	for name_of in CrackSynth.PARTS:
+		if muted.get(name_of, false) or (soloed != "" and soloed != name_of):
+			CrackSynth.layers[name_of]["gain"] = 0.0
+	var out: Variant = does.call()
+	CrackSynth.layers = kept
+	return out
+
 ## The same bullet as the game ships it, to compare by ear.
 func play_shipped() -> void:
 	var tune := CrackSynth.tune
 	var types := CrackSynth.types
+	var layers := CrackSynth.layers
+	CrackSynth.layers = CrackSynth.plain_layers()
 	CrackSynth.tune = CrackSynth.DEFAULTS.duplicate()
 	CrackSynth.types = CrackSynth.TYPES.duplicate(true)
 	play()
 	CrackSynth.tune = tune
 	CrackSynth.types = types
+	CrackSynth.layers = layers
 	CrackSynth.retune()
 
 ## --- Settings ---
@@ -111,18 +147,23 @@ func play_shipped() -> void:
 func value_of(key: String) -> float:
 	if key in SHOT:
 		return shot[key]
+	if key.begins_with("part:"):
+		return CrackSynth.layers[part][key.trim_prefix("part:")]
 	return CrackSynth.types[gun][key] if key in TYPED else CrackSynth.tune[key]
 
 func set_value(key: String, v: float) -> void:
 	if key in SHOT:
 		shot[key] = v
+	elif key.begins_with("part:"):
+		CrackSynth.layers[part][key.trim_prefix("part:")] = v
 	elif key in TYPED:
 		CrackSynth.types[gun][key] = v
 	else:
 		CrackSynth.tune[key] = v
+	_dirty = 0.25
 
 func export_text() -> String:
-	return JSON.stringify({"lab": "omne-bellum sound lab 1", "tune": CrackSynth.tune, "types": CrackSynth.types,
+	return JSON.stringify({"lab": "omne-bellum sound lab 1", "tune": CrackSynth.tune, "types": CrackSynth.types, "layers": CrackSynth.layers,
 		"listening_to": {"gun": gun, "shot": shot}, "notes": _notes.text if _notes != null else ""}, "\t")
 
 ## Takes back an exported text. False when it is not one.
@@ -141,6 +182,12 @@ func import_text(text: String) -> bool:
 			for key in got["types"][type]:
 				if CrackSynth.types[type].has(key):
 					CrackSynth.types[type][key] = float(got["types"][type][key])
+	if got.get("layers") is Dictionary:
+		for name_of in got["layers"]:
+			if CrackSynth.layers.has(name_of):
+				for key in got["layers"][name_of]:
+					if CrackSynth.layers[name_of].has(key):
+						CrackSynth.layers[name_of][key] = got["layers"][name_of][key]
 	if _notes != null:
 		_notes.text = str(got.get("notes", ""))
 	_show_values()
@@ -149,6 +196,7 @@ func import_text(text: String) -> bool:
 func reset() -> void:
 	CrackSynth.tune = CrackSynth.DEFAULTS.duplicate()
 	CrackSynth.types = CrackSynth.TYPES.duplicate(true)
+	CrackSynth.layers = CrackSynth.plain_layers()
 	_show_values()
 
 ## Writes the settings next to the program, or in the user folder where that is not allowed. Returns the path.
@@ -179,16 +227,82 @@ func _button(box: Container, text: String, does: Callable) -> void:
 	b.pressed.connect(does)
 	box.add_child(b)
 
+func _toggle(box: Container, text: String, does: Callable) -> CheckBox:
+	var c := CheckBox.new()
+	c.text = text
+	c.focus_mode = Control.FOCUS_NONE
+	c.toggled.connect(does)
+	box.add_child(c)
+	return c
+
+func _row(column: Container, key: String, text: String, least: float, most: float, step: float, does: Callable = Callable()) -> Array:
+	var line := HBoxContainer.new()
+	column.add_child(line)
+	var label := Label.new()
+	label.text = text
+	label.custom_minimum_size.x = 175
+	line.add_child(label)
+	var slider := HSlider.new()
+	slider.min_value = least
+	slider.max_value = most
+	slider.step = step
+	slider.custom_minimum_size.x = 130
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.focus_mode = Control.FOCUS_NONE
+	line.add_child(slider)
+	var number := Label.new()
+	number.custom_minimum_size.x = 62
+	line.add_child(number)
+	slider.value_changed.connect(func(v: float) -> void:
+		number.text = String.num(v, 4)
+		if does.is_valid():
+			does.call(v)
+		else:
+			set_value(key, v))
+	if not does.is_valid():
+		slider.drag_ended.connect(func(moved: bool) -> void:
+			if moved:
+				play())
+		_sliders[key] = [slider, number]
+	return [slider, number]
+
+func _head(column: Container, text: String) -> void:
+	var head := Label.new()
+	head.text = text
+	head.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
+	column.add_child(head)
+
 func _build() -> void:
-	var back := ColorRect.new()
-	back.color = Color(0.1, 0.11, 0.12)
-	back.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(back)
+	range_scene = Range3.new()
+	range_scene.visible = false
+	add_child(range_scene)
+	_back = ColorRect.new()
+	_back.color = Color(0.1, 0.11, 0.12)
+	_back.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_back)
 	var page := VBoxContainer.new()
-	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 12)
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
+	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(page)
+
+	var top := HFlowContainer.new()
+	page.add_child(top)
+	_button(top, "DESIGN", show_range.bind(false))
+	_button(top, "RANGE", show_range.bind(true))
+	_button(top, "Export settings", _export)
+	_button(top, "Load from clipboard", _load_clipboard)
+	_button(top, "Back to starting settings", func() -> void:
+		reset()
+		_dirty = 0.0)
+	_said = Label.new()
+	top.add_child(_said)
+
+	_design = VBoxContainer.new()
+	_design.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page.add_child(_design)
 	var picks := HFlowContainer.new()
-	page.add_child(picks)
+	_design.add_child(picks)
 	for preset in PRESETS:
 		_button(picks, preset[0], func() -> void:
 			shot = {"miss": preset[1], "mach": preset[2], "bore": preset[3]}
@@ -201,74 +315,147 @@ func _build() -> void:
 	_gun_pick.focus_mode = Control.FOCUS_NONE
 	_gun_pick.item_selected.connect(func(i: int) -> void:
 		gun = GUNS[i]
-		_show_values())
+		_show_values()
+		_dirty = 0.0)
 	picks.add_child(_gun_pick)
-
 	var plays := HFlowContainer.new()
-	page.add_child(plays)
+	_design.add_child(plays)
 	_button(plays, "Play (Space)", play)
 	_button(plays, "Burst of 6", burst)
 	_button(plays, "Play starting settings (B)", play_shipped)
-	_with_shot = CheckBox.new()
-	_with_shot.text = "Your own shot first"
-	_with_shot.focus_mode = Control.FOCUS_NONE
-	plays.add_child(_with_shot)
+	_with_shot = _toggle(plays, "Your own shot first", func(_on: bool) -> void: pass)
 	_parts = Label.new()
 	plays.add_child(_parts)
 
+	var split := HBoxContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_theme_constant_override("separation", 14)
+	_design.add_child(split)
 	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	page.add_child(scroll)
-	var columns := HFlowContainer.new()
-	columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	columns.add_theme_constant_override("h_separation", 28)
-	scroll.add_child(columns)
+	scroll.custom_minimum_size.x = 400
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	split.add_child(scroll)
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(left)
+	var tabs := HBoxContainer.new()
+	left.add_child(tabs)
+	for name_of in CrackSynth.PARTS:
+		var b := Button.new()
+		b.text = name_of.capitalize()
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(choose.bind(name_of))
+		tabs.add_child(b)
+		_part_buttons[name_of] = b
+	var hush := HBoxContainer.new()
+	left.add_child(hush)
+	_mute = _toggle(hush, "Mute this part", func(on: bool) -> void:
+		muted[part] = on
+		play())
+	_solo = _toggle(hush, "Solo this part", func(on: bool) -> void:
+		soloed = part if on else ""
+		play())
+	var own := VBoxContainer.new()
+	left.add_child(own)
+	for row in PART_ROWS:
+		_row(own, "part:" + row[0], row[1], row[2], row[3], row[4])
+	var groups: Dictionary = {}
 	for group in PAGES:
 		var column := VBoxContainer.new()
-		column.custom_minimum_size.x = 390
-		columns.add_child(column)
-		var head := Label.new()
-		head.text = group[0]
-		head.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
-		column.add_child(head)
+		left.add_child(column)
+		_head(column, group[0])
 		for row in group[1]:
-			var line := HBoxContainer.new()
-			column.add_child(line)
-			var label := Label.new()
-			label.text = row[1]
-			label.custom_minimum_size.x = 185
-			line.add_child(label)
-			var slider := HSlider.new()
-			slider.min_value = row[2]
-			slider.max_value = row[3]
-			slider.step = row[4]
-			slider.custom_minimum_size.x = 130
-			slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			slider.focus_mode = Control.FOCUS_NONE
-			line.add_child(slider)
-			var number := Label.new()
-			number.custom_minimum_size.x = 62
-			line.add_child(number)
-			var key: String = row[0]
-			slider.value_changed.connect(func(v: float) -> void:
-				set_value(key, v)
-				number.text = String.num(v, 4))
-			slider.drag_ended.connect(func(changed: bool) -> void:
-				if changed:
-					play())
-			_sliders[key] = [slider, number]
+			_row(column, row[0], row[1], row[2], row[3], row[4])
+		groups[group[0]] = column
+	set_meta("groups", groups)
 
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split.add_child(right)
+	_env = Curve2.new()
+	_env.title = "Volume over the part's length  (click adds, right click removes)"
+	right.add_child(_env)
+	_bend = Curve2.new()
+	_bend.title = "Pitch over the pass (1 is what the bullet gives)"
+	_bend.most = 3.0
+	right.add_child(_bend)
+	for editor in [_env, _bend]:
+		editor.changed.connect(func() -> void: _dirty = 0.2)
+		editor.released.connect(play)
+	_plot = Plot.new()
+	right.add_child(_plot)
 	_notes = TextEdit.new()
 	_notes.placeholder_text = "Notes to go with the export"
-	_notes.custom_minimum_size.y = 54
-	page.add_child(_notes)
-	var files := HFlowContainer.new()
-	page.add_child(files)
-	_button(files, "Export settings", _export)
-	_button(files, "Load from clipboard", _load_clipboard)
-	_button(files, "Back to starting settings", reset)
-	_said = Label.new()
-	files.add_child(_said)
+	_notes.custom_minimum_size.y = 48
+	_design.add_child(_notes)
+
+	_build_range_bar(page)
+	choose("crack")
+
+func _build_range_bar(page: Container) -> void:
+	_range_bar = VBoxContainer.new()
+	_range_bar.visible = false
+	page.add_child(_range_bar)
+	var buttons := HFlowContainer.new()
+	_range_bar.add_child(buttons)
+	var guns := OptionButton.new()
+	for id in Range3.GUNS:
+		guns.add_item(SmallArms.arm(id)["name"])
+	guns.focus_mode = Control.FOCUS_NONE
+	guns.item_selected.connect(func(i: int) -> void: range_scene.arm_id = Range3.GUNS[i])
+	buttons.add_child(guns)
+	var sides := OptionButton.new()
+	for name_of in ["passes on your left", "passes over you", "passes on your right", "any side"]:
+		sides.add_item(name_of)
+	sides.focus_mode = Control.FOCUS_NONE
+	sides.item_selected.connect(func(i: int) -> void: range_scene.side = i)
+	buttons.add_child(sides)
+	_button(buttons, "Shot (Space)", func() -> void: range_scene.fire())
+	_button(buttons, "Burst of 6", func() -> void: range_scene.burst(6))
+	_button(buttons, "Your own shot", func() -> void: range_scene.fire_own())
+	var cover := {"walls": false, "trees": false}
+	_toggle(buttons, "Wall", func(on: bool) -> void:
+		cover["walls"] = on
+		range_scene.set_cover(cover["walls"], cover["trees"]))
+	_toggle(buttons, "Tree line", func(on: bool) -> void:
+		cover["trees"] = on
+		range_scene.set_cover(cover["walls"], cover["trees"]))
+	var away := _row(_range_bar, "", "Shooter this far (m)", 10.0, 200.0, 5.0, func(v: float) -> void:
+		range_scene.away = v
+		range_scene.place())
+	away[0].value = 60.0
+	var miss := _row(_range_bar, "", "Passes your head by (m)", 0.3, 20.0, 0.1, func(v: float) -> void: range_scene.miss = v)
+	miss[0].value = 1.5
+	var rate := _row(_range_bar, "", "Keep shooting (a second)", 0.0, 12.0, 0.5, func(v: float) -> void: range_scene.rate = v)
+	rate[0].value = 0.0
+	var hint := Label.new()
+	hint.text = "W A S D to walk, hold the right mouse button to look. Your design settings are what you hear."
+	_range_bar.add_child(hint)
+
+func show_range(on: bool) -> void:
+	range_scene.visible = on
+	if on:
+		range_scene.camera.make_current()
+		CrackSynth.retune()
+	else:
+		range_scene.rate = 0.0
+	_back.visible = not on
+	_design.visible = not on
+	_range_bar.visible = on
+
+func choose(name_of: String) -> void:
+	part = name_of
+	for other in _part_buttons:
+		_part_buttons[other].set_pressed_no_signal(other == part)
+	_mute.set_pressed_no_signal(muted.get(part, false))
+	_solo.set_pressed_no_signal(soloed == part)
+	var groups: Dictionary = get_meta("groups")
+	var mine := {"crack": ["The bullet", "Crack"], "snap": ["The bullet", "Snap"], "whiz": ["The bullet", "Whiz", "All whizzes"], "whine": ["The bullet", "Whine (heavy rounds)", "All whizzes"]}
+	for name_of_group in groups:
+		groups[name_of_group].visible = name_of_group in mine[part]
+	_show_values()
+	_dirty = 0.0
 
 func _show_values() -> void:
 	for key in _sliders:
@@ -277,11 +464,56 @@ func _show_values() -> void:
 		(_sliders[key][1] as Label).text = String.num(v, 4)
 	if _gun_pick != null:
 		_gun_pick.select(GUNS.find(gun))
+	if _env != null:
+		_env.points = CrackSynth.layers[part]["env"]
+		_env.queue_redraw()
+		_bend.visible = part in ["whiz", "whine"]
+		_bend.points = CrackSynth.layers[part]["pitch"]
+		_bend.queue_redraw()
+
+## The wave of the chosen part alone, plain, to draw behind its curve.
+func _part_wave() -> PackedFloat32Array:
+	var kept: Dictionary = CrackSynth.layers
+	CrackSynth.layers = CrackSynth.plain_layers()
+	var dice := RandomNumberGenerator.new()
+	dice.seed = 7
+	var out := PackedFloat32Array()
+	if part == "crack":
+		var long := GunshotAcoustics.length(maxf(1.05, shot["mach"]), shot["miss"], shot["bore"] * 0.001, shot["bore"] * 0.0041)
+		out = Plot.samples(CrackSynth.make(30.0, long, 0.004, [], dice, gun, 0.0))
+	elif part == "snap":
+		CrackSynth.warm()
+		out = CrackSynth._snaps[0]
+	else:
+		var bore: float = 9.0 if part == "whine" else 5.56
+		out = CrackSynth._pass(shot["miss"], shot["mach"], bore, dice)
+	CrackSynth.layers = kept
+	return out
+
+func redraw() -> void:
+	_env.behind = _part_wave()
+	_env.queue_redraw()
+	_bend.behind = _env.behind
+	_bend.queue_redraw()
+	var s: Dictionary = _heard(sound)
+	_parts.text = "You hear: %s" % (" + ".join(s["parts"]) if not s["parts"].is_empty() else "nothing")
+	_plot.put(s["stream"])
+
+func _process(delta: float) -> void:
+	if _dirty >= 0.0:
+		_dirty -= delta
+		if _dirty < 0.0:
+			CrackSynth.retune()
+			if _design.visible:
+				redraw()
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	if event.keycode == KEY_SPACE:
-		play()
-	elif event.keycode == KEY_B:
+		if range_scene.visible:
+			range_scene.fire()
+		else:
+			play()
+	elif event.keycode == KEY_B and _design.visible:
 		play_shipped()

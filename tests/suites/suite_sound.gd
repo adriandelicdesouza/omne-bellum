@@ -174,6 +174,25 @@ func _test_lab(t: SceneTree) -> void:
 	t.check(CrackSynth.tune == CrackSynth.DEFAULTS and CrackSynth.types == CrackSynth.TYPES, "Lab: reset is what the game ships")
 	t.check(lab.import_text(out) and CrackSynth.tune["wake_hz"] == 8000.0 and CrackSynth.types["rifle"]["tail"] == 0.1 and not lab.import_text("nonsense"), "Lab: an export loads back")
 	lab.reset()
+	# The curves shape the sound, and flat ones change nothing
+	var dice := RandomNumberGenerator.new()
+	var built := func() -> PackedByteArray:
+		dice.seed = 5
+		CrackSynth.retune()
+		return CrackSynth.make(2.0, 0.0003, 0.004, [], dice, "rifle", 2.7).data
+	var plain: PackedByteArray = built.call()
+	lab.choose("whiz")
+	lab.set_value("part:gain", 0.0)
+	var no_whiz: PackedByteArray = built.call()
+	lab.reset()
+	CrackSynth.layers["whiz"]["pitch"] = [[0.0, 2.0], [1.0, 2.0]]
+	var higher: PackedByteArray = built.call()
+	lab.reset()
+	t.check(plain != no_whiz and plain != higher and built.call() == plain, "Lab: a part's volume and pitch curve change it, and reset puts it back")
+	lab.show_range(true)
+	lab.range_scene.set_cover(true, true)
+	lab.range_scene.fire()
+	t.check(not lab.range_scene.sound._coming.is_empty(), "Lab: a shot on the range is heard")
 	CrackSynth.retune()
 	lab.queue_free()
 

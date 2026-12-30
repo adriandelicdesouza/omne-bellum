@@ -14,7 +14,7 @@ git -C "$REPO_ROOT" archive --prefix=src/ HEAD | tar -x -C "$WORK"
 SRC="$WORK/src"
 rm -rf "$SRC/addons/zylann.voxel"
 sed -i 's|^run/main_scene=.*|run/main_scene="res://scenes/sound_lab.tscn"|; s|^config/name=.*|config/name="Omne Bellum Sound Lab"|' "$SRC/project.godot"
-sed -i 's|, scripts/ui/sound_lab.gd\*, scenes/sound_lab.tscn||' "$SRC/export_presets.cfg"
+sed -i 's#, scripts/ui/sound_lab\*, scenes/sound_lab.tscn##' "$SRC/export_presets.cfg"
 timeout 300 "$GODOT_BIN" --headless --import --path "$SRC"
 
 for ARCH in x86_64 arm64; do

@@ -46,7 +46,65 @@ const DEFAULTS: Dictionary = {
 	"whiz_note": 1.0, "whiz_peak": 0.40, "whiz_q": 3.0, "whiz_tone": 0.0, "whiz_late_ms": 4.0, "whiz_long": 1.0,
 	"whine_note": 0.65, "whine_peak": 0.36, "whine_q": 7.0, "whine_tone": 0.55, "whine_late_ms": 20.0, "whine_long": 1.8,
 }
+## How each part is shaped after it is made, as the lab's curves leave it: gain, delay, high and low cut (20 and
+## 20000 Hz are off), drive (squeezing), `env` loudness over the part's own length and `pitch` (whizzes only)
+## as [share of the length, times] points. All flat as shipped.
+const PLAIN: Dictionary = {"gain": 1.0, "delay_ms": 0.0, "hp_hz": 20.0, "lp_hz": 20000.0, "drive": 0.0, "env": [[0.0, 1.0], [1.0, 1.0]], "pitch": [[0.0, 1.0], [1.0, 1.0]]}
+const PARTS: Array[String] = ["crack", "snap", "whiz", "whine"]
 static var tune: Dictionary = DEFAULTS.duplicate()
+static var layers: Dictionary = plain_layers()
+
+static func plain_layers() -> Dictionary:
+	var out: Dictionary = {}
+	for part in PARTS:
+		out[part] = PLAIN.duplicate(true)
+	return out
+
+## The value at `at` (0 to 1) of a line through [at, value] points in order.
+static func curve(points: Array, at: float) -> float:
+	for i in range(points.size()):
+		if at <= float(points[i][0]):
+			if i == 0:
+				return points[0][1]
+			return lerpf(points[i - 1][1], points[i][1], (at - float(points[i - 1][0])) / maxf(0.000001, float(points[i][0]) - float(points[i - 1][0])))
+	return points.back()[1]
+
+## A copy of `x` as this part's settings leave it, or `x` itself where they change nothing.
+static func shape(x: PackedFloat32Array, part: String) -> PackedFloat32Array:
+	var how: Dictionary = layers[part]
+	var flat: bool = how["env"] == PLAIN["env"]
+	if flat and how["gain"] == 1.0 and how["delay_ms"] == 0.0 and how["hp_hz"] <= 20.0 and how["lp_hz"] >= 20000.0 and how["drive"] == 0.0:
+		return x
+	var late := int(float(how["delay_ms"]) * 0.001 * RATE)
+	var out := PackedFloat32Array()
+	out.resize(late + x.size())
+	var top := 0.0001
+	for v in x:
+		top = maxf(top, absf(v))
+	var drive: float = how["drive"]
+	var high := 1.0 - exp(-TAU * float(how["hp_hz"]) / RATE)
+	var low := 1.0 - exp(-TAU * float(how["lp_hz"]) / RATE)
+	var h1 := 0.0
+	var h2 := 0.0
+	var l1 := 0.0
+	var l2 := 0.0
+	for i in range(x.size()):
+		var v := x[i]
+		if drive > 0.0:
+			v = tanh(v / top * (1.0 + drive)) / tanh(1.0 + drive) * top
+		if how["hp_hz"] > 20.0:
+			h1 += high * (v - h1)
+			v -= h1
+			h2 += high * (v - h2)
+			v -= h2
+		if how["lp_hz"] < 20000.0:
+			l1 += low * (v - l1)
+			l2 += low * (l1 - l2)
+			v = l2
+		if not flat:
+			v *= curve(how["env"], i / float(x.size()))
+		out[late + i] = v * float(how["gain"])
+	return out
 static var types: Dictionary = TYPES.duplicate(true)
 const TAKES: int = 4 ## Of the snap, made once; of each kind of pass, made as they are first heard.
 static var _snaps: Array = []
@@ -73,18 +131,30 @@ static func make(miss: float, length: float, ground_late: float, backs: Array, r
 			_wave(x, float(b[0]) + rng.randf_range(0.0, 0.0025), long * rng.randf_range(1.0, 2.2), float(b[1]) * rng.randf_range(-0.7, 0.9), 0.6)
 	_wash(x, rng, t)
 	warm()
+	var top := _peak(x) # the plain crack sets the level of everything
+	x = shape(x, "crack")
 	var add: Array = []
 	if mach > 1.0 and miss < tune["snap_m"]:
-		add.append(_snaps[rng.randi_range(0, TAKES - 1)])
+		add.append(shape(_snaps[rng.randi_range(0, TAKES - 1)], "snap"))
 	if mach > 1.0 and miss < tune["whiz_m"]:
-		add.append(_pass(miss, mach, bore, rng))
-	return _wav(x, add)
+		add.append(shape(_pass(miss, mach, bore, rng), tail_of(bore)))
+	return _wav(x, add, top)
+
+static func tail_of(bore: float) -> String:
+	return "whine" if bore >= float(tune["heavy_mm"]) else "whiz"
 
 ## The pass with no crack: a bullet slower than sound, or heard from outside its cone.
 static func whiz(miss: float, mach: float, bore: float, rng: RandomNumberGenerator) -> AudioStreamWAV:
-	return _wav(_pass(miss, mach, bore, rng).duplicate())
+	var x := _pass(miss, mach, bore, rng)
+	return _wav(shape(x, tail_of(bore)).duplicate(), [], _peak(x))
 
-## Drops what was made ahead, after `tune` was changed.
+static func _peak(x: PackedFloat32Array) -> float:
+	var top := 0.0001
+	for s in x:
+		top = maxf(top, absf(s))
+	return top
+
+## Drops what was made ahead, after `tune` or `layers` was changed.
 static func retune() -> void:
 	_snaps.clear()
 	_passes.clear()
@@ -110,7 +180,7 @@ static func _pass(miss: float, mach: float, bore: float, rng: RandomNumberGenera
 		_passes[key] = []
 	var takes: Array = _passes[key]
 	if takes.size() < TAKES:
-		takes.append(_whiz(rng, "whine_" if bore >= float(tune["heavy_mm"]) else "whiz_", pow(2.0, near / 2.0), fast / 10.0, bore))
+		takes.append(_whiz(rng, tail_of(bore) + "_", pow(2.0, near / 2.0), fast / 10.0, bore))
 		return takes.back()
 	return takes[rng.randi_range(0, TAKES - 1)]
 
@@ -149,6 +219,7 @@ static func _whiz(rng: RandomNumberGenerator, how: String, miss: float, mach: fl
 	var freq := PackedFloat32Array()
 	body.resize(int(sec * RATE))
 	freq.resize(body.size())
+	var bend: Array = layers[how.trim_suffix("_")]["pitch"]
 	var low := 0.0
 	var band := 0.0
 	for i in range(body.size()):
@@ -156,7 +227,7 @@ static func _whiz(rng: RandomNumberGenerator, how: String, miss: float, mach: fl
 			freq[i] = clampf(doppler(i / RATE - lead, miss * float(tune["stretch"]), mach, hz), 250.0, RATE / 7.0)
 		else:
 			freq[i] = freq[i - 1]
-		var f := 2.0 * sin(PI * freq[i] / RATE)
+		var f := 2.0 * sin(PI * clampf(freq[i] * curve(bend, i / float(body.size())), 60.0, RATE / 7.0) / RATE)
 		low += f * band
 		var high := rng.randf_range(-1.0, 1.0) - low - band / float(tune[how + "q"])
 		band += f * high
@@ -168,7 +239,7 @@ static func _whiz(rng: RandomNumberGenerator, how: String, miss: float, mach: fl
 	out.resize(late + body.size())
 	for i in range(body.size()):
 		var time := i / RATE
-		phase += TAU * freq[i] * 0.8 / RATE
+		phase += TAU * freq[i] * curve(bend, i / float(body.size())) * 0.8 / RATE
 		var whistle := sin(phase + 0.6 * sin(TAU * spin * time)) * (0.7 + 0.3 * sin(TAU * spin * 0.57 * time))
 		var env := minf(1.0, time / 0.012) * exp(-absf(time - lead) / (sec * 0.3)) * minf(1.0, (sec - time) / 0.02)
 		out[late + i] = lerpf(body[i], whistle, tone) * env
@@ -242,10 +313,7 @@ static func _wave(x: PackedFloat32Array, at: float, long: float, much: float, so
 		i += 1
 
 ## The crack sets the level. What is added on top is clipped where it goes over, so the crack stays as loud.
-static func _wav(x: PackedFloat32Array, add: Array = []) -> AudioStreamWAV:
-	var top := 0.0001
-	for s in x:
-		top = maxf(top, absf(s))
+static func _wav(x: PackedFloat32Array, add: Array, top: float) -> AudioStreamWAV:
 	var scale := 30000.0 / top
 	for layer in add:
 		if x.size() < layer.size():
