@@ -134,6 +134,9 @@ func _equip(m: Rifleman) -> void:
 		_glass.set_shader_parameter("marks", 0 if model == "scoped_wood" else 1)
 	_at = LOW
 
+func sharpen(eyes: CameraAttributes) -> void:
+	_scope_eye.attributes = eyes
+
 func scoped() -> bool:
 	return _form.has("scope")
 
@@ -163,14 +166,14 @@ func tick(dt: float, m: Rifleman, ground: FightGround, cam: Camera3D, lowered: b
 	var aim := smoothstep(0.0, 1.0, m.aim)
 	_kick *= exp(-dt * 15.0)
 	_walk += dt * (2.0 + speed * 2.15)
-	var stride := clampf(speed / 3.7, 0.0, 1.35) * (1.0 - 0.82 * aim)
+	var stride := clampf(speed / 3.0, 0.0, 1.35) * (1.0 - 0.82 * aim)
 
 	var want := HIP.lerp(Vector3(0.0, -float(_form["sight"]), -float(_form["eye"])), aim)
 	var turn := Vector3(0.0, 0.03, 0.0) * (1.0 - aim)
 	var pistol: bool = m.arm()["kind"] == "pistol"
 	if pistol:
 		want.z = lerpf(-0.46, want.z, aim)
-	if lowered or (m.sprint and speed > 4.2) or kind in ["climb", "care", "throw", "draw"]:
+	if lowered or m.hasty() or kind in ["climb", "care", "throw", "draw"]:
 		want = LOW + Vector3(0.0, -0.05 if kind != "" else 0.0, 0.0)
 		turn = Vector3(-0.35, 0.75, 0.30) if not pistol else Vector3(-0.7, 0.2, 0.0)
 		if kind in ["care", "throw", "draw", "climb"]:
@@ -199,10 +202,14 @@ func tick(dt: float, m: Rifleman, ground: FightGround, cam: Camera3D, lowered: b
 	var ease := 1.0 - exp(-dt * (22.0 if m.aim > 0.02 else 13.0))
 	_at = _at.lerp(want, ease)
 	_turn = _turn.lerp(turn, ease)
-	var off := m.lag + m.recoil + m.sway()
+	var off := m.off_line()
 	var swing := Basis.from_euler(Vector3(off.y, -off.x, m.lean * -0.06 * (1.0 - aim)))
 	var kicked := Vector3(0.0, -0.004 * _kick * (1.0 - aim), _kick * (0.030 if not pistol else 0.018) * (0.6 if m.rested else 1.0))
-	_model.transform = Transform3D(swing, Vector3.ZERO) * Transform3D(Basis.from_euler(_turn), _at + kicked)
+	# Out of line: the weapon turns about its rear sight, so the front sight leaves the middle of it
+	var rear := _at + Vector3(0.0, float(_form["sight"]), 0.0)
+	var cant := Basis.from_euler(Vector3(m.tilt.y, -m.tilt.x, m.tilt.x * -1.6))
+	var out := Transform3D(cant, rear - cant * rear)
+	_model.transform = Transform3D(swing, Vector3.ZERO) * out * Transform3D(Basis.from_euler(_turn), _at + kicked)
 	_right.transform = _model.transform
 	_work_parts(dt, m, kind, done)
 	_right.visible = kind != "climb"
@@ -268,7 +275,7 @@ func _look_through(m: Rifleman, aim: float, cam: Camera3D) -> void:
 	var line := m.sight_line()
 	_scope_eye.global_transform = Transform3D(Basis.looking_at(line, Vector3.UP), cam.global_position)
 	# The dark ring slides in when the eye is not behind the glass
-	_glass.set_shader_parameter("shift", (m.lag + m.recoil * 0.7) * Vector2(9.0, -9.0) + Vector2(_at.x * 14.0, 0.0))
+	_glass.set_shader_parameter("shift", (m.lag + m.recoil * 0.7 + m.tilt * 1.5) * Vector2(9.0, -9.0) + Vector2(_at.x * 14.0, 0.0))
 
 func _drop_brass(dt: float, ground: FightGround) -> void:
 	var n := 0

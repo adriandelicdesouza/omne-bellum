@@ -8,6 +8,9 @@ func run(t: SceneTree) -> void:
 	_test_ground(t)
 	_test_magazines(t)
 	_test_aim(t)
+	_test_stamina(t)
+	_test_handling(t)
+	_test_pressed(t)
 	_test_wounds(t)
 	_test_eyes(t)
 	_test_weapon_shapes(t)
@@ -131,6 +134,125 @@ func _test_aim(t: SceneTree) -> void:
 	var before := standing.unsteadiness()
 	standing.suppression = 1.0
 	t.check(standing.unsteadiness() > before, "Aim: a man under fire holds it worse")
+
+
+## Runs him `far` metres back and forth over open ground. Returns the seconds it took.
+func _sprint(m: Rifleman, g: FightGround, far: float) -> float:
+	var gone := 0.0
+	var sec := 0.0
+	m.go = Vector2(0.0, -1.0)
+	m.sprint = true
+	while gone < far and sec < 200.0:
+		m.step(1.0 / 60.0, g)
+		sec += 1.0 / 60.0
+		gone += Vector2(m.vel.x, m.vel.z).length() / 60.0
+		if m.pos.z < -60.0:
+			m.pos.z = 60.0
+	m.go = Vector2.ZERO
+	m.sprint = false
+	return sec
+
+
+func _test_stamina(t: SceneTree) -> void:
+	var g := _bare().ground
+	# Squad since its patch 10.4: 100, 200 and 300 m in 20, 42 to 44 and 69 to 72 s, see Rifleman
+	for leg in [[100.0, 20.0], [200.0, 43.0], [300.0, 70.5]]:
+		var runner := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+		var sec := _sprint(runner, g, leg[0])
+		t.check(absf(sec - float(leg[1])) < 4.0, "Stamina: a sprint of %d m takes as long as in Squad (%.0f s)" % [leg[0], sec])
+	var spent := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+	_sprint(spent, g, 320.0)
+	t.check(spent.stamina < 0.02, "Stamina: a long sprint takes all of it")
+	spent.sprint = true
+	spent.go = Vector2(0.0, -1.0)
+	_run(spent, g, 2.0)
+	t.check(spent.vel.length() > Rifleman.JOG_MPS, "Stamina: a spent man still runs, a little faster than he walks")
+	var back: Array[float] = []
+	for stance in [Rifleman.LYING, Rifleman.CROUCHED, Rifleman.STANDING]:
+		var m := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+		m.want_stance = stance
+		_run(m, g, 2.0)
+		m.stamina = 0.0
+		_run(m, g, 10.0)
+		back.append(m.stamina)
+	t.check(back[0] > back[1] and back[1] > back[2] and back[2] > 0.2, "Stamina: it comes back fastest lying down, then crouched, then standing")
+	var crawler := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+	crawler.want_stance = Rifleman.LYING
+	_run(crawler, g, 2.0)
+	crawler.go = Vector2(0.0, -1.0)
+	_run(crawler, g, 10.0)
+	t.check(crawler.stamina < 0.97, "Stamina: crawling costs some")
+
+
+func _test_handling(t: SceneTree) -> void:
+	var g := _bare().ground
+	var fresh := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+	var ran := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+	_run(fresh, g, 1.0)
+	_sprint(ran, g, 60.0)
+	for m in [fresh, ran]:
+		m.want_aim = true
+		_run(m, g, 1.0)
+	t.check(ran.unsteadiness() > fresh.unsteadiness() * 1.3, "Handling: after a run the weapon takes longer to calm down")
+	t.check(ran.unsteadiness() <= Rifleman.SWAY_MOST, "Handling: sway has a limit")
+	_run(ran, g, 7.0)
+	var calm := ran.unsteadiness()
+	t.check(calm < 1.6, "Handling: and then it is calm")
+	ran.hold_breath = true
+	_run(ran, g, 0.5)
+	var half := ran.unsteadiness()
+	_run(ran, g, 1.7)
+	t.check(half < calm and ran.unsteadiness() < calm * 0.5 and half > ran.unsteadiness() * 1.5, "Handling: holding his breath steadies him over about two seconds")
+	ran.stamina = 0.0
+	_run(ran, g, 0.1)
+	t.check(not ran.holding(), "Handling: but not when he is spent")
+	fresh.change_mode()
+	fresh.trigger = true
+	_run(fresh, g, 0.3)
+	fresh.trigger = false
+	t.check(fresh.tilt.length() > 0.002 and fresh.climb.y > deg_to_rad(1.0), "Handling: a burst lifts the weapon and throws its sights out of line")
+	t.check(fresh.sight_line().angle_to(Basis.from_euler(Vector3(fresh.pitch + fresh.off_line().y, fresh.yaw - fresh.off_line().x, 0.0)) * Vector3.FORWARD) > 0.002, "Handling: the round goes where the barrel points, not where he looks")
+	_run(fresh, g, 2.0)
+	t.check(fresh.tilt.length() < 0.001 and fresh.recoil.length() < 0.001, "Handling: they come back in line by themselves")
+	var hip := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+	_run(hip, g, 1.0)
+	for i in range(6):
+		hip.yaw -= 0.03
+		hip.step(1.0 / 60.0, g)
+	t.check(hip.lag.x > 0.02 and hip.lag.length() <= Rifleman.FREE_RAD, "Handling: from the hip the weapon turns ahead of his look")
+	hip.want_aim = true
+	_run(hip, g, 1.5)
+	for i in range(6):
+		hip.yaw -= 0.03
+		hip.step(1.0 / 60.0, g)
+	t.check(hip.lag.x < -0.005, "Handling: in the shoulder it trails behind")
+
+
+func _test_pressed(t: SceneTree) -> void:
+	var g := _bare().ground
+	var lasts: Dictionary = {}
+	for arm in ["pistol_west", "rifle_west", "gun_west"]:
+		var m := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+		var press: Array = SmallArms.arm(arm)["press"]
+		for i in range(4):
+			m.press(press[0], press[2])
+		var sec := 0.0
+		while m.suppression > 0.1 and sec < 60.0:
+			m.step(1.0 / 60.0, g)
+			sec += 1.0 / 60.0
+		lasts[arm] = sec
+	t.check(lasts["pistol_west"] < lasts["rifle_west"] and lasts["rifle_west"] < lasts["gun_west"], "Suppression: a machine gun holds a man down longest, a pistol hardly at all (%.1f, %.1f and %.1f s)" % lasts.values())
+	t.check(lasts["gun_west"] < 12.0, "Suppression: and he gets over it")
+	var f := _bare()
+	var shooter := f.men[0]
+	var foe := Rifleman.new(90, f.enemy_of(shooter.side), "rifleman", shooter.pos + Vector3(1.5, 0.0, -30.0))
+	var mate := Rifleman.new(91, shooter.side, "rifleman", shooter.pos + Vector3(-1.5, 0.0, -30.0))
+	f.men.append_array([foe, mate] as Array[Rifleman])
+	f._loose(shooter, shooter.eye(), Vector3(0.0, 0.0, -1.0))
+	for i in range(8):
+		f._fly(Firefight.STEP)
+	t.check(foe.suppression > 0.05 and foe.suppression < 0.4, "Suppression: a bullet close by presses an enemy (%.2f)" % foe.suppression)
+	t.check(mate.suppression == 0.0, "Suppression: and not a man of the same side")
 
 
 func _test_wounds(t: SceneTree) -> void:

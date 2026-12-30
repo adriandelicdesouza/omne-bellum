@@ -20,6 +20,21 @@ The third of the three levels: country, sector, soldier. One fight is played man
 
 A man who falls does not end the fight: the player goes on as another man of the same side.
 
+## Handling
+
+It follows the game Squad: its developers' notes on the
+[infantry overhaul](https://www.joinsquad.com/archive/infantry-combat-overhaul-10b70), later
+[patch](https://www.joinsquad.com/updates/squad-9-0-release-notes) [notes](https://patched.gg/games/squad/squad-104-patch-notes),
+and timed runs. Squad publishes no numbers for sway, recoil or suppression, so ours are tuned by play and marked as assumptions.
+
+- **Stamina.** 43 s of sprinting empties it. Below half he slows down, but he can always run. It comes back fastest lying down and still. Crawling, jumping and climbing cost some. A thin line in the corner shows it while he is short of it, and is gone when he is not.
+- **Sway.** Running, turning, changing stance and raising the weapon unsettle it, and it calms down in a second or two, faster when low or rested and slower when spent. `Shift` while aiming holds his breath, which steadies him over two seconds and lets him look closer.
+- **Recoil.** Each shot lifts his view, and the player pulls it down again. It also throws the sights out of line (`Rifleman.tilt`), which only time puts right. The round goes where the barrel points. Crouching, lying down and resting the weapon all help.
+- **From the hip** the weapon turns ahead of his look, within a cone.
+- **Suppression.** Every near miss presses him, by the kind of weapon (`press` in `arms.json`). The deeper it goes, the longer it takes to fade. He flinches, sways more, and the distance goes soft while what is near stays clear. His own side's bullets do not press him, but their explosions do.
+
+The computer's soldiers live by the same rules, and save some breath for the fight.
+
 ## Trenches
 
 In a battle from the country the trenches, sandbags and pillboxes stand where they were built there, turned so that

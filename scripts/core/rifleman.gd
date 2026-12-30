@@ -9,14 +9,31 @@ const LYING: float = 0.0
 const CROUCHED: float = 0.5
 const STANDING: float = 1.0
 
-# assumption: movement and handling below are tuned by play
-const JOG_MPS: float = 3.7
+# Speeds and stamina follow the game Squad: timed runs in the Squad Academy stamina guide, as worked out in
+# https://github.com/adriandelicdesouza/squadprob/issues/154, with the changes of its patch 10.4
+# (https://patched.gg/games/squad/squad-104-patch-notes: more stamina, 30% less spent on a sprint).
+const JOG_MPS: float = 3.0
+const SPRINT_MPS: float = 5.0
+const TIRED_MPS: float = 3.65 ## A sprint with nothing left. Speed falls gradually once half is gone.
+const SPRINT_SEC: float = 43.0 ## From full to empty.
+const REFILL_SEC: float = 41.0 ## From empty to full at a walk.
+# assumption: the rest of movement and handling is tuned by play, since Squad publishes no numbers for it
 const WALK_MPS: float = 1.5
-const SPRINT_MPS: float = 5.7
-const CROUCH_MPS: float = 2.3
+const CROUCH_MPS: float = 2.1
+const CROUCH_SPRINT_MPS: float = 3.2
 const CRAWL_MPS: float = 0.75
-const SWAY_MRAD: Array[float] = [0.9, 2.4, 4.2] ## lying, crouched, standing, rested breath
-const BREATH_SEC: float = 6.0
+const REFILL_STILL: Array[float] = [2.0, 1.6, 1.25] ## lying, crouched, standing: how much faster than at a walk
+const WIND_SEC: float = 0.8 ## Before any of it comes back.
+const JUMP_COST: float = 0.08
+const CLIMB_COST: float = 0.12
+const SWAY_MRAD: Array[float] = [0.8, 2.0, 3.4] ## lying, crouched, standing, rested and settled
+const SWAY_MOST: float = 7.0 ## Sway stops growing here, whatever adds up.
+const SETTLE_SEC: Array[float] = [0.55, 0.85, 1.25] ## lying, crouched, standing: how fast the weapon calms down
+const AIM_SEC: Array[float] = [0.28, 0.33, 0.40] ## lying, crouched, standing, for a rifle without a scope
+const FREE_RAD: float = 0.075 ## From the hip the weapon points ahead of his look by up to this.
+const FOCUS_SEC: float = 2.0 ## "A couple of seconds": https://www.joinsquad.com/archive/infantry-combat-overhaul-10b70
+const BREATH_SEC: float = 8.0
+const CALM_SEC: float = 0.6 ## Quiet needed before suppression fades, more the deeper it goes.
 const FAINT_BLOOD: float = 0.62 ## Share of his blood at which a man passes out,
 const DEAD_BLOOD: float = 0.45 ## and at which he dies.
 const BLEED: Dictionary = {"head": 0.007, "torso": 0.011, "arm": 0.005, "leg": 0.008}
@@ -72,6 +89,9 @@ var last_hit_by: int = -1
 var recoil := Vector2.ZERO
 var climb := Vector2.ZERO ## What recoil has moved his view by since it was last read.
 var lag := Vector2.ZERO
+var tilt := Vector2.ZERO ## How far the barrel is out of line with the sights. He can wait for it, not pull it down.
+var unsettled: float = 0.0 ## 0 with the weapon calm in his shoulder, 1 straight after a run.
+var focus: float = 0.0 ## How far holding his breath has steadied him.
 var last_shot: float = 99.0
 var events: Array = []
 
@@ -79,6 +99,10 @@ var _clock: float = 0.0
 var _cycle: float = 0.0
 var _burst: int = 0
 var _was_down: bool = false
+var _jolt := Vector2.ZERO ## Speed of `recoil`,
+var _twist := Vector2.ZERO ## and of `tilt`.
+var _winded: float = 0.0
+var _no_calm: float = 0.0
 var _old_yaw: float = 0.0
 var _old_pitch: float = 0.0
 var _step: float = 0.0
@@ -145,10 +169,14 @@ func body() -> Array[Vector3]:
 		parts.append(pos + p + side_way * [1.0, 0.85, 0.2, 0.0][i])
 	return parts
 
-## The line through his sights: where he looks, moved by breath, haste and recoil.
+## Where the barrel points: where he looks, moved by breath, haste and recoil. The round goes there.
 func sight_line() -> Vector3:
-	var off := lag + recoil + sway()
+	var off := off_line() + tilt
 	return Basis.from_euler(Vector3(pitch + off.y, yaw - off.x, 0.0)) * Vector3.FORWARD
+
+## Where the rear sight has got to. The front sight is off by `tilt` from there.
+func off_line() -> Vector2:
+	return lag + recoil + sway()
 
 ## Slow figure of eight of a weapon held by a breathing man, in radians.
 func sway() -> Vector2:
@@ -156,20 +184,21 @@ func sway() -> Vector2:
 	return Vector2(sin(_clock * 0.83) + 0.45 * sin(_clock * 1.91 + 1.0), sin(_clock * 1.27 + 0.4) * 0.8 + 0.4 * sin(_clock * 2.6)) * size
 
 func unsteadiness() -> float:
-	var k := 1.0 + 2.6 * (1.0 - stamina) * (1.0 - stamina) + 1.6 * suppression + 1.8 * pain
-	k *= lerpf(2.6, 1.0, aim)
-	if rested:
-		k *= 0.22
-	if holding():
-		k *= 0.30
-	elif lungs < 0.25:
-		k *= 1.5
+	var tired := 1.0 - stamina
+	var k := 1.0 + 3.4 * unsettled + 2.4 * tired * tired + 1.8 * suppression + 1.6 * pain
+	k *= lerpf(1.8, 1.0, aim)
 	if _limb("arm"):
 		k *= 1.6
-	return k * (1.0 + 0.5 * Vector2(vel.x, vel.z).length())
+	if lungs < 0.25 and not holding():
+		k *= 1.4
+	return minf(k, SWAY_MOST) * (0.22 if rested else 1.0) * lerpf(1.0, 0.35, focus)
 
 func holding() -> bool:
-	return hold_breath and lungs > 0.0 and aim > 0.6
+	return hold_breath and lungs > 0.0 and aim > 0.6 and stamina > 0.02
+
+## Running with the weapon held across him: he can neither aim nor fire.
+func hasty() -> bool:
+	return sprint and Vector2(vel.x, vel.z).length() > 2.4
 
 func busy() -> bool:
 	return not action.is_empty()
@@ -227,13 +256,13 @@ func care(what: String, whom: Rifleman = null) -> String:
 	return ""
 
 func climb_over(ground: FightGround) -> bool:
-	if busy() or stance < 0.3 or stamina < 0.12:
+	if busy() or stance < 0.3:
 		return false
 	var to := ground.climb_from(pos, ahead())
 	if to == Vector3.INF:
 		return false
 	begin("climb", 0.9 + 0.35 * absf(to.y - pos.y), {"from": pos, "to": to})
-	stamina -= 0.10
+	_spend(CLIMB_COST)
 	return true
 
 ## Steadies the weapon on its bipod or on whatever is in front of him.
@@ -265,10 +294,12 @@ func stop_action() -> void:
 
 func step(dt: float, ground: FightGround) -> void:
 	events.clear()
-	_clock += dt * (1.0 + 0.8 * (1.0 - stamina))
+	_clock += dt * (0.8 + 0.6 * (1.0 - stamina))
 	last_shot += dt
 	_bleed(dt)
-	suppression = maxf(0.0, suppression - dt * 0.16)
+	_no_calm -= dt
+	if _no_calm <= 0.0: # the deeper it goes, the longer it takes
+		suppression = maxf(0.0, suppression - dt * lerpf(0.34, 0.09, suppression))
 	if not fit():
 		trigger = false
 		aim = 0.0
@@ -328,21 +359,25 @@ func _walk(dt: float, ground: FightGround) -> void:
 	if action.get("kind", "") == "climb":
 		return
 	var slow: bool = action.get("kind", "") in ["care", "reload"]
-	var running := sprint and stance > 0.9 and stamina > 0.05 and go.length() > 0.5 and not slow and not _limb("leg")
+	var running := sprint and stance > 0.4 and go.length() > 0.5 and not slow and not _limb("leg")
 	want_stance = clampf(want_stance, 0.0, 1.0)
 	# Up from the ground takes longer than a crouch
 	var rate := 1.0 if minf(stance, want_stance) < 0.4 else 2.2
 	var next := move_toward(stance, want_stance, dt * rate * (0.6 if _limb("leg") else 1.0))
 	if next < stance or ground.fits(pos, lerpf(0.5, 1.75, next)):
+		unsettled = minf(1.0, unsettled + absf(next - stance) * 0.9)
 		stance = next
+	var fresh := smoothstep(0.0, 0.5, stamina)
 	var top := lerpf(WALK_MPS, JOG_MPS, pace)
 	if running:
-		top = SPRINT_MPS
+		top = lerpf(TIRED_MPS, SPRINT_MPS, fresh)
+		if stance < 0.9:
+			top = lerpf(CROUCH_MPS, CROUCH_SPRINT_MPS, fresh)
 	elif stance < 0.5:
 		top = lerpf(CRAWL_MPS, minf(top, CROUCH_MPS), stance * 2.0)
 	else:
 		top = lerpf(minf(top, CROUCH_MPS), top, stance * 2.0 - 1.0)
-	top *= lerpf(1.0, 0.62, aim) * (0.4 if slow else 1.0) * (0.5 if _limb("leg") else 1.0) * lerpf(1.06, 0.88, clampf((load_kg() - 18.0) / 14.0, 0.0, 1.0)) * lerpf(0.75, 1.0, smoothstep(0.0, 0.35, stamina))
+	top *= lerpf(1.0, 0.62, aim) * (0.4 if slow else 1.0) * (0.5 if _limb("leg") else 1.0) * lerpf(1.06, 0.88, clampf((load_kg() - 18.0) / 14.0, 0.0, 1.0)) * (1.0 if running else lerpf(0.85, 1.0, fresh))
 	if action.get("kind", "") == "care":
 		top = 0.0
 	var wish := go.limit_length(1.0) * top
@@ -358,10 +393,19 @@ func _walk(dt: float, ground: FightGround) -> void:
 	if speed > 0.25:
 		rested = false
 	var weight := load_kg() / 22.0
-	if running:
-		stamina -= dt * 0.055 * weight * (1.0 + maxf(0.0, up / 5.0) * 2.5)
+	_winded -= dt
+	if running and speed > 1.0:
+		_spend(dt / SPRINT_SEC * weight * (1.0 + maxf(0.0, up / 5.0) * 2.5))
+	elif stance < 0.25 and speed > 0.3: # crawling is work too
+		_spend(dt / SPRINT_SEC * 0.35 * weight)
+	elif _winded <= 0.0:
+		stamina += dt / REFILL_SEC * lerpf(by_stance(REFILL_STILL), 1.0, clampf(speed / JOG_MPS, 0.0, 1.0)) * lerpf(0.4, 1.0, blood)
+	# Moving shakes the weapon, and it takes a moment to calm down after he stops
+	var shaken := 1.0 if running else 0.62 * clampf(speed / JOG_MPS, 0.0, 1.0)
+	if shaken > unsettled:
+		unsettled = move_toward(unsettled, shaken, dt * 2.5)
 	else:
-		stamina += dt * lerpf(0.055, 0.012, clampf(speed / JOG_MPS, 0.0, 1.0)) * (1.25 if stance < 0.6 else 1.0) * lerpf(0.4, 1.0, blood)
+		unsettled = lerpf(shaken, unsettled, exp(-dt / settle_sec()))
 	stamina = clampf(stamina, 0.0, lerpf(0.3, 1.0, smoothstep(FAINT_BLOOD, 0.95, blood)))
 	var tall := by_stance(TALL_M)
 	var to := ground.push_out(pos + Vector3(vel.x, 0.0, vel.z) * dt, tall)
@@ -390,31 +434,56 @@ func _walk(dt: float, ground: FightGround) -> void:
 		_step = 0.0
 		events.append(["step", speed])
 
+func _spend(share: float) -> void:
+	stamina = maxf(0.0, stamina - share)
+	_winded = WIND_SEC
+
+## How long the weapon takes to calm down by two thirds: longer when he is spent or it is heavy.
+func settle_sec() -> float:
+	var heavy := lerpf(0.75, 1.35, clampf(float(arm()["mass"]) / 9.0, 0.0, 1.0))
+	return by_stance(SETTLE_SEC) * (0.5 if rested else 1.0) * lerpf(heavy, 1.0, 0.7 if rested else 0.0) * lerpf(2.4, 1.0, smoothstep(0.0, 0.8, stamina)) * (1.0 + 0.6 * suppression)
+
 func jump() -> void:
-	if falling <= 0.0 and stance > 0.9 and stamina > 0.15 and not busy():
+	if falling <= 0.0 and stance > 0.9 and not busy():
 		vel.y = 2.7
 		falling = 0.001
-		stamina -= 0.06
+		_spend(JUMP_COST)
+		unsettled = 1.0
 		pos.y += 0.02
 
 func _handle(dt: float) -> void:
-	var running := sprint and Vector2(vel.x, vel.z).length() > 4.2
+	var running := hasty()
 	var ready := want_aim and not running and falling <= 0.0 and not busy()
 	var a := arm()
 	var slow := lerpf(0.75, 1.25, clampf(float(a["mass"]) / 8.0, 0.0, 1.0))
-	aim = move_toward(aim, 1.0 if ready else 0.0, dt / (0.30 * slow))
+	if a.has("zoom"):
+		slow *= 1.3
+	if ready and aim <= 0.0: # bringing it up is a movement as well
+		unsettled = maxf(unsettled, 0.55 * (0.4 if rested else 1.0))
+	aim = move_toward(aim, 1.0 if ready else 0.0, dt / (by_stance(AIM_SEC) * slow * (0.8 if rested else 1.0)))
 	lean = move_toward(lean, clampf(want_lean, -1.0, 1.0) if not running else 0.0, dt * 4.5)
 	if hold_breath and aim > 0.6:
-		lungs = maxf(0.0, lungs - dt / (BREATH_SEC * lerpf(0.45, 1.0, stamina)))
+		lungs = maxf(0.0, lungs - dt / (BREATH_SEC * lerpf(0.4, 1.0, stamina)))
 	else:
 		lungs = minf(1.0, lungs + dt * 0.28)
-	# The muzzle trails behind a quick turn and settles after it, more so for long and heavy weapons
+	focus = move_toward(focus, 1.0 if holding() else 0.0, dt / (FOCUS_SEC if holding() else 0.5))
+	# Aimed, the muzzle trails behind a quick turn and settles after it, more so for long and heavy weapons.
+	# From the hip it goes first and his look follows.
 	var turned := Vector2(-wrapf(yaw - _old_yaw, -PI, PI), pitch - _old_pitch)
 	_old_yaw = yaw
 	_old_pitch = pitch
 	var heavy := clampf(float(a["mass"]) * float(a["length"]) / 4.0, 0.2, 2.6)
-	lag = (lag - turned * minf(0.55, 0.22 * heavy)).limit_length(0.09) * exp(-dt * 9.0 / sqrt(heavy))
-	recoil *= exp(-dt * (7.5 if not trigger else 4.5))
+	var shouldered := smoothstep(0.2, 0.8, aim)
+	lag = (lag + turned * lerpf(0.42, -minf(0.45, 0.18 * heavy), shouldered)).limit_length(lerpf(FREE_RAD, 0.05, shouldered))
+	lag *= exp(-dt * lerpf(1.6, 9.0 / sqrt(heavy), shouldered))
+	unsettled = minf(1.0, unsettled + turned.length() * 0.35)
+	# Recoil is a spring: the shot sets it moving, his shoulder brings it back without a jerk
+	var pull := 15.0 if rested or stance < 0.25 else 12.0
+	_jolt += (-recoil * pull * pull - _jolt * 2.0 * pull) * dt
+	recoil += _jolt * dt
+	var back := pull * 0.42
+	_twist += (-tilt * back * back - _twist * 2.0 * back) * dt
+	tilt = (tilt + _twist * dt).limit_length(0.05)
 
 func _shoot(dt: float) -> void:
 	_cycle -= dt
@@ -427,7 +496,7 @@ func _shoot(dt: float) -> void:
 		_burst = 0
 	if not trigger and arm()["modes"][g["mode"]] == "semi":
 		_burst = 0
-	if _burst <= 0 or busy() or falling > 0.0 or (sprint and Vector2(vel.x, vel.z).length() > 4.2):
+	if _burst <= 0 or busy() or falling > 0.0 or hasty():
 		_cycle = maxf(_cycle, 0.0)
 		return
 	if not g["chamber"]:
@@ -457,10 +526,24 @@ func _fire() -> void:
 	else:
 		g["chamber"] = false
 	# Recoil: the muzzle rises and wanders. A rest or the ground takes most of it.
-	var firm: float = by_stance([0.55, 0.80, 1.0]) * (0.30 if rested else 1.0) * lerpf(1.45, 1.0, aim) * lerpf(1.35, 1.0, stamina) * (1.4 if _limb("arm") else 1.0)
+	var firm: float = by_stance([0.55, 0.80, 1.0]) * (0.30 if rested else 1.0) * lerpf(1.45, 1.0, aim) * lerpf(1.35, 1.0, stamina) * (1.4 if _limb("arm") else 1.0) * (1.0 + 0.35 * unsettled)
 	var kick := Vector2(_rng.randfn(0.12, 0.9) * deg_to_rad(float(a["kick"][1])), deg_to_rad(float(a["kick"][0])) * _rng.randf_range(0.8, 1.2)) * firm
-	recoil += kick
-	climb += kick * 0.45
+	_push(kick * 0.8, Vector2(_rng.randfn(0.0, 1.0), _rng.randfn(0.25, 0.8)) * deg_to_rad(float(a["kick"][0]) * 0.40) * firm)
+	climb += kick * 0.75 # his view goes up with it, and he has to pull it down again
+	unsettled = minf(1.0, unsettled + 0.10 * firm)
+
+## Sets the weapon moving. `line` is about how far it gets with the sights in line, `off` how far out of line.
+func _push(line: Vector2, off: Vector2) -> void:
+	_jolt += line * 15.0 * 2.718
+	_twist += off * 6.3 * 2.718
+
+## A bullet or a burst close by. `hard` 1 pins him down by itself, `lasts` is how many seconds he stays down.
+func press(hard: float, lasts: float) -> void:
+	suppression = minf(1.0, suppression + hard)
+	_no_calm = maxf(_no_calm, CALM_SEC * (1.0 + 2.0 * suppression) * lasts)
+	unsettled = minf(1.0, unsettled + hard * 0.8)
+	var flinch := minf(0.4, hard) * 0.045 * (0.5 if rested else 1.0) # assumption: 0.3 degrees for a rifle bullet close by
+	_push(Vector2(_rng.randfn(0.0, 1.0), _rng.randf_range(-0.4, 1.0)) * flinch, Vector2(_rng.randfn(0.0, 1.0), _rng.randfn(0.0, 1.0)) * flinch * 0.6)
 
 # ------------------------------------------------------------------ wounds
 
@@ -498,8 +581,8 @@ func hurt(part: String, hard: float, by: int) -> void:
 	wounds.append({"part": part, "bleed": float(BLEED[part]) * clampf(hard, 0.15, 2.0) * _rng.randf_range(0.7, 1.3), "dressed": false, "tied": false})
 	pain = minf(1.0, pain + 0.4 * hard)
 	shock += {"head": 0.9, "torso": 0.55, "arm": 0.22, "leg": 0.32}[part] * hard
-	suppression = 1.0
-	recoil += Vector2(_rng.randf_range(-0.06, 0.06), _rng.randf_range(-0.05, 0.05))
+	press(1.0, 1.0)
+	_push(Vector2(_rng.randf_range(-0.06, 0.06), _rng.randf_range(-0.05, 0.05)), Vector2.ZERO)
 	rested = false
 	if shock > 1.0:
 		out = true

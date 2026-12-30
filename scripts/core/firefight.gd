@@ -16,6 +16,7 @@ signal ended(result: Dictionary)
 const STEP: float = 1.0 / 60.0
 const HOLD_SEC: float = 25.0 ## The attackers must have the place to themselves for this long.
 const PLACE_R: float = 34.0
+const NEAR_M: float = 7.5 ## A bullet that passes further off than this is nothing to him.
 const BREAK_OFF: float = 0.3 ## Same as CountryWar.BREAK_OFF_RATIO.
 
 var ground: FightGround
@@ -195,10 +196,12 @@ func _advance(b: Dictionary, to: Vector3, v: Vector3, dt: float) -> float:
 			continue
 		var close := Geometry3D.get_closest_point_to_segment(m.pos + Vector3(0.0, 0.8, 0.0), from, to)
 		var miss := close.distance_to(m.pos + Vector3(0.0, 0.8, 0.0))
-		if miss < 6.0 and float(b["gone"]) + from.distance_to(close) > 8.0 and not b["near"].has(m.id):
+		if miss < NEAR_M and float(b["gone"]) + from.distance_to(close) > 8.0 and not b["near"].has(m.id):
 			b["near"][m.id] = true
 			if m.side != b["side"] and from.distance_to(close) <= length * end + 0.5:
-				m.suppression = minf(1.0, m.suppression + 0.20 * (1.0 - miss / 7.0))
+				var press: Array = SmallArms.arm(b["arm"])["press"]
+				if miss < float(press[1]):
+					m.press(float(press[0]) * (1.0 - miss / (float(press[1]) + 1.0)), float(press[2]))
 			if from.distance_to(close) <= length * end + 0.5:
 				passed.emit(close, b["start"], v.length(), m)
 		if miss > 2.2:
@@ -300,7 +303,7 @@ func _go_off(g: Dictionary) -> void:
 		var d := m.pos.distance_to(at)
 		if d > float(spec["reach"]) * 1.6:
 			continue
-		m.suppression = minf(1.0, m.suppression + 1.2 * (1.0 - d / (float(spec["reach"]) * 1.6)))
+		m.press(1.2 * (1.0 - d / (float(spec["reach"]) * 1.6)), 1.6) # his own side's too
 		if d > float(spec["reach"]):
 			continue
 		# Fragments fly straight: count the parts of him the burst can see

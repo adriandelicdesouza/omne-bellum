@@ -217,7 +217,7 @@ func order(dt: float) -> void:
 	man.hold_breath = shift and man.want_aim
 	man.sprint = shift and not man.want_aim and keys.y < -0.5
 	if man.sprint and _stance < 0.9 and keys.y < -0.5:
-		_stance = Rifleman.STANDING
+		_stance = Rifleman.STANDING if _stance < 0.4 else _stance
 	man.pace = _pace
 	man.want_stance = _stance
 	man.want_lean = Input.get_axis("lean_left", "lean_right")
@@ -271,7 +271,7 @@ func look(dt: float, before: Vector3, part: float) -> void:
 		turn_to = turn_to * Basis(Vector3.BACK, 0.9)
 	var narrow := 1.0
 	if man.aim > 0.0 and not third:
-		narrow = lerpf(1.0, 0.92 if held.scoped() else 0.72, smoothstep(0.0, 1.0, man.aim))
+		narrow = lerpf(1.0, 0.92 if held.scoped() else 0.72, smoothstep(0.0, 1.0, man.aim)) * lerpf(1.0, 0.94 if held.scoped() else 0.78, smoothstep(0.0, 1.0, man.focus))
 	elif third:
 		narrow = lerpf(1.0, 0.75, man.aim)
 	camera.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(fov() * 0.5)) * narrow))
