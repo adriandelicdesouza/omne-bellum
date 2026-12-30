@@ -7,7 +7,7 @@ const TERRAIN: Dictionary = {"mountain": "mountain", "hills": "hills", "coast": 
 const MIDDLE := Vector2(0.0, -40.0) ## FightGround.middle
 ## What each kind of work is for a man on the ground.
 const WORKS: Dictionary = {
-	"trench": "trench", "trench_connector": "trench", "sandbag_wall": "sandbags",
+	"trench": "trench", "trench_connector": "trench", "sap": "trench", "rifle_pit": "nest", "sandbag_wall": "sandbags",
 	"rifle_pillbox": "nest", "mg_pillbox": "nest", "at_pillbox": "nest", "rifle_garrison": "nest", "mg_garrison": "nest"
 }
 const GUARD: String = "guard:" ## Townspeople under arms have no records of their own.

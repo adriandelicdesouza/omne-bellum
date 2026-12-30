@@ -16,6 +16,7 @@ var _wish: Dictionary = {"attacking": true, "side": "west", "kit": "rifleman"}
 
 
 func _ready() -> void:
+	DevConsole.attach(self)
 	WarWindow.dress()
 	for old in ["SectorSim", "AIDirector"]: # they belong to the earlier game
 		get_node("/root/" + old).process_mode = Node.PROCESS_MODE_DISABLED

@@ -17,6 +17,8 @@ const LEARNS: Dictionary = {
 }
 const LINE: Array[String] = ["mg_garrison", "rifle_garrison", "barbed_wire", "barbed_wire"]
 const FORTRESS_LINE: Array[String] = ["mg_garrison", "rifle_garrison", "barbed_wire", "barbed_wire", "at_pillbox", "mg_garrison", "tank_traps", "tank_traps", "minefield", "mg_pillbox", "howitzer_garrison"]
+const DUGOUTS: int = 2
+const SAP_TO_M: float = 150.0
 const BASES_PER_FACTORY: int = 7
 const PATIENCE_SEC: float = 9000.0 ## Seconds of quiet that lower the odds it asks for by 1.
 
@@ -59,12 +61,32 @@ func _plan_learning(war: CountryWar) -> void:
 
 ## Marks out the next piece of a joined trench line towards an enemy, if one is missing.
 func _dig(war: CountryWar, coord: Vector2i, toward: Vector2i) -> bool:
-	var dug: Array[Dictionary] = war.buildings(coord, "trench", false)
-	for piece in CountryTrenches.plan(HexMath.to_world_2d(toward - coord, 1.0).normalized()):
+	var dug: Array = war.buildings(coord, "", false).filter(CountryTrenches.is_trench)
+	var way: Vector2 = HexMath.to_world_2d(toward - coord, 1.0).normalized()
+	var pieces: Array[Array] = CountryTrenches.plan(way)
+	for i in range(pieces.size()):
+		var piece: Array = pieces[i]
 		if dug.any(func(s: Dictionary) -> bool: return (s["pos"] as Vector3).distance_to(piece[0]) < 1.0 and (s["end_pos"] as Vector3).distance_to(piece[1]) < 1.0):
 			continue
-		if war.place(faction, coord, "trench", piece[0], 0.0, piece[1])["ok"]:
+		if war.place(faction, coord, "trench_connector" if i < CountryTrenches.WAY_UP.size() - 1 else "trench", piece[0], 0.0, piece[1])["ok"]:
 			return true
+	return false
+
+
+## Behind a finished line: a dugout against shells, and a sap towards a base that is to be taken.
+func _dig_more(war: CountryWar, coord: Vector2i, toward: Vector2i) -> bool:
+	var here: Array[Dictionary] = war.buildings(coord, "", false)
+	var way: Vector2 = HexMath.to_world_2d(toward - coord, 1.0).normalized()
+	var right := Vector2(-way.y, way.x)
+	if war.buildings(coord, "dugout", false).size() < DUGOUTS and war.stock(coord).get_material("bmats") >= 100:
+		for side in [1.0, -1.0]:
+			var at: Vector2 = way * 78.0 + right * 21.0 * side
+			var spot: Array = CountryTrenches.dugout_spot(here, Vector3(at.x, 0.0, at.y))
+			if war.place(faction, coord, "dugout", spot[0], spot[1])["ok"]:
+				return true
+	if war.objective_at(faction, toward) == "take" and war.buildings(coord, "sap", false).is_empty():
+		var from: Vector2 = way * CountryTrenches.FIRE_LINE[0].x
+		return war.place_line(faction, coord, "sap", TrenchShapes.lay("sawtooth", from, way * SAP_TO_M, right))["ok"]
 	return false
 
 
@@ -108,6 +130,8 @@ func _plan_building(war: CountryWar, own: Array[Vector2i]) -> void:
 			var next: String = _next_work(war, coord)
 			if next != LINE[0] and _dig(war, coord, facing[0]["coord"]):
 				continue # a gun first, then the trench
+			if next.is_empty() and _dig_more(war, coord, facing[0]["coord"]):
+				continue
 			if not next.is_empty():
 				war.build(faction, coord, next, facing[0]["coord"])
 				continue
