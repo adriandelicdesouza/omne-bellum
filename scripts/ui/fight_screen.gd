@@ -41,6 +41,9 @@ var _page: VBoxContainer
 var _open: String = ""
 var _heads: Label
 var _flinch: float = 0.0
+var _breath: ColorRect
+var _far_sight := CameraAttributesPractical.new()
+var _glass_sight := CameraAttributesPractical.new() ## the same through a scope
 var _last_blood: float = 1.0
 
 const VEIL_CODE: String = """
@@ -188,7 +191,19 @@ func _feel(delta: float, man: Rifleman) -> void:
 	var weak := smoothstep(0.95, Rifleman.FAINT_BLOOD, man.blood)
 	_paint.set_shader_parameter("grey", clampf(weak * 0.85 + man.shock * 0.3, 0.0, 1.0))
 	_paint.set_shader_parameter("narrow", clampf(man.suppression * 0.62 + weak * 0.4 + (1.0 - man.stamina) * 0.15, 0.0, 1.0))
-	_paint.set_shader_parameter("blur", clampf(man.suppression * 0.75 + man.pain * 0.45 + sound.deafened * 0.8, 0.0, 1.0))
+	_paint.set_shader_parameter("blur", clampf(man.suppression * 0.55 + man.pain * 0.45 + sound.deafened * 0.8, 0.0, 1.0))
+	# Under fire the distance goes soft, while what is near him stays clear enough to get into cover
+	var soft := smoothstep(0.12, 1.0, man.suppression)
+	for lens in [_far_sight, _glass_sight]:
+		lens.dof_blur_far_enabled = soft > 0.02 and man.fit()
+		lens.dof_blur_far_distance = lerpf(60.0, 9.0, soft) * (1.0 if lens == _far_sight else 4.0)
+		lens.dof_blur_far_transition = lerpf(60.0, 22.0, soft)
+		lens.dof_blur_amount = soft * 0.16
+	# His breath shows only while he is short of it (D16)
+	_breath.visible = man.fit()
+	_breath.modulate.a = move_toward(_breath.modulate.a, 0.75 if man.stamina < 0.97 else 0.0, delta * 1.5)
+	_breath.size.x = 170.0 * man.stamina
+	_breath.color = Color(0.86, 0.87, 0.82).lerp(Color(0.86, 0.45, 0.22), 1.0 - smoothstep(0.1, 0.5, man.stamina))
 	_paint.set_shader_parameter("red", clampf(_flinch * 0.85 + minf(0.35, man.bleeding() * 14.0), 0.0, 1.0))
 	_paint.set_shader_parameter("dark", clampf(_gone * 1.4, 0.0, 0.94) if not man.fit() else 0.0)
 
@@ -231,6 +246,15 @@ func _dress() -> void:
 	_heads.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_heads.visible = false
 	_task.text = task_words()
+	_breath = ColorRect.new()
+	_breath.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_breath.modulate.a = 0.0
+	layer.add_child(_breath)
+	_breath.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_breath.position = Vector2(28.0, get_viewport().get_visible_rect().size.y - 34.0)
+	_breath.size = Vector2(170.0, 3.0)
+	driver.camera.attributes = _far_sight
+	driver.held.sharpen(_glass_sight)
 	_middle = PanelContainer.new()
 	_middle.add_theme_stylebox_override("panel", WarWindow._flat(Color(0.05, 0.055, 0.055, 0.82), 28.0))
 	layer.add_child(_middle)
@@ -369,7 +393,7 @@ func _show(what: String) -> void:
 			_choice("Back to the country" if next.has("handover") else "Leave the fight", _leave)
 		"keys":
 			_page.add_child(WarWindow._text("CONTROLS", 28))
-			for words in ["[W][A][S][D] move    [Shift] sprint, or hold your breath while aiming", "[Mouse wheel] walk slower or faster    [Ctrl] + wheel: stand higher or lower", "[C] crouch    [Z] lie down    [Q][E] lean    [Space] jump or climb", "Left button: fire    Right button: sights    [V] single shots or bursts", "[R] reload    hold [R]: feel how full the magazine is", "[Page up][Page down] set the sights    [B] rest the weapon", "[1] main weapon    [2] pistol    hold [G] grenade    hold [H] smoke", "[5] bandage    [6] tourniquet    [7] morphine    [8] saline", "[F] help a wounded man, or take a fallen man's weapon", "[T] orders to the men near you    [K] compass    [P] third person", "[Alt] look around    [F3] what everybody is thinking"]:
+			for words in ["[W][A][S][D] move    [Shift] sprint, or steady your aim", "[Mouse wheel] walk slower or faster    [Ctrl] + wheel: stand higher or lower", "[C] crouch    [Z] lie down    [Q][E] lean    [Space] jump or climb", "Left button: fire    Right button: sights    [V] single shots or bursts", "[R] reload    hold [R]: feel how full the magazine is", "[Page up][Page down] set the sights    [B] rest the weapon", "[1] main weapon    [2] pistol    hold [G] grenade    hold [H] smoke", "[5] bandage    [6] tourniquet    [7] morphine    [8] saline", "[F] help a wounded man, or take a fallen man's weapon", "[T] orders to the men near you    [K] compass    [P] third person", "[Alt] look around    [F3] what everybody is thinking"]:
 				_page.add_child(WarWindow._text(KeyBindings.shown(words), 15))
 			_choice("Back", func() -> void: _close())
 		"end": _result()

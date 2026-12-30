@@ -15,6 +15,7 @@ const ERROR_LEAST: float = 0.0034 ## and how good a frightened man's aim gets.
 const SETTLE_SEC: float = 1.3
 
 class Mind:
+	var spent: bool = false ## Out of breath: he does not run until he has some again.
 	var man: Rifleman
 	var facts: Dictionary = {}
 	var goal: String = "HoldSector"
@@ -265,6 +266,13 @@ func _carry_out(mind: Mind, step_name: String, threat: Vector3, goal_at: Vector3
 			m.pace = 0.8
 		_:
 			m.want_stance = _firing_stance(mind)
+	# He keeps some breath for the fight, unless he is being shot at
+	if m.stamina < 0.25:
+		mind.spent = true
+	elif m.stamina > 0.6:
+		mind.spent = false
+	if mind.spent and m.suppression < 0.3:
+		m.sprint = false
 	if going == Vector3.INF:
 		mind.spot = Vector3.INF
 		if contact and mind.target == null and not m.busy():
