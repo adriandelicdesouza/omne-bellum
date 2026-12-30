@@ -428,6 +428,11 @@ func can_claim(faction: String, coord: Vector2i) -> Dictionary:
 	return _no("Only ground next to one of your bases can be claimed.")
 
 
+## Whether a side has the technology for something, whatever else it lacks.
+func knows_how(faction: String, def_id: String) -> bool:
+	return _needs_step(faction, def_id)["ok"]
+
+
 func can_build(faction: String, coord: Vector2i, def_id: String) -> Dictionary:
 	var t: Dictionary = towns.get(coord, {})
 	if t.is_empty() or t["faction"] != faction or t["site"]:
@@ -842,34 +847,70 @@ func _tick_gathering(dt: float) -> void:
 				sp.add_material("bmats", made)
 
 
+## What the crew of a base is at work on: the oldest thing not finished, or else something shot up that it mends.
+## Nothing when there is neither.
+func worksite(coord: Vector2i) -> Dictionary:
+	var t: Dictionary = towns.get(coord, {})
+	if t.is_empty():
+		return {}
+	var hurt: Dictionary = {}
+	for s in _structures(coord, t["faction"]):
+		if s["state"] == "blueprint" or s["state"] == "upgrading":
+			return s
+		if s["state"] == "built" and float(s["hp"]) < float(s["max_hp"]) - 0.5:
+			hurt = s
+	return {} if t.get("decaying", false) else hurt
+
+
+## Whether the work on something has stopped because a material it needs has run out.
+func lacks_materials(coord: Vector2i, s: Dictionary) -> bool:
+	if s["state"] == "built":
+		return false
+	var cost: Dictionary = BaseCatalog.upgrade_cost(s["def_id"], int(s["target_tier"]))
+	for mat in cost:
+		if mat == "shovel_work" or int(cost[mat]) <= 0 or stock(coord).get_material(mat) > 0:
+			continue
+		if float(s["materials_spent"].get(mat, 0)) / float(cost[mat]) <= float(s["build_progress"]) + 0.001 and int(s["materials_spent"].get(mat, 0)) < int(cost[mat]):
+			return true
+	return false
+
+
 func _tick_building(dt: float) -> void:
 	for coord in towns.keys():
 		var t: Dictionary = towns[coord]
 		var sp: Stockpile = stock(coord)
 		var work: float = (CREW_WORK_PER_SEC + SOLDIER_WORK_PER_SEC * float(men_in(coord, t["faction"]))) * dt * (1.5 if knows(t["faction"], "engineers") else 1.0)
-		var busy: bool = false
-		var hurt: Dictionary = {}
-		for s in _structures(coord, t["faction"]):
-			if s["state"] == "built" and float(s["hp"]) < float(s["max_hp"]) - 0.5:
-				hurt = s
-			if s["state"] != "blueprint" and s["state"] != "upgrading":
-				continue
-			busy = true
+		var site: Dictionary = worksite(coord) # one crew, one building at a time
+		if not site.is_empty() and site["state"] != "built":
+			var s: Dictionary = site
 			var have: Dictionary = sp.materials.duplicate()
 			var res: Dictionary = builder.work_structure(s["id"], work / _digging(s), have)
 			for mat in res["consumed"]:
 				sp.take_material(mat, res["consumed"][mat])
 			if res["completed"]:
 				_on_built(coord, s)
-			break # one crew, one building at a time
+			site = {}
 		t["mending"] = float(t.get("mending", 0.0)) + dt
-		if not busy and not hurt.is_empty() and not t.get("decaying", false) and float(t["mending"]) >= SWEEP_SEC:
+		if not site.is_empty() and float(t["mending"]) >= SWEEP_SEC:
 			var have: Dictionary = sp.materials.duplicate()
-			var res: Dictionary = builder.repair_structure(hurt["id"], work / dt * float(t["mending"]) / _digging(hurt), have)
+			var res: Dictionary = builder.repair_structure(site["id"], work / dt * float(t["mending"]) / _digging(site), have)
 			for mat in res["consumed"]:
 				sp.take_material(mat, res["consumed"][mat])
 		if float(t["mending"]) >= SWEEP_SEC:
 			t["mending"] = 0.0
+
+
+## Work soldiers put in at a base outside the country's own clock: `man_seconds` of it, while a battle was
+## played on the ground.
+func lend_hands(coord: Vector2i, man_seconds: float) -> void:
+	var s: Dictionary = worksite(coord)
+	if man_seconds <= 0.0 or s.is_empty() or s["state"] == "built":
+		return
+	var res: Dictionary = builder.work_structure(s["id"], man_seconds * SOLDIER_WORK_PER_SEC / _digging(s), stock(coord).materials.duplicate())
+	for mat in res["consumed"]:
+		stock(coord).take_material(mat, res["consumed"][mat])
+	if res["completed"]:
+		_on_built(coord, s)
 
 
 ## A trench takes as long as it is: the catalogue's work digs 8 m.
@@ -1758,7 +1799,7 @@ func _structures(coord: Vector2i, faction: String = "") -> Array:
 	if _indexed != builder.structures.size():
 		_by_hex.clear()
 		var ids: Array = builder.structures.keys()
-		ids.sort()
+		ids.sort_custom(func(a: String, b: String) -> bool: return a < b if a.length() == b.length() else a.length() < b.length()) # the tenth comes after the ninth
 		for id in ids:
 			var s: Dictionary = builder.structures[id]
 			(_by_hex.get_or_add(Vector2i(s["hex_coord"]), []) as Array).append(s)

@@ -8,7 +8,7 @@ const MIDDLE := Vector2(0.0, -40.0) ## FightGround.middle
 ## What each kind of work is for a man on the ground.
 const WORKS: Dictionary = {
 	"trench": "trench", "trench_connector": "trench", "sap": "trench", "rifle_pit": "nest", "sandbag_wall": "sandbags",
-	"rifle_pillbox": "nest", "mg_pillbox": "nest", "at_pillbox": "nest", "rifle_garrison": "nest", "mg_garrison": "nest"
+	"rifle_pillbox": "nest", "mg_pillbox": "nest", "at_pillbox": "nest", "rifle_garrison": "nest", "mg_garrison": "nest", "dugout": "dugout"
 }
 const GUARD: String = "guard:" ## Townspeople under arms have no records of their own.
 
@@ -47,7 +47,7 @@ static func setup_for(war: CountryWar, to: Vector2i, faction: String) -> Diction
 		"works": clampf(0.12 + 0.88 * (open_ground - 1.0) / CountryWar.COVER_MOST, 0.0, 1.0), "wreck": float(war.town(to).get("wreck", 0.0)),
 		"attackers": side_of.call(attacker), "side": side_of.call(faction), "kit": "rifleman", "handover": {"to": to}, "name": war.world.get_region(to)["name"]
 	}
-	setup["lines"] = lines_of(war, to, attacks[0]["from"])
+	setup["lines"] = lines_of(war, to, attacks[0]["from"]) + sites_of(war, to, attacks[0]["from"])
 	setup[side_of.call(attacker)] = in_attack
 	setup[side_of.call(holder)] = in_defence
 	return setup
@@ -55,11 +55,25 @@ static func setup_for(war: CountryWar, to: Vector2i, faction: String) -> Diction
 ## The finished works round a base, turned so that the attack comes from the south of the fight's ground
 ## and the base's middle is the middle of its village. Lengths are the same in both, in metres.
 static func lines_of(war: CountryWar, to: Vector2i, from: Vector2i) -> Array:
+	return _works(war, to, from, ["built", "upgrading"])
+
+## What is still being built there, each piece with how far it has got. The garrison goes on with the one the
+## base's crew was at.
+static func sites_of(war: CountryWar, to: Vector2i, from: Vector2i) -> Array:
+	var site: Dictionary = war.worksite(to)
+	var out := _works(war, to, from, ["blueprint"])
+	for w in out:
+		var s: Dictionary = war.builder.structures[w["id"]]
+		w["done"] = float(s["build_progress"])
+		w["at_work"] = site.get("id", "") == w["id"] and not war.lacks_materials(to, s)
+	return out
+
+static func _works(war: CountryWar, to: Vector2i, from: Vector2i, states: Array) -> Array:
 	var way := HexMath.to_world_2d(from, 1.0) - HexMath.to_world_2d(to, 1.0)
 	var turn := Vector2(0.0, 1.0).angle() - way.angle()
 	var out: Array = []
 	for s in war.buildings(to, "", false):
-		if not s["state"] in ["built", "upgrading"] or not WORKS.has(s["def_id"]):
+		if not s["state"] in states or not WORKS.has(s["def_id"]):
 			continue
 		var at := Vector2(s["pos"].x, s["pos"].z)
 		var ahead := Vector2(sin(s["yaw_rad"]), cos(s["yaw_rad"])) # the side it faces
@@ -71,7 +85,7 @@ static func lines_of(war: CountryWar, to: Vector2i, from: Vector2i) -> Array:
 				var half: float = (BaseCatalog.get_def(s["def_id"])["footprint_m"] as Vector2).y * 0.5
 				a = at - ahead * half
 				b = at + ahead * half
-		out.append({"kind": WORKS[s["def_id"]], "a": a.rotated(turn) + MIDDLE, "b": b.rotated(turn) + MIDDLE, "shelled": float(s["hp"]) < float(s["max_hp"]) * CountryTrenches.CUT})
+		out.append({"id": s["id"], "kind": WORKS[s["def_id"]], "a": a.rotated(turn) + MIDDLE, "b": b.rotated(turn) + MIDDLE, "shelled": float(s["hp"]) < float(s["max_hp"]) * CountryTrenches.CUT})
 	return out
 
 static func _men_at(war: CountryWar, coord: Vector2i, faction: String) -> Array:
@@ -106,6 +120,7 @@ static func conclude(war: CountryWar, to: Vector2i, result: Dictionary) -> void:
 				war._take_items(b["from"], "ammo_rifle", mini(war.items_in(b["from"], "ammo_rifle"), ceili(float(spent) / attacks.size())))
 		else:
 			war._take_items(to, "ammo_rifle", mini(war.items_in(to, "ammo_rifle"), spent))
+	war.lend_hands(to, float(result.get("worked", 0.0)))
 	war._men_dirty = true
 	var won: String = result.get("winner", "")
 	if won.is_empty():

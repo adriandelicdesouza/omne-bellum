@@ -248,6 +248,10 @@ func _place_window() -> void:
 		return
 	var room: Vector2 = get_viewport().get_visible_rect().size
 	var size: Vector2 = window.size
+	if window.put != null: # the player has moved it
+		window.position = (window.put as Vector2).clamp(Vector2.ZERO, (room - size).max(Vector2.ZERO))
+		return
+	size.y = maxf(size.y, window.reserve()) # so that its buttons stay where they are when the page changes
 	var at := Vector2.ZERO
 	if not camera.is_position_behind(_anchor):
 		at = camera.unproject_position(_anchor)
@@ -352,26 +356,45 @@ func _note(text: String, priority: String) -> void:
 
 # ------------------------------------------------------------------ mouse and keys
 
+## Whether the pointer is on a window, the technology tree, the trench strip or the pause menu.
+func _over_menu(at: Vector2) -> bool:
+	for menu in [window, tech, bar, _menu]:
+		if menu.visible and menu.get_global_rect().has_point(at):
+			return true
+	return false
+
+
+## The map only takes what begins on the map. A menu that closes or changes under the pointer lets the rest of a
+## click through, so a button let go counts only when it was pressed out here.
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		if _menu.visible or _over_menu(event.position):
+			return
+		if tech.visible:
+			if event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+				tech.visible = false
+			return
 	if _by_hand() and not _menu.visible and _draw_by_hand(event):
 		return
 	if event is InputEventMouseButton:
 		match event.button_index:
-			MOUSE_BUTTON_WHEEL_UP: _zoom_to = clampf(_zoom_to * 0.88, ZOOM_NEAR, _far)
-			MOUSE_BUTTON_WHEEL_DOWN: _zoom_to = clampf(_zoom_to / 0.88, ZOOM_NEAR, _far)
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				if event.pressed: # each notch also sends a release
+					_zoom_to = clampf(_zoom_to * (0.775 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 0.775), ZOOM_NEAR, _far)
 			MOUSE_BUTTON_RIGHT:
-				_spin = event.pressed
 				if event.pressed:
 					_moved = 0.0
-				elif _moved < 6.0:
-					stop_placing()
+				elif _spin and _moved < 6.0:
+					_done_placing()
+				_spin = event.pressed
 			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE:
 				if event.pressed:
 					_drag = true
 					_moved = 0.0
 				else:
+					var ours: bool = _drag
 					_drag = false
-					if _moved < 6.0 and event.button_index == MOUSE_BUTTON_LEFT and not _menu.visible:
+					if ours and _moved < 6.0 and event.button_index == MOUSE_BUTTON_LEFT and not _menu.visible:
 						click(event.position)
 	elif event is InputEventMouseMotion and _spin and not _menu.visible:
 		_moved += event.relative.length()
@@ -446,6 +469,16 @@ func stop_placing() -> void:
 	_drawing = false
 	bar.visible = false
 	view.hide_ghost()
+
+
+## Puts the thing in hand away and brings back the list it was picked from.
+func _done_placing() -> void:
+	if _placing.is_empty():
+		return
+	stop_placing()
+	if window.coord == _place_in and not tech.visible:
+		window.visible = true
+		window.refresh()
 
 
 ## Where the thing in hand would go: [start, end] in metres from the middle of the base, or nothing.
@@ -592,6 +625,12 @@ func _move_line() -> void:
 func _move_ghost() -> void:
 	if _placing.is_empty():
 		return
+	if not _drawing and _over_menu(_overlay.get_local_mouse_position()):
+		view.hide_ghost()
+		_seen = ""
+		_place_why = ""
+		_place_tip = " "
+		return
 	if bar.visible and bar.is_line():
 		_move_line()
 		return
@@ -657,7 +696,7 @@ func _put_down(at: Vector2) -> void:
 	if BaseCatalog.is_linear(_placing):
 		_line_from = spot[1]
 	elif CountryWar.ONE_PER_TOWN.has(_placing):
-		stop_placing()
+		_done_placing()
 
 
 ## Opens the window of whatever is under the pointer.
@@ -680,7 +719,7 @@ func _on_escape() -> void:
 	if _menu.visible:
 		_close_menu()
 	elif not _placing.is_empty():
-		stop_placing()
+		_done_placing()
 	elif tech.visible:
 		tech.visible = false
 	elif window.visible:
