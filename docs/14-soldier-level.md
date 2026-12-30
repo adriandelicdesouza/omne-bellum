@@ -32,9 +32,20 @@ and timed runs. Squad publishes no numbers for sway, recoil or suppression, so o
 - **Sway.** Running, turning, changing stance and raising the weapon unsettle it, and it calms down in a second or two, faster when low or rested and slower when spent. `Shift` while aiming holds his breath, which steadies him over two seconds and lets him look closer.
 - **Recoil.** It is in the weapon and the hands, never in the view. Each shot pushes the weapon back into his shoulder and it rides up (`Rifleman.ride`). Moving the mouse down brings the weapon down first and turns his look only after that; left alone, it comes back in about a second. A shot also throws the sights out of line (`Rifleman.tilt`), which only time puts right. Every push is spread over some hundredths of a second, so nothing jerks. The round goes where the barrel points. Crouching, lying down and resting the weapon all help.
 - **From the hip** the weapon turns ahead of his look, within a cone.
-- **Suppression.** Every near miss presses him, by the kind of weapon (`press` in `arms.json`). The deeper it goes, the longer it takes to fade. He flinches, sways more, and the distance goes soft while what is near stays clear. His own side's bullets do not press him, but their explosions do.
+- **Suppression.** Every near miss presses him, by the kind of weapon (`press` in `arms.json`). The deeper it goes, the longer it takes to fade. He flinches, sways more, and the corners of his view blur and close in. The whole view blurs only for a moment, when a round hits him or all but does. His own side's bullets do not press him, but their explosions do.
 
 The computer's soldiers live by the same rules, and save some breath for the fight.
+
+## Turning, stoppages and hits
+
+- **Turning.** The look turns first, then the front hand with the muzzle, and the shoulder last, as in the game Bodycam. So the
+  front sight runs ahead of the rear sight into a turn, and they come back into line when it ends. The round goes where the barrel
+  points. Bodycam publishes no figures, so the delays are ours.
+- **Stoppages and fumbles.** About one round in five hundred to a thousand fails to feed, and the reload key clears it. A magazine can
+  slip or not seat. Wounded arms, pain, tiredness, weight over 20 kg and fire make both likelier (`Rifleman.clumsiness`). The
+  odds are an assumption.
+- **Hits.** `hit_body.gd` holds a capsule for every part, on the joints of the soldier as drawn, measured from the picture.
+  `suite_hits.gd` holds the two together. A man down on the ground is met more roughly.
 
 ## What a man makes out
 

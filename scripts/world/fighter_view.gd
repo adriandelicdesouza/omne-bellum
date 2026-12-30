@@ -29,6 +29,10 @@ func _record() -> Dictionary:
 		"last_shot_sec": SectorSim.sector_time - man.last_shot
 	}
 
+## A man of a fight can be at any height, and is drawn at the height bullets meet him (HitBody).
+func _posture(_stance: int, ok: bool, treating: bool) -> Vector2:
+	return HitBody.posture(man, treating) if ok else Vector2.ZERO
+
 func update_pose(delta: float, show_player: bool) -> void:
 	if man.fit() or not _drawn or ground == null:
 		if limp != null: # he comes round: up from where he has been lying
@@ -36,6 +40,10 @@ func update_pose(delta: float, show_player: bool) -> void:
 			_shown_pos.y = man.pos.y + InfantrySim.BODY_CENTER_M
 			_dead_roll = 1.0
 			limp = null
+		# Drawn where bullets meet him: no trailing behind, or a head shot at a runner goes past (issue 41)
+		if man.fit():
+			_shown_pos = man.pos + Vector3(0.0, InfantrySim.BODY_CENTER_M, 0.0)
+			rotation.y = man.yaw
 		super(delta, show_player)
 		_carry_stains()
 		_drawn = _drawn or man.fit() and visible

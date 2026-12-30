@@ -323,8 +323,9 @@ func update_pose(delta: float, show_player: bool) -> void:
 	var treating: bool = ok and not (ent["activity"] as Dictionary).is_empty()
 	var digging: bool = bool(ent.get("digging", false)) or (ok and not ent["moving"] and String(ent["order"]) in ["HOLD", "EXCAVATE"] and ent["faction"] == "friendly" and String(ent["fire_target"]).is_empty() and not SectorSim.diggable_trench(ent).is_empty())
 	var aiming := ok and (not String(ent["fire_target"]).is_empty() or SectorSim.sector_time - float(ent["last_shot_sec"]) < 3.0)
-	_crouch = lerpf(_crouch, 1.0 if ok and (stance == 1 or treating) else 0.0, ease_k)
-	_prone = lerpf(_prone, 1.0 if ok and stance == 2 and not treating else 0.0, ease_k)
+	var posture := _posture(stance, ok, treating)
+	_crouch = lerpf(_crouch, posture.x, ease_k)
+	_prone = lerpf(_prone, posture.y, ease_k)
 	_dead_roll = move_toward(lerpf(_dead_roll, 0.0 if ok else 1.0, 1.0 - exp(-5.0 * delta)), 0.0 if ok else 1.0, delta * 0.05)
 	_raise = lerpf(_raise, 1.0 if aiming else (0.55 if stance == 2 else 0.0), 1.0 - exp(-9.0 * delta))
 	_work = lerpf(_work, 1.0 if ok and (treating or digging) else 0.0, ease_k)
@@ -332,6 +333,10 @@ func update_pose(delta: float, show_player: bool) -> void:
 	if ent["weapon"] != _weapon_id:
 		_arm(ent)
 	_bend(ent, treating)
+
+## How far down he is to be drawn: x toward kneeling, y toward flat on the ground.
+func _posture(stance: int, ok: bool, treating: bool) -> Vector2:
+	return Vector2(1.0 if ok and (stance == 1 or treating) else 0.0, 1.0 if ok and stance == 2 and not treating else 0.0)
 
 ## Ground covered by two steps: short at a walk, long at a run.
 func _cycle_m() -> float:

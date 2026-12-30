@@ -43,11 +43,13 @@ var _page: VBoxContainer
 var _open: String = ""
 var _heads: Label
 var _flinch: float = 0.0
+var _struck: float = 0.0 ## a round in him, or all but
 var _breath: ColorRect
 var _far_sight := CameraAttributesPractical.new()
 var _glass_sight := CameraAttributesPractical.new() ## the same through a scope
 var _last_blood: float = 1.0
 
+const ON_HIM_M: float = 0.75 ## assumption: a round this close to his eyes is on him
 const VEIL_CODE: String = """
 shader_type canvas_item;
 uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap, repeat_disable;
@@ -56,10 +58,12 @@ uniform float narrow = 0.0;
 uniform float blur = 0.0;
 uniform float red = 0.0;
 uniform float dark = 0.0;
+uniform float struck = 0.0;
 void fragment() {
 	vec2 p = (SCREEN_UV - 0.5) * vec2(1.25, 1.0);
 	float rim = length(p);
-	vec3 col = textureLod(screen, SCREEN_UV, blur * smoothstep(0.12, 0.62, rim) * 3.5).rgb;
+	// Only the corners go soft, unless a round is right on him
+	vec3 col = textureLod(screen, SCREEN_UV, max(blur * smoothstep(0.40, 0.74, rim) * 3.5, struck * 2.6)).rgb;
 	col = mix(col, vec3(dot(col, vec3(0.3, 0.6, 0.1))), grey);
 	col *= 1.0 - narrow * smoothstep(0.62 - narrow * 0.34, 0.92 - narrow * 0.28, rim);
 	col = mix(col, vec3(0.16, 0.02, 0.012), red * smoothstep(0.34, 0.80, rim));
@@ -138,6 +142,7 @@ func begin(setup: Dictionary) -> void:
 	driver.said.connect(say)
 	driver.asked.connect(_on_asked)
 	fight.hit.connect(_on_hit)
+	fight.passed.connect(_on_passed)
 	fight.fell.connect(_on_fell)
 	fight.shot.connect(func(who: Rifleman, _from: Vector3, _dir: Vector3) -> void:
 		if who.player:
@@ -205,13 +210,8 @@ func _feel(delta: float, man: Rifleman) -> void:
 	_paint.set_shader_parameter("grey", clampf(weak * 0.85 + man.shock * 0.3, 0.0, 1.0))
 	_paint.set_shader_parameter("narrow", clampf(man.suppression * 0.62 + weak * 0.4 + (1.0 - man.stamina) * 0.15, 0.0, 1.0))
 	_paint.set_shader_parameter("blur", clampf(man.suppression * 0.55 + man.pain * 0.45 + sound.deafened * 0.8, 0.0, 1.0))
-	# Under fire the distance goes soft, while what is near him stays clear enough to get into cover
-	var soft := smoothstep(0.12, 1.0, man.suppression)
-	for lens in [_far_sight, _glass_sight]:
-		lens.dof_blur_far_enabled = soft > 0.02 and man.fit()
-		lens.dof_blur_far_distance = lerpf(60.0, 9.0, soft) * (1.0 if lens == _far_sight else 4.0)
-		lens.dof_blur_far_transition = lerpf(60.0, 22.0, soft)
-		lens.dof_blur_amount = soft * 0.16
+	_struck = maxf(0.0, _struck - delta * 2.2)
+	_paint.set_shader_parameter("struck", _struck)
 	# His breath shows only while he is short of it (D16)
 	_breath.visible = man.fit()
 	_breath.modulate.a = move_toward(_breath.modulate.a, 0.75 if man.stamina < 0.97 else 0.0, delta * 1.5)
@@ -223,11 +223,21 @@ func _feel(delta: float, man: Rifleman) -> void:
 func _on_hit(whom: Rifleman, part: String, by: int) -> void:
 	if whom == driver.man:
 		_flinch = 1.0
+		_struck = 1.0
 		driver.shake = maxf(driver.shake, 0.7)
 		if whom.fit():
-			say("You are hit in the %s." % {"head": "head", "torso": "body", "arm": "arm", "leg": "leg"}[part])
+			say("You are hit in the %s." % whom.last_spot)
 	elif by == driver.man.id and whom.side != side:
 		tally["hits"] += 1
+
+## A near miss makes him start. One that all but hits him blurs everything for a moment.
+func _on_passed(at: Vector3, _from: Vector3, _speed: float, who: Rifleman) -> void:
+	if who != driver.man:
+		return
+	var miss := at.distance_to(who.eye())
+	driver.shake = maxf(driver.shake, 0.45 * clampf(1.0 - miss / 3.0, 0.0, 1.0))
+	if miss < ON_HIM_M:
+		_struck = maxf(_struck, 0.6)
 
 func _on_fell(whom: Rifleman) -> void:
 	if whom.last_hit_by == driver.man.id and whom.side != side:
