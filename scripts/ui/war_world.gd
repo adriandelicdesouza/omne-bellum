@@ -52,6 +52,7 @@ var _last_speed: float = 1.0
 
 
 func _ready() -> void:
+	DevConsole.attach(self)
 	for old in ["SectorSim", "AIDirector"]: # they belong to the earlier game
 		get_node("/root/" + old).process_mode = Node.PROCESS_MODE_DISABLED
 	if not WarDirector.campaign_active or WarDirector.country == null:
