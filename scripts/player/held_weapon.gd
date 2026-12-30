@@ -1,0 +1,238 @@
+class_name HeldWeapon
+extends Node3D
+## The weapon in the player's hands, as his own eyes see it. Where it points is Rifleman.sight_line():
+## the sights drift, trail behind a quick turn and jump with recoil, and the round goes where they are.
+## This node only draws that. It sits on the camera.
+
+const HIP := Vector3(0.140, -0.185, -0.47)
+const LOW := Vector3(0.10, -0.27, -0.30)
+const LENS_CODE: String = """
+shader_type spatial;
+render_mode unshaded, shadows_disabled;
+uniform sampler2D view : source_color, filter_linear;
+uniform vec2 shift = vec2(0.0);
+uniform float lit = 0.0;
+uniform int marks = 0;
+float line(float d, float w) { return 1.0 - smoothstep(w, w + 0.003, abs(d)); }
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	vec3 col = texture(view, UV).rgb;
+	float ink = 0.0;
+	if (marks == 0) { // fine cross with thick outer posts and a dot every mil
+		ink = max(line(p.x, 0.0035), line(p.y, 0.0035));
+		ink = max(ink, max(line(p.x, 0.013) * step(0.55, abs(p.y)), line(p.y, 0.013) * step(0.55, abs(p.x))));
+		vec2 near = abs(fract(p / 0.11 + 0.5) - 0.5) * 0.11;
+		ink = max(ink, (1.0 - smoothstep(0.008, 0.011, length(vec2(p.x, near.y)))) * step(abs(p.y), 0.5));
+		ink = max(ink, (1.0 - smoothstep(0.008, 0.011, length(vec2(p.y, near.x)))) * step(abs(p.x), 0.5));
+	} else { // chevrons for range, short lines for lead
+		for (int i = 0; i < 4; i++) {
+			vec2 q = p - vec2(0.0, float(i) * 0.12);
+			float arm = abs(q.y - abs(q.x) * 1.1);
+			ink = max(ink, (1.0 - smoothstep(0.007, 0.012, arm)) * step(abs(q.x), 0.04) * step(-0.005, q.y));
+		}
+		vec2 near = abs(fract(p / 0.08 + 0.5) - 0.5) * 0.08;
+		ink = max(ink, (1.0 - smoothstep(0.003, 0.006, near.x)) * step(abs(p.y), 0.028) * step(0.10, abs(p.x)) * step(abs(p.x), 0.66));
+	}
+	col = mix(col, vec3(0.01), ink * 0.92);
+	float rim = length(p);
+	if (rim > 1.0) discard;
+	float shade = smoothstep(0.86, 0.99, rim);
+	shade = max(shade, smoothstep(0.62, 1.05, length(p + shift)));
+	ALBEDO = mix(vec3(0.012, 0.016, 0.020), col, lit) * (1.0 - shade * lit);
+}
+"""
+
+var _model := MeshInstance3D.new()
+var _arms := MeshInstance3D.new()
+var _spare := MeshInstance3D.new()
+var _lens := MeshInstance3D.new()
+var _flash := OmniLight3D.new()
+var _glare := MeshInstance3D.new()
+var _brass: Array[Dictionary] = []
+var _brass_mesh := MultiMesh.new()
+var _scope: SubViewport
+var _scope_eye: Camera3D
+var _glass: ShaderMaterial
+var _id: String = ""
+var _form: Dictionary = {}
+var _kick: float = 0.0
+var _walk: float = 0.0
+var _at := HIP
+var _turn := Vector3.ZERO
+
+func _ready() -> void:
+	for mi in [_model, _arms, _spare, _lens, _glare]:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+	_glass = ShaderMaterial.new()
+	_glass.shader = Shader.new()
+	_glass.shader.code = LENS_CODE
+	_scope = SubViewport.new()
+	_scope.size = Vector2i(720, 720)
+	_scope.msaa_3d = Viewport.MSAA_2X
+	_scope.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_scope)
+	_scope_eye = Camera3D.new()
+	_scope_eye.far = 1600.0
+	_scope_eye.near = 0.8
+	_scope.add_child(_scope_eye)
+	_glass.set_shader_parameter("view", _scope.get_texture())
+	_flash.light_color = Color(1.0, 0.75, 0.45)
+	_flash.omni_range = 9.0
+	_flash.light_energy = 0.0
+	add_child(_flash)
+	var q := QuadMesh.new()
+	q.size = Vector2(0.20, 0.20)
+	var m := BattleFx._puff_material(Color(4.0, 2.6, 1.2, 1.0), false)
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	q.material = m
+	_glare.mesh = q
+	_glare.visible = false
+	_brass_mesh.transform_format = MultiMesh.TRANSFORM_3D
+	_brass_mesh.mesh = ArmMeshes.brass()
+	_brass_mesh.instance_count = 40
+	_brass_mesh.visible_instance_count = 0
+	var shells := MultiMeshInstance3D.new()
+	shells.multimesh = _brass_mesh
+	shells.top_level = true
+	shells.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shells.custom_aabb = AABB(Vector3(-400, -100, -400), Vector3(800, 300, 800))
+	add_child(shells)
+
+func _equip(m: Rifleman) -> void:
+	_id = m.gun()["id"]
+	var model: String = m.arm()["model"]
+	_form = ArmMeshes.FORM[model]
+	_model.mesh = ArmMeshes.of(model)
+	_arms.mesh = SoldierView.view_arms(model, EraLoader.look("friendly" if m.side == "west" else "enemy"))
+	_spare.mesh = ArmMeshes.magazine(model)
+	_lens.visible = _form.has("scope")
+	if _lens.visible:
+		var glass := QuadMesh.new()
+		glass.size = Vector2.ONE * float(_form["lens"]) * 2.0
+		glass.material = _glass
+		_lens.mesh = glass
+		_glass.set_shader_parameter("marks", 0 if model == "scoped_wood" else 1)
+	_at = LOW
+
+func scoped() -> bool:
+	return _form.has("scope")
+
+func fired(cam_basis: Basis, m: Rifleman) -> void:
+	_kick = 1.0
+	_flash.light_energy = 4.5
+	_glare.visible = true
+	_glare.scale = Vector3.ONE * randf_range(0.7, 1.4)
+	var port := global_transform * (_place() * Vector3(0.03, 0.02, -0.02))
+	_brass.append({"at": port, "v": cam_basis * Vector3(randf_range(1.6, 2.6), randf_range(1.0, 1.9), randf_range(0.2, 0.9)) + m.vel, "turn": Vector3(randf() * TAU, randf() * TAU, 0.0), "spin": randf_range(8.0, 24.0), "left": 1.6})
+	if _brass.size() > 40:
+		_brass.pop_front()
+
+func _place() -> Transform3D:
+	return _model.transform
+
+func muzzle() -> Vector3:
+	return _model.global_transform * (_form["muzzle"] as Vector3)
+
+## `cam` is where the player looks; the weapon is turned away from that by what the simulation says.
+func tick(dt: float, m: Rifleman, ground: FightGround, cam: Camera3D, lowered: bool) -> void:
+	if m.gun()["id"] != _id:
+		_equip(m)
+	var speed := Vector2(m.vel.x, m.vel.z).length()
+	var kind: String = m.action.get("kind", "")
+	var done := 1.0 - clampf(float(m.action.get("left", 0.0)) / float(m.action.get("total", 1.0)), 0.0, 1.0)
+	var aim := smoothstep(0.0, 1.0, m.aim)
+	_kick *= exp(-dt * 15.0)
+	_walk += dt * (2.0 + speed * 2.15)
+	var stride := clampf(speed / 3.7, 0.0, 1.35) * (1.0 - 0.82 * aim)
+
+	var want := HIP.lerp(Vector3(0.0, -float(_form["sight"]), -float(_form["eye"])), aim)
+	var turn := Vector3(0.0, 0.03, 0.0) * (1.0 - aim)
+	var pistol: bool = m.arm()["kind"] == "pistol"
+	if pistol:
+		want.z = lerpf(-0.46, want.z, aim)
+	if lowered or (m.sprint and speed > 4.2) or kind in ["climb", "care", "throw", "draw"]:
+		want = LOW + Vector3(0.0, -0.05 if kind != "" else 0.0, 0.0)
+		turn = Vector3(-0.35, 0.75, 0.30) if not pistol else Vector3(-0.7, 0.2, 0.0)
+		if kind in ["care", "throw", "draw", "climb"]:
+			want.y -= 0.30 * sin(PI * clampf(done, 0.0, 1.0)) + 0.06
+	_spare.visible = false
+	if kind == "reload":
+		var in_hand := smoothstep(0.0, 0.14, done) * (1.0 - smoothstep(0.88, 1.0, done))
+		want = want.lerp(Vector3(0.09, -0.135, -0.36), in_hand)
+		turn = turn.lerp(Vector3(0.26, 0.20, -0.50), in_hand)
+		want += Vector3(0.0, 0.012, 0.0) * sin(done * 40.0) * in_hand * (1.0 - smoothstep(0.0, 0.05, absf(done - 0.62)))
+		if done > 0.32 and done < 0.66: # the fresh magazine comes up from the pouch
+			var up := smoothstep(0.32, 0.62, done)
+			_spare.visible = true
+			_spare.transform = _model.transform * Transform3D(Basis.from_euler(Vector3(0.5 * (1.0 - up), 0.0, 0.3 * (1.0 - up))), (ArmMeshes.WELL[m.arm()["model"]] as Vector3) + Vector3(-0.06, -0.26, 0.10) * (1.0 - up))
+		if m.gun()["chamber"] == false and done > 0.78 and done < 0.92: # working the action
+			want.z += 0.018 * sin((done - 0.78) / 0.14 * PI)
+	# A wall in front pushes the weapon up and back
+	var ahead := cam.global_position + -cam.global_basis.z * 0.85
+	var wall := ground.trace(cam.global_position, ahead) if not pistol else {}
+	if not wall.is_empty():
+		var press := 1.0 - float(wall["t"])
+		want += Vector3(0.02, -0.10, 0.22) * press
+		turn += Vector3(0.75, 0.25, 0.0) * press
+	want += Vector3(sin(_walk) * 0.011, -absf(cos(_walk)) * 0.013, 0.0) * stride
+	turn += Vector3(cos(_walk * 2.0) * 0.006, sin(_walk) * 0.012, sin(_walk) * 0.018) * stride
+	var ease := 1.0 - exp(-dt * (22.0 if m.aim > 0.02 else 13.0))
+	_at = _at.lerp(want, ease)
+	_turn = _turn.lerp(turn, ease)
+	var off := m.lag + m.recoil + m.sway()
+	var swing := Basis.from_euler(Vector3(off.y, -off.x, m.lean * -0.06 * (1.0 - aim)))
+	var kicked := Vector3(0.0, -0.004 * _kick * (1.0 - aim), _kick * (0.030 if not pistol else 0.018) * (0.6 if m.rested else 1.0))
+	_model.transform = Transform3D(swing, Vector3.ZERO) * Transform3D(Basis.from_euler(_turn), _at + kicked)
+	_arms.transform = _model.transform
+	_arms.visible = kind != "climb"
+	_flash.light_energy = maxf(0.0, _flash.light_energy - dt * 70.0)
+	_flash.position = _model.transform * ((_form["muzzle"] as Vector3) + Vector3(0, 0.03, -0.1))
+	_glare.position = _model.transform * ((_form["muzzle"] as Vector3) + Vector3(0, 0, -0.05))
+	if _flash.light_energy < 2.8:
+		_glare.visible = false
+	_look_through(m, aim, cam)
+	_drop_brass(dt, ground)
+
+func _look_through(m: Rifleman, aim: float, cam: Camera3D) -> void:
+	if not _lens.visible:
+		_scope.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
+	var seat: Vector3 = _form["scope"]
+	_lens.transform = _model.transform * Transform3D(Basis.IDENTITY, seat + Vector3(0, 0, -0.004))
+	var on := aim > 0.55
+	_scope.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+	_glass.set_shader_parameter("lit", smoothstep(0.6, 0.95, aim))
+	if not on:
+		return
+	var gap := float(_form["eye"]) - seat.z
+	_scope_eye.fov = rad_to_deg(2.0 * atan(float(_form["lens"]) / gap)) / float(m.arm()["zoom"])
+	var line := m.sight_line()
+	_scope_eye.global_transform = Transform3D(Basis.looking_at(line, Vector3.UP), cam.global_position)
+	# The dark ring slides in when the eye is not behind the glass
+	_glass.set_shader_parameter("shift", (m.lag + m.recoil * 0.7) * Vector2(9.0, -9.0) + Vector2(_at.x * 14.0, 0.0))
+
+func _drop_brass(dt: float, ground: FightGround) -> void:
+	var n := 0
+	for s in _brass:
+		s["left"] = float(s["left"]) - dt
+		var v: Vector3 = s["v"]
+		v.y -= SmallArms.G * dt
+		s["at"] = (s["at"] as Vector3) + v * dt
+		var low := ground.height(s["at"].x, s["at"].z) + 0.01
+		if s["at"].y < low:
+			s["at"].y = low
+			v = Vector3(v.x * 0.4, absf(v.y) * 0.25, v.z * 0.4)
+			s["spin"] = float(s["spin"]) * 0.4
+		s["v"] = v
+		s["turn"] = (s["turn"] as Vector3) + Vector3(1.0, 0.6, 0.0) * float(s["spin"]) * dt
+		_brass_mesh.set_instance_transform(n, Transform3D(Basis.from_euler(s["turn"]), s["at"]))
+		n += 1
+	_brass_mesh.visible_instance_count = n
+	_brass = _brass.filter(func(s: Dictionary) -> bool: return float(s["left"]) > 0.0)
+
+func put_away() -> void:
+	visible = false
+	_scope.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_id = ""

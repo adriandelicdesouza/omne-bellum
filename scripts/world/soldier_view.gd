@@ -26,6 +26,7 @@ var _laden: float = 0.0 # a crate in his arms, weapon slung
 var _crate: MeshInstance3D
 var _weapon_id: String = ""
 var _dead_roll: float = 0.0
+var _low_grip: float = 0.0 # keeps a big fist out of the player's sights
 var _kick: float = 0.0
 var _speed: float = 0.0
 var _seed: int = 0
@@ -41,7 +42,7 @@ func setup(id: String) -> void:
 	entity_id = id
 	name = "Soldier_" + id
 	_seed = absi(id.hash())
-	var ent := SectorSim.get_entity(id)
+	var ent := _record()
 	var friendly: bool = ent["faction"] == "friendly"
 	var medic: bool = ent["role"] == "Medic"
 	var key := "%s %d %s %d" % [ent["faction"], EraLoader.look(ent["faction"]).hash(), medic, _seed % 2]
@@ -65,6 +66,10 @@ func setup(id: String) -> void:
 	_dead_roll = 1.0 if ent["status"] != "ok" else 0.0
 	_turned.resize(_rest.size())
 	_at.resize(_rest.size())
+
+## What the simulation says about him. FighterView reads another simulation.
+func _record() -> Dictionary:
+	return SectorSim.get_entity(entity_id)
 
 ## A man given another job in his squad takes over the weapon that goes with it.
 func _arm(ent: Dictionary) -> void:
@@ -283,7 +288,7 @@ static func _strap(k: MeshKit, points: Array, width: float, color: Color) -> voi
 # ------------------------------------------------------------------ posing
 
 func update_pose(delta: float, show_player: bool) -> void:
-	var ent := SectorSim.get_entity(entity_id)
+	var ent := _record()
 	if ent.is_empty():
 		return
 	var is_player: bool = ent["controller"] == "PLAYER"
@@ -443,7 +448,11 @@ static func view_arms(model: String, look: Dictionary) -> ArrayMesh:
 	man._turned.resize(_rest.size())
 	man._at[R_ARM] = Vector3(0.21, -0.23, 0.50)
 	man._at[L_ARM] = Vector3(-0.22, -0.25, 0.24)
-	man._hold(Transform3D.IDENTITY, WeaponMeshes.SUPPORT[model], Vector3(0.6, -0.8, 0.2), Vector3(-0.5, -0.8, 0.2))
+	if model.begins_with("pistol"): # both arms held out in front
+		man._at[R_ARM] = Vector3(0.19, -0.30, 0.62)
+		man._at[L_ARM] = Vector3(-0.19, -0.30, 0.60)
+	man._low_grip = ArmMeshes.FORM[model]["low"] if ArmMeshes.FORM.has(model) and ArmMeshes.FORM[model].has("low") else 0.0
+	man._hold(Transform3D.IDENTITY, ArmMeshes.support(model), Vector3(0.6, -0.8, 0.2), Vector3(-0.5, -0.8, 0.2))
 	var cloth := _paint(look, "cloth", Color(0.165, 0.155, 0.092, 0.96))
 	var k := MeshKit.new()
 	var part: Dictionary = body.parts["body"]
@@ -477,7 +486,7 @@ static func view_arms(model: String, look: Dictionary) -> ArrayMesh:
 func _hold(gun: Transform3D, support: Vector3, right_pole: Vector3, left_pole: Vector3) -> void:
 	var right_turn := gun.basis * _facing(Vector3(0, -0.25, -1), Vector3(-1, 0, 0), 1.0)
 	var left_turn := gun.basis * _facing(Vector3(0.55, 0.15, -0.8), Vector3(0.1, 1, 0.1), -1.0)
-	_reach(R_ARM, gun * WeaponMeshes.GRIP - right_turn * PALM, right_pole, right_turn)
+	_reach(R_ARM, gun * (WeaponMeshes.GRIP - Vector3(-0.012, _low_grip, 0.0)) - right_turn * PALM, right_pole, right_turn)
 	_reach(L_ARM, gun * support - left_turn * Vector3(-PALM.x, PALM.y, 0.0), left_pole, left_turn)
 
 ## Where the hands work: over a wounded man, or on a spade that goes in and lifts.

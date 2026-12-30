@@ -166,7 +166,7 @@ func step(dt: float) -> void:
 func _loose(m: Rifleman, from: Vector3, dir: Vector3) -> void:
 	var id: String = m.gun()["id"]
 	fired[m.side] = int(fired[m.side]) + 1
-	bullets.append({"pos": from, "vel": dir * float(SmallArms.arm(id)["speed"]) + m.vel, "arm": id, "by": m.id, "side": m.side, "g7": float(SmallArms.cartridge(id)["g7"]), "start": from, "gone": 0.0, "near": {}, "through": {}})
+	bullets.append({"pos": from, "vel": dir * float(SmallArms.arm(id)["speed"]) + m.vel, "arm": id, "by": m.id, "side": m.side, "g7": float(SmallArms.cartridge(id)["g7"]), "start": from, "gone": 0.0, "near": {}, "through": {}, "n": fired[m.side]})
 	shot.emit(m, from, dir)
 
 func _fly(dt: float) -> void:

@@ -160,7 +160,8 @@ func _play_world(kind: String, at: Vector3, gain: float, cutoff: float) -> void:
 	var off := at - cam.global_position
 	v.global_position = cam.global_position + (off.normalized() * 5.0 if off.length() > 1.5 else Vector3.ZERO)
 	var is_shot := SHOT_KINDS.has(kind)
-	v.stream = _streams[kind].pick_random()[nearest_cutoff(cutoff, SHOT_CUTOFFS_HZ if is_shot else CUTOFFS_HZ)]
+	var take: Array = _streams[kind].pick_random()
+	v.stream = take[mini(take.size() - 1, nearest_cutoff(cutoff, SHOT_CUTOFFS_HZ if is_shot else CUTOFFS_HZ))] # hand noises have only one
 	v.volume_db = linear_to_db(clampf(gain, 0.01, 1.0)) + (3.0 if is_shot else (2.0 if kind.begins_with("105") else 0.0))
 	v.pitch_scale = randf_range(0.97, 1.03) if is_shot else randf_range(0.94, 1.06)
 	v.play()

@@ -1,0 +1,414 @@
+class_name FightScreen
+extends Node3D
+## The soldier's level: one man in one fight. Runs the simulation and the heads of everybody in it, and
+## shows the little a soldier knows: what he can do here, how he feels, and what the fight is about.
+## There is no ammunition counter and no marker over anybody (D16).
+
+const SCENE: String = "res://scenes/firefight.tscn"
+const MENU: String = "res://scenes/menu.tscn"
+const ERA: String = "cold_war"
+const ORDERS: Array = [["Follow me", "follow"], ["Go where I am looking", "go"], ["Hold here", "hold"], ["Carry on by yourselves", ""]]
+
+## What the next fight will be; see Firefight._init. "side" and "kit" are the player's.
+static var next: Dictionary = {}
+
+var fight: Firefight
+var minds: FightMind
+var land: FightLandView
+var fx: FightFx
+var sound: FightSound
+var driver: FighterDriver
+var views: Dictionary = {}
+var side: String = "west"
+var tally: Dictionary = {"shots": 0, "hits": 0, "felled": 0, "men": 1}
+var _left_over: float = 0.0
+var _eye_before := Vector3.ZERO
+var _era_before: Dictionary = {}
+var _clock_before: float = 0.0
+var _speed_before: float = 1.0
+var _gone: float = 0.0 ## Seconds since the player's man fell.
+var _message: Label
+var _prompt: Label
+var _task: Label
+var _bearing: Label
+var _said_left: float = 0.0
+var _task_left: float = 14.0
+var _veil: ColorRect
+var _paint: ShaderMaterial
+var _middle: PanelContainer
+var _page: VBoxContainer
+var _open: String = ""
+var _heads: Label
+var _flinch: float = 0.0
+var _last_blood: float = 1.0
+
+const VEIL_CODE: String = """
+shader_type canvas_item;
+uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap, repeat_disable;
+uniform float grey = 0.0;
+uniform float narrow = 0.0;
+uniform float blur = 0.0;
+uniform float red = 0.0;
+uniform float dark = 0.0;
+void fragment() {
+	vec2 p = (SCREEN_UV - 0.5) * vec2(1.25, 1.0);
+	float rim = length(p);
+	vec3 col = textureLod(screen, SCREEN_UV, blur * smoothstep(0.12, 0.62, rim) * 3.5).rgb;
+	col = mix(col, vec3(dot(col, vec3(0.3, 0.6, 0.1))), grey);
+	col *= 1.0 - narrow * smoothstep(0.62 - narrow * 0.34, 0.92 - narrow * 0.28, rim);
+	col = mix(col, vec3(0.16, 0.02, 0.012), red * smoothstep(0.34, 0.80, rim));
+	COLOR = vec4(col * (1.0 - dark), 1.0);
+}
+"""
+
+func _ready() -> void:
+	for old in ["SectorSim", "AIDirector", "AudioAcoustics"]: # they belong to the earlier game
+		get_node("/root/" + old).process_mode = Node.PROCESS_MODE_DISABLED
+	_clock_before = GameState.sim_seconds
+	_speed_before = GameState.time_speed
+	GameState.time_speed = 1.0 # a man lives at the speed of the clock (D4)
+	_era_before = EraLoader.active_era
+	EraLoader.active_era = EraLoader.pack(ERA) if not EraLoader.pack(ERA).is_empty() else _era_before
+	PlayerInput.register()
+	UserSettings.load_file()
+	UserSettings.apply()
+	PictureDetail.apply(get_viewport())
+	begin(next if not next.is_empty() else invent({}))
+	_dress()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _exit_tree() -> void:
+	EraLoader.active_era = _era_before
+	GameState.sim_seconds = _clock_before
+	GameState.time_speed = _speed_before
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = false
+
+## A fight on its own, away from any campaign. Nobody is told how many men are on the other side.
+static func invent(wish: Dictionary) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	if wish.has("seed"):
+		rng.seed = int(wish["seed"])
+	var mine: String = wish.get("side", "west")
+	var attacking: bool = wish.get("attacking", true)
+	var theirs := "east" if mine == "west" else "west"
+	var strong := rng.randi_range(16, 34)
+	var setup := {
+		"seed": rng.randi() & 0xffffff, "terrain": wish.get("terrain", ["plains", "coast", "forest", "hills", "marsh", "pass"].pick_random() if not wish.has("seed") else "plains"),
+		"works": rng.randf_range(0.15, 0.9), "wreck": maxf(0.0, rng.randf_range(-0.5, 0.7)),
+		"attackers": mine if attacking else theirs, "side": mine, "kit": wish.get("kit", "rifleman")
+	}
+	var weak := roundi(strong * rng.randf_range(0.45, 0.95)) # assumption: whoever attacks has usually gathered more men
+	setup[setup["attackers"]] = range(strong).map(func(i: int) -> String: return "a%d" % i)
+	setup["east" if setup["attackers"] == "west" else "west"] = range(weak).map(func(i: int) -> String: return "d%d" % i)
+	return setup
+
+func begin(setup: Dictionary) -> void:
+	next = setup
+	side = setup.get("side", "west")
+	fight = Firefight.new(setup)
+	minds = FightMind.new(fight, int(setup["seed"]))
+	land = FightLandView.new()
+	add_child(land)
+	land.build(fight.ground, int(setup["seed"]))
+	fx = FightFx.new()
+	add_child(fx)
+	fx.watch(fight)
+	fx.ground_shake.connect(func(k: float) -> void: driver.shake = maxf(driver.shake, k))
+	sound = FightSound.new()
+	add_child(sound)
+	sound.watch(fight)
+	driver = FighterDriver.new()
+	add_child(driver)
+	driver.said.connect(say)
+	driver.asked.connect(_on_asked)
+	fight.hit.connect(_on_hit)
+	fight.fell.connect(_on_fell)
+	fight.shot.connect(func(who: Rifleman, _from: Vector3, _dir: Vector3) -> void:
+		if who.player:
+			tally["shots"] += 1)
+	fight.ended.connect(func(_r: Dictionary) -> void: _finish.call_deferred())
+	_become(fight.take_over(side, fight.ground.middle, setup.get("kit", "")))
+
+func _become(m: Rifleman) -> void:
+	if m == null:
+		return
+	driver.take(fight, m)
+	_eye_before = m.eye()
+	_gone = 0.0
+	_last_blood = m.blood
+
+# ------------------------------------------------------------------ time
+
+func _process(delta: float) -> void:
+	if fight == null:
+		return
+	if fight.result.is_empty():
+		_left_over = minf(_left_over + delta, 0.1)
+		while _left_over >= Firefight.STEP:
+			_left_over -= Firefight.STEP
+			_eye_before = driver.man.eye()
+			driver.order(Firefight.STEP)
+			minds.step(Firefight.STEP)
+			fight.step(Firefight.STEP)
+			driver.after_step()
+	var man := driver.man
+	driver.look(delta, _eye_before, clampf(_left_over / Firefight.STEP, 0.0, 1.0))
+	sound.ear = driver.camera.global_position
+	_draw_men(delta)
+	_feel(delta, man)
+	if not man.fit() and fight.result.is_empty():
+		_gone += delta
+	_words(delta, man)
+
+func _draw_men(delta: float) -> void:
+	for m in fight.men:
+		if not views.has(m.id):
+			var v := FighterView.new()
+			add_child(v)
+			v.follow(m)
+			views[m.id] = v
+			fx.views[m.id] = v
+		var view: FighterView = views[m.id]
+		view.update_pose(delta, true)
+		view.shadow_only(m == driver.man and not driver.third and m.fit())
+		if m == driver.man and not m.fit():
+			view.visible = false
+
+# ------------------------------------------------------------------ how he feels
+
+func _feel(delta: float, man: Rifleman) -> void:
+	_flinch = maxf(0.0, _flinch - delta * 1.3)
+	var weak := smoothstep(0.95, Rifleman.FAINT_BLOOD, man.blood)
+	_paint.set_shader_parameter("grey", clampf(weak * 0.85 + man.shock * 0.3, 0.0, 1.0))
+	_paint.set_shader_parameter("narrow", clampf(man.suppression * 0.62 + weak * 0.4 + (1.0 - man.stamina) * 0.15, 0.0, 1.0))
+	_paint.set_shader_parameter("blur", clampf(man.suppression * 0.75 + man.pain * 0.45 + sound.deafened * 0.8, 0.0, 1.0))
+	_paint.set_shader_parameter("red", clampf(_flinch * 0.85 + minf(0.35, man.bleeding() * 14.0), 0.0, 1.0))
+	_paint.set_shader_parameter("dark", clampf(_gone * 1.4, 0.0, 0.94) if not man.fit() else 0.0)
+
+func _on_hit(whom: Rifleman, part: String, by: int) -> void:
+	if whom == driver.man:
+		_flinch = 1.0
+		driver.shake = maxf(driver.shake, 0.7)
+		if whom.fit():
+			say("You are hit in the %s." % {"head": "head", "torso": "body", "arm": "arm", "leg": "leg"}[part])
+	elif by == driver.man.id and whom.side != side:
+		tally["hits"] += 1
+
+func _on_fell(whom: Rifleman) -> void:
+	if whom.last_hit_by == driver.man.id and whom.side != side:
+		tally["felled"] += 1
+
+# ------------------------------------------------------------------ what he is told
+
+func _dress() -> void:
+	var under := CanvasLayer.new()
+	under.layer = 1
+	add_child(under)
+	_veil = ColorRect.new()
+	_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_paint = ShaderMaterial.new()
+	_paint.shader = Shader.new()
+	_paint.shader.code = VEIL_CODE
+	_veil.material = _paint
+	under.add_child(_veil)
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(layer)
+	_task = _label(layer, 18, Control.PRESET_CENTER_TOP, Vector2(0.0, 46.0))
+	_bearing = _label(layer, 18, Control.PRESET_CENTER_TOP, Vector2(0.0, 18.0))
+	_message = _label(layer, 17, Control.PRESET_CENTER_BOTTOM, Vector2(0.0, -132.0))
+	_prompt = _label(layer, 17, Control.PRESET_CENTER_BOTTOM, Vector2(0.0, -96.0))
+	_heads = _label(layer, 12, Control.PRESET_TOP_LEFT, Vector2(14.0, 14.0))
+	_heads.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_heads.visible = false
+	_task.text = task_words()
+	_middle = PanelContainer.new()
+	_middle.add_theme_stylebox_override("panel", WarWindow._flat(Color(0.05, 0.055, 0.055, 0.82), 28.0))
+	layer.add_child(_middle)
+	_page = VBoxContainer.new()
+	_page.add_theme_constant_override("separation", 8)
+	_middle.add_child(_page)
+	_middle.visible = false
+
+func _label(layer: CanvasLayer, points: int, where: Control.LayoutPreset, off: Vector2) -> Label:
+	var l: Label = WarWindow._text("", points)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	l.add_theme_constant_override("shadow_offset_x", 1)
+	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.add_theme_constant_override("shadow_outline_size", 4)
+	layer.add_child(l)
+	l.set_anchors_and_offsets_preset(where)
+	l.grow_horizontal = Control.GROW_DIRECTION_END if where == Control.PRESET_TOP_LEFT else Control.GROW_DIRECTION_BOTH
+	if where == Control.PRESET_TOP_LEFT:
+		l.position = off
+	else:
+		l.offset_left = 0.0
+		l.offset_right = 0.0
+		l.offset_top = off.y
+		l.offset_bottom = off.y + 26.0
+	return l
+
+func task_words() -> String:
+	if fight.attackers == side:
+		return "Take the village to the north. It falls when only your side is left in it."
+	return "Hold the village. The attack will come from the south."
+
+func say(words: String) -> void:
+	_message.text = KeyBindings.shown(words)
+	_said_left = 3.2
+
+func _words(delta: float, man: Rifleman) -> void:
+	_said_left = maxf(0.0, _said_left - delta)
+	_message.modulate.a = minf(1.0, _said_left * 2.0)
+	_task_left = maxf(0.0, _task_left - delta)
+	_task.modulate.a = minf(1.0, _task_left)
+	if fight.held > 1.0 and fight.result.is_empty():
+		_task.modulate.a = 1.0
+		_task.text = "The village is ours. Hold it." if fight.attackers == side else "They have the village. Get back in."
+		_task_left = 3.0
+	_bearing.visible = driver.bearing_shown > 0.0 and man.fit()
+	if _bearing.visible:
+		var deg := int(fposmod(-rad_to_deg(man.yaw), 360.0))
+		var to := fight.ground.middle - man.pos
+		_bearing.text = "%03d°  %s     Village %d m, %03d°" % [deg, ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][roundi(deg / 45.0) % 8], roundi(to.length() / 10.0) * 10, int(fposmod(rad_to_deg(atan2(to.x, -to.z)), 360.0))]
+	if man.fit():
+		_prompt.text = KeyBindings.shown(driver.prompt())
+	elif _gone > 1.6 and fight.result.is_empty():
+		var more: bool = fight.left(side) > 0
+		_prompt.text = ("You are dead." if man.dead else "You have passed out. A comrade may still get to you.") + ("\n[Space] Go on as another man" if more else "")
+	else:
+		_prompt.text = ""
+	_heads.visible = _open == "minds"
+	if _heads.visible:
+		var lines := PackedStringArray()
+		for m in fight.men:
+			if m.fit():
+				lines.append(minds.describe(m))
+		_heads.text = "\n".join(lines)
+
+# ------------------------------------------------------------------ keys and pages
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	if event.physical_keycode == KEY_ESCAPE:
+		if _open in ["", "minds"]:
+			_show("pause")
+		elif _open != "end":
+			_close()
+	elif event.physical_keycode == KEY_F3:
+		_open = "" if _open == "minds" else ("minds" if _open.is_empty() else _open)
+	elif event.is_action("show_help") and _open.is_empty():
+		_show("keys")
+	elif event.physical_keycode == KEY_SPACE and not driver.man.fit() and _gone > 1.6 and fight.result.is_empty():
+		var m := fight.take_over(side, driver.man.pos)
+		if m != null:
+			tally["men"] += 1
+			_become(m)
+	elif _open == "orders" and event.physical_keycode >= KEY_1 and event.physical_keycode < KEY_1 + ORDERS.size():
+		_give(event.physical_keycode - KEY_1)
+		get_viewport().set_input_as_handled()
+
+func _on_asked(what: String) -> void:
+	if what == "orders" and _open.is_empty():
+		_show("orders")
+
+func _give(i: int) -> void:
+	_close()
+	var man := driver.man
+	var at := man.pos
+	if ORDERS[i][1] == "go":
+		var line := -driver.camera.global_basis.z
+		var meets := fight.ground.trace(man.eye(), man.eye() + line * 220.0)
+		at = meets["pos"] if not meets.is_empty() else man.eye() + line * 60.0
+	var heard := minds.order(man, ORDERS[i][1], at)
+	say("Nobody is near enough to hear you." if heard == 0 else ("%s." % ORDERS[i][0] if heard == 1 else "%s. %d men heard you." % [ORDERS[i][0], heard]))
+
+func _close() -> void:
+	_open = ""
+	_middle.visible = false
+	driver.locked = false
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _show(what: String) -> void:
+	_open = what
+	for c in _page.get_children():
+		_page.remove_child(c)
+		c.queue_free()
+	_middle.visible = true
+	_page.custom_minimum_size.x = 400.0 if what != "orders" else 240.0
+	# Orders are shouted while the fight goes on; the other pages stop it
+	if what != "orders":
+		driver.locked = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		get_tree().paused = what != "end"
+	match what:
+		"orders":
+			for i in range(ORDERS.size()):
+				_page.add_child(WarWindow._text("[%d]  %s" % [i + 1, ORDERS[i][0]], 17))
+			_page.add_child(WarWindow._text("[Esc]  Say nothing", 14, WarWindow.DIM))
+		"pause":
+			_page.add_child(WarWindow._text("PAUSED", 28))
+			_page.add_child(_wrapped(task_words()))
+			_choice("Go on", _close)
+			_choice("Controls", func() -> void: _show("keys"))
+			_choice("Leave the fight", _leave)
+		"keys":
+			_page.add_child(WarWindow._text("CONTROLS", 28))
+			for words in ["[W][A][S][D] move    [Shift] sprint, or hold your breath while aiming", "[Mouse wheel] walk slower or faster    [Ctrl] + wheel: stand higher or lower", "[C] crouch    [Z] lie down    [Q][E] lean    [Space] jump or climb", "Left button: fire    Right button: sights    [V] single shots or bursts", "[R] reload    hold [R]: feel how full the magazine is", "[Page up][Page down] set the sights    [B] rest the weapon", "[1] main weapon    [2] pistol    hold [G] grenade    hold [H] smoke", "[5] bandage    [6] tourniquet    [7] morphine    [8] saline", "[F] help a wounded man, or take a fallen man's weapon", "[T] orders to the men near you    [K] compass    [P] third person", "[Alt] look around    [F3] what everybody is thinking"]:
+				_page.add_child(WarWindow._text(KeyBindings.shown(words), 15))
+			_choice("Back", func() -> void: _close())
+		"end": _result()
+	_place.call_deferred()
+
+func _place() -> void:
+	_middle.reset_size()
+	var room := get_viewport().get_visible_rect().size
+	_middle.position = (room - _middle.size) * 0.5 if _open != "orders" else Vector2(room.x - _middle.size.x - 40.0, (room.y - _middle.size.y) * 0.5)
+
+func _wrapped(words: String) -> Label:
+	var l: Label = WarWindow._text(words, 15)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 400.0
+	return l
+
+func _choice(words: String, pressed: Callable) -> void:
+	var b := Button.new()
+	b.text = words
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 16)
+	b.add_theme_stylebox_override("normal", WarWindow._flat(Color(0.16, 0.17, 0.165, 0.55), 10.0))
+	b.add_theme_stylebox_override("hover", WarWindow._flat(Color(0.32, 0.32, 0.28, 0.85), 10.0))
+	b.add_theme_stylebox_override("pressed", WarWindow._flat(Color(0.1, 0.1, 0.1, 0.9), 10.0))
+	b.pressed.connect(pressed)
+	_page.add_child(b)
+
+func _finish() -> void:
+	await get_tree().create_timer(2.5).timeout
+	if is_inside_tree():
+		_show("end")
+
+func _result() -> void:
+	var r := fight.result
+	var won: bool = r["winner"] == side
+	var attacked: bool = r["attackers"] == side
+	_page.add_child(WarWindow._text("THE VILLAGE IS YOURS" if won and attacked else ("YOU HELD THE VILLAGE" if won else ("THE ATTACK FAILED" if attacked else "THE VILLAGE IS LOST")), 28))
+	_page.add_child(_wrapped("It took %d minutes. You lost %d of %d men." % [maxi(1, roundi(float(r["seconds"]) / 60.0)), (r["lost"][side] as Array).size(), r["started"][side]]))
+	_page.add_child(_wrapped("They left %d behind." % (r["lost"][fight.enemy_of(side)] as Array).size()))
+	_page.add_child(_wrapped("You fired %d rounds, %d of them hit, and %d men fell to you.%s" % [tally["shots"], tally["hits"], tally["felled"], "" if tally["men"] == 1 else " You were %d different men." % tally["men"]]))
+	if not next.has("handover"):
+		_choice("Fight somewhere else", func() -> void:
+			next = invent({"side": side, "attacking": attacked, "kit": next.get("kit", "rifleman")})
+			get_tree().reload_current_scene())
+	_choice("Main menu", _leave)
+
+func _leave() -> void:
+	get_tree().paused = false
+	get_tree().change_scene_to_file(MENU)
