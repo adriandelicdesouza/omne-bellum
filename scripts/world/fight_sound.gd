@@ -20,7 +20,7 @@ const TURN_SHARE: float = 0.7 ## assumption: how much of the real difference bet
 const CRACK_M: float = 3.0 ## The distance from the path at which a 5.56 mm crack is as loud as LOUD_CRACK.
 const LOUD_CRACK: float = 1.0 ## assumption: it should cut through everything but your own rifle
 const BOOM: float = 1.25 ## assumption: set by measurement against your own rifle
-const CRACKS_A_FRAME: int = 3 ## Building one takes a few milliseconds; past this the last one is heard again.
+const CRACKS_A_FRAME: int = 2 ## Building one takes a few milliseconds; past this the last one is heard again.
 const CRACK_LEAST: float = 0.05 ## Fainter ones are left out.
 const FADE_DB_SEC: float = 420.0 ## How fast an echo makes way for the next.
 const GROUND: Array[String] = ["step_field", "step_road", "step_road", "step_mud"] ## By FightGround.mark.
@@ -247,6 +247,7 @@ func _crack(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 		return
 	# assumption: half of the real fall-off in decibels, as with the blast
 	var loud := minf(1.4, LOUD_CRACK * sqrt(float(c["pascal"]) / _usual_crack()))
+	loud *= float(CrackSynth.TYPES[CrackSynth.type_of(who.arm()["kind"])]["level"])
 	if loud > CRACK_LEAST:
 		if _built_in != Engine.get_process_frames():
 			_built_in = Engine.get_process_frames()
@@ -276,7 +277,7 @@ func _build_crack(arm_id: String, from: Vector3, dir: Vector3, c: Dictionary, st
 		if late > 0.001 and late < CrackSynth.SECONDS - 0.02 and much > 0.02:
 			backs.append([late, minf(much, 0.8), there["miss"]])
 	backs.sort_custom(func(a: Array, b: Array) -> bool: return a[1] > b[1])
-	return CrackSynth.make(c["miss"], c["seconds"], ground_late, backs.slice(0, BACKS), _rng)
+	return CrackSynth.make(c["miss"], c["seconds"], ground_late, backs.slice(0, BACKS), _rng, CrackSynth.type_of(SmallArms.arm(arm_id)["kind"]))
 
 ## The pressure of a 5.56 mm crack at the muzzle's speed, CRACK_M from the path.
 static func _usual_crack() -> float:

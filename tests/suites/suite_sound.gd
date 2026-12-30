@@ -158,6 +158,14 @@ func _test_crack(t: SceneTree) -> void:
 	t.check(_energy(bare, 0.0, 0.002) > 20.0 * _energy(bare, 0.004, 0.006), "Acoustics: the wave comes first and is over at once")
 	t.check(_energy(bare, 0.008, 0.009) > 4.0 * _energy(bare, 0.006, 0.007), "Acoustics: the ground answers when the geometry says")
 	t.check(_energy(woods, 0.12, 0.124) > 2.0 * _energy(bare, 0.12, 0.124), "Sound: a tree sends the crack back")
+	# Each type of gun has its own: the bigger, the longer it goes on
+	var lasts: Array = []
+	for type in ["handgun", "rifle", "sniper", "autocannon", "tank"]:
+		rng.seed = 3
+		var x := _floats(CrackSynth.make(3.0, 0.0003, 0.008, [], rng, type))
+		lasts.append(_energy(x, 0.02, 0.2) / _energy(x, 0.0, 0.02))
+	t.check(range(4).all(func(i: int) -> bool: return lasts[i + 1] > lasts[i]), "Sound: a bigger gun's crack rolls on longer (%s)" % str(lasts))
+	t.check(CrackSynth.type_of("pistol") == "handgun" and CrackSynth.type_of("machine_gun") == "rifle" and CrackSynth.type_of("marksman") == "sniper" and CrackSynth.type_of("tank") == "tank", "Sound: every weapon has a type of crack")
 
 func _floats(w: AudioStreamWAV) -> PackedFloat32Array:
 	var data := w.data
