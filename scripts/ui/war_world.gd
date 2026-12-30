@@ -7,11 +7,13 @@ extends Node3D
 const MENU_SCENE: String = "res://scenes/menu.tscn"
 const AUTOSAVE_SEC: float = 300.0
 const ZOOM_NEAR: float = 9.0
-const AWAY: float = 1.43 ## How much further the long lens stands off to show as much.
+const LENS: float = 16.0 ## A very long lens: near things and far things are almost the same size, as on a model.
+const AWAY: float = 2.73 ## How much further the long lens stands off to show as much.
 const SPEEDS: Array[float] = [1.0, 2.0, 4.0]
 const NOTE_SEC: float = 14.0
 
 var view: ContinentView
+var sound: CountrySound
 var window: WarWindow
 var tech: TechWindow
 var enemy: CountryCommander
@@ -25,8 +27,8 @@ var _env: Environment
 var _focus := Vector3.ZERO
 var _zoom: float = 120.0
 var _zoom_to: float = 120.0
-var _turn: float = 0.0
-var _tilt: float = 0.95 ## radians above the ground
+var _turn: float = 0.62
+var _tilt: float = 0.84 ## radians above the ground
 var _spin: bool = false
 var _placing: String = "" ## what the pointer is about to put down
 var bar: TrenchBar
@@ -64,12 +66,15 @@ func _ready() -> void:
 	view = ContinentView.new()
 	add_child(view)
 	view.build(war, me)
+	sound = CountrySound.new()
+	add_child(sound)
+	sound.watch(view)
 	add_to_group("picture_detail")
 	PictureDetail.apply(get_viewport())
 	_far = view.size() * 2.1
 	camera = Camera3D.new()
-	camera.fov = 30.0 # a long lens, so the land looks like a model
-	camera.far = 4000.0
+	camera.fov = LENS
+	camera.far = 9000.0
 	add_child(camera)
 	camera.make_current()
 	_focus = view.centre_of(war.home_of(me))
@@ -96,15 +101,26 @@ func _light() -> void:
 	_env.ssao_intensity = 1.6
 	_env.fog_enabled = true
 	_env.fog_sky_affect = 0.0
+	_env.tonemap_white = 7.0
+	_env.glow_enabled = true # fire and tracer shine
+	_env.glow_hdr_threshold = 1.5
+	_env.glow_intensity = 0.32
+	_env.glow_bloom = 0.0
 	_env.adjustment_enabled = true
-	_env.adjustment_saturation = 0.95
-	_env.adjustment_contrast = 1.06
+	_env.adjustment_saturation = 0.9
+	_env.adjustment_contrast = 1.1
 	we.environment = _env
 	add_child(we)
 	_sun = DirectionalLight3D.new()
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	_sun.shadow_blur = 1.4
+	_sun.shadow_blur = 0.6
+	# Through a long lens nothing is close by, so the shadow map is spent on where the land is.
+	_sun.directional_shadow_split_1 = 0.62
+	_sun.directional_shadow_split_2 = 0.74
+	_sun.directional_shadow_split_3 = 0.86
+	_sun.directional_shadow_blend_splits = false
+	_sun.directional_shadow_fade_start = 0.98
 	add_child(_sun)
 
 
@@ -120,17 +136,18 @@ func _daylight() -> void:
 	var hour: float = WarDirector.day_time_hours
 	var day: float = smoothstep(4.5, 8.0, hour) * (1.0 - smoothstep(18.5, 21.5, hour))
 	var low: float = 1.0 - clampf(1.0 - absf(hour - 13.0) / 7.0, 0.0, 1.0)
-	_sun.rotation = Vector3(-lerpf(0.95, 0.42, low), lerpf(-1.2, 1.2, clampf((hour - 5.0) / 16.0, 0.0, 1.0)), 0.0)
+	_sun.rotation = Vector3(-lerpf(0.78, 0.4, low), lerpf(-1.2, 1.2, clampf((hour - 5.0) / 16.0, 0.0, 1.0)), 0.0)
 	_sun.light_color = Color(0.55, 0.65, 0.9).lerp(Color("ffe8cb").lerp(Color(1.0, 0.72, 0.46), low * low), day)
-	_sun.light_energy = lerpf(0.9, 1.75, day) * (1.0 - 0.35 * WarDirector.weather_rain)
-	_env.ambient_light_color = Color(0.36, 0.43, 0.6).lerp(Color(0.66, 0.72, 0.76), day)
-	_env.ambient_light_energy = lerpf(1.1, 0.8, day)
+	_sun.light_energy = lerpf(0.9, 2.7, day) * (1.0 - 0.35 * WarDirector.weather_rain)
+	_env.ambient_light_color = Color(0.36, 0.43, 0.6).lerp(Color(0.56, 0.68, 0.88), day)
+	_env.ambient_light_energy = lerpf(1.1, 0.62, day)
 	var haze: Color = Color(0.05, 0.07, 0.11).lerp(Color("7d8278"), day)
 	_env.background_color = haze
 	_env.fog_light_color = haze
-	_env.fog_density = 0.00016 + 0.0005 * WarDirector.weather_fog
+	_env.fog_density = 0.00005 + 0.00024 * WarDirector.weather_fog
+	view.sun_way = _sun.global_basis.z
 	view.daylight = day
-	_sun.directional_shadow_max_distance = clampf(_zoom * AWAY * 2.2, 60.0, 900.0)
+	_sun.directional_shadow_max_distance = _zoom * AWAY * lerpf(2.2, 1.3, smoothstep(0.3, 0.75, _tilt))
 
 
 func _build_screen(war: CountryWar, me: String) -> void:
@@ -220,6 +237,7 @@ func _place_camera() -> void:
 	var at: Vector3 = _focus + back
 	at.y = maxf(at.y, view.ground(at.x, at.z) + 1.5)
 	camera.look_at_from_position(at, _focus)
+	camera.near = maxf(0.05, _zoom * AWAY * 0.3 * sin(_tilt))
 	view.look_at_place(_focus, _zoom)
 
 
@@ -391,6 +409,7 @@ func _set_speed(speed: float) -> void:
 func show_tech() -> void:
 	window.visible = false
 	tech.visible = not tech.visible
+	sound.play_local("paper", -14.0)
 	tech.refresh()
 	tech.reset_size()
 	tech.position = ((get_viewport().get_visible_rect().size - tech.get_combined_minimum_size()) * 0.5).round()
@@ -632,6 +651,7 @@ func _put_down(at: Vector2) -> void:
 		view.refresh()
 		return
 	WarDirector.country.place(WarDirector.player_faction, _place_in, _placing, spot[0], _yaw_at(spot[0]), spot[1])
+	sound.play_local("dig", -14.0)
 	view.refresh()
 	if BaseCatalog.is_linear(_placing):
 		_line_from = spot[1]
@@ -652,6 +672,7 @@ func click(at: Vector2) -> void:
 	var s: Dictionary = view.structure_at(p)
 	_anchor = view.structure_pos(s) if not s.is_empty() else p
 	window.open(coord, s.get("id", ""))
+	sound.play_local("paper", -14.0)
 
 
 func _on_escape() -> void:

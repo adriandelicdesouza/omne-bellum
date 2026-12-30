@@ -226,6 +226,12 @@ func _settings() -> void:
 		UserSettings.put("fullscreen", not UserSettings.values["fullscreen"])
 		UserSettings.apply()
 		name_it.call())
+	var blood: Button = _choice("", Callable())
+	var say_blood := func() -> void: blood.text = "Blood and wounds: %s" % ("on" if UserSettings.values["blood"] else "off")
+	say_blood.call()
+	blood.pressed.connect(func() -> void:
+		UserSettings.put("blood", not UserSettings.values["blood"])
+		say_blood.call())
 	var detail: Button = _choice("", Callable())
 	var say_detail := func() -> void:
 		var level: int = int(UserSettings.values["detail"])
