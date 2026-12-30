@@ -10,6 +10,7 @@ func run(t: SceneTree) -> void:
 	_test_aim(t)
 	_test_wounds(t)
 	_test_eyes(t)
+	_test_weapon_shapes(t)
 	_test_fight_ends(t)
 	_test_handover(t)
 	_test_screen(t)
@@ -177,6 +178,36 @@ func _test_eyes(t: SceneTree) -> void:
 		minds._look(minds.mind_of(him), 1.0 / 60.0)
 	t.check(minds.mind_of(him).target == null, "Eyes: nobody sees behind his own back")
 	t.check(minds.describe(him).contains("Goal: ") and minds.describe(him).contains("Blocked: "), "Eyes: what he is about can be read in the inspector (D19)")
+
+
+## Lengths in metres of the well-known weapons of the 1980s these follow, from general knowledge.
+const LONG: Dictionary = {
+	"rifle_west": 1.006, "rifle_east": 0.943, "gun_west": 1.041, "gun_east": 1.060, "marksman_west": 1.118, "marksman_east": 1.225,
+	"pistol_west": 0.217, "pistol_east": 0.161
+}
+
+func _test_weapon_shapes(t: SceneTree) -> void:
+	for id in SmallArms.book()["arms"]:
+		var model: String = SmallArms.arm(id)["model"]
+		var shape := WeaponModel.of(model)
+		var long := shape.mesh().get_aabb().size.z
+		t.check(absf(long - float(LONG[id])) < 0.04 * float(LONG[id]) + 0.006, "Shapes: %s is life size (%.3f m)" % [id, long])
+		t.check(["body", "bolt", "mag", "trigger"].all(func(part: String) -> bool: return shape.mesh(part) != null), "Shapes: %s has a bolt, a magazine and a trigger that move" % id)
+		var hands := WeaponModel.of("arms_" + model)
+		t.check(hands.mesh("right") != null and hands.mesh("left") != null, "Shapes: %s has hands made for it" % id)
+		var form: Dictionary = ArmMeshes.FORM[model]
+		var tip: Vector3 = form["muzzle"]
+		t.check(absf(shape.mesh().get_aabb().position.z - tip.z) < 0.004, "Shapes: the flash of %s is at its muzzle" % id)
+		# Nothing between the eye and the target, a hair above the tip of the front sight
+		var eye := Vector3(0.0003, float(form["sight"]) + 0.0012, float(form["eye"]))
+		var faces := shape.mesh().get_faces()
+		for i in range(faces.size()): # a hundred times as large: the engine's rays miss triangles this small
+			faces[i] *= 100.0
+		var solid := TriangleMesh.new()
+		solid.create_from_faces(faces)
+		if not form.has("scope"):
+			t.check(solid.intersect_ray(eye * 100.0, Vector3.FORWARD).is_empty(), "Shapes: the sights of %s can be seen through" % id)
+			t.check(not solid.intersect_ray((eye - Vector3(0.0, 0.0045, 0.0)) * 100.0, Vector3.FORWARD).is_empty(), "Shapes: and there is a post to aim with")
 
 
 func _test_fight_ends(t: SceneTree) -> void:

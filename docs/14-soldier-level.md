@@ -27,6 +27,20 @@ the attack comes from the south. A trench bends every nine metres. A man who duc
 field, and men move along it where they can. One shelled below 35% of its strength is only a ditch.
 Pillboxes and garrisons are drawn as sandbags on three sides. Wire, mines and tank traps are not on the ground yet.
 
+## The weapons' shapes
+
+`tools/weapons/build.py` builds every weapon, the grenades and the player's hands from measurements, with Blender's
+Python module (`pip install bpy`, Python 3.13). `tools/weapons/pack.gd` packs the result into `assets/weapons/`.
+They follow well-known weapons of the 1980s from general knowledge, carry no maker's marks, and use no downloads.
+Colour, roughness, wear and shading are stored with each point, and `shaders/weapon.gdshader` draws the grain.
+Bolt or slide, magazine, trigger, belt and bipod are separate parts. `ArmMeshes.FORM` says where the sights, the
+muzzle and the case port are, and a test checks that nothing stands in the line of sight.
+
+```bash
+python tools/weapons/build.py /tmp/w
+godot --headless --path . --script res://tools/weapons/pack.gd -- /tmp/w
+```
+
 ## Not there yet
 
 Vehicles, mounted guns, launchers, mortars, and the sector commander's level in between.

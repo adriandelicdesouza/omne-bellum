@@ -1,38 +1,26 @@
 class_name WeaponMeshes
 extends RefCounted
 ## Small arms by the shape an era pack names (D8). The muzzle points along -Z and the bore runs near
-## y = 0.018. The rifles are downloaded models (see THIRD-PARTY-NOTICES.md) with sights fitted here;
-## the machine guns are built from code. SIGHT_M is the height of the line through both sights, where
+## y = 0.018. All but the machine guns of 1944, which are put together here, are WeaponModels. SIGHT_M is the height of the line through both sights, where
 ## the player's eye goes.
 
-const SIGHT_M: Dictionary = {"bolt_rifle": 0.062, "machine_gun": 0.074, "assault_rifle": 0.121, "curved_rifle": 0.086, "belt_gun": 0.090}
+const SIGHT_M: Dictionary = {"bolt_rifle": 0.056, "machine_gun": 0.074, "assault_rifle": 0.084, "curved_rifle": 0.066, "belt_gun": 0.090}
 ## Where the hands go: the wrist of the grip, and the underside of the fore-end.
 const GRIP: Vector3 = Vector3(0.0, -0.050, 0.165)
 const SUPPORT: Dictionary = {
-	"bolt_rifle": Vector3(0, -0.020, -0.17), "machine_gun": Vector3(0, -0.035, -0.17), "assault_rifle": Vector3(0, -0.018, -0.17),
-	"curved_rifle": Vector3(0, -0.012, -0.19), "belt_gun": Vector3(0, -0.040, -0.19)
+	"bolt_rifle": Vector3(0, -0.010, -0.185), "machine_gun": Vector3(0, -0.035, -0.17), "assault_rifle": Vector3(0, -0.009, -0.17),
+	"curved_rifle": Vector3(0, -0.021, -0.135), "belt_gun": Vector3(0, -0.032, -0.185)
 }
 const WOOD := Color(0.130, 0.070, 0.034, 0.58)
-const POLYMER := Color(0.030, 0.031, 0.033, 0.72)
 
 static func of(model: String, friendly: bool) -> ArrayMesh:
+	if model != "machine_gun":
+		return WeaponModel.of(model).mesh()
 	var k := MeshKit.new()
-	match model:
-		"machine_gun":
-			if friendly:
-				_magazine_gun(k)
-			else:
-				_jacketed_gun(k)
-		"assault_rifle":
-			BakedModel.of("assault_rifle").add_to(k, "body")
-			_sights(k, SIGHT_M["assault_rifle"], -0.30, 0.150, 0.030)
-		"curved_rifle":
-			BakedModel.of("curved_rifle").add_to(k, "body", {"wood": Color(0.165, 0.080, 0.036, 0.5)})
-			_notch(k, SIGHT_M["curved_rifle"], -0.40, -0.085)
-		"belt_gun": _belt_gun(k)
-		_:
-			BakedModel.of("bolt_rifle").add_to(k, "body", {"wood": WOOD if friendly else Color(0.105, 0.052, 0.030, 0.5)})
-			_sights(k, SIGHT_M["bolt_rifle"], -0.63, 0.060, 0.022)
+	if friendly:
+		_magazine_gun(k)
+	else:
+		_jacketed_gun(k)
 	return k.commit()
 
 static func _blued() -> Color:
@@ -125,38 +113,3 @@ static func _jacketed_gun(k: MeshKit) -> void:
 		k.tube(Vector3(-0.036 - i * 0.013, 0.034 - i * 0.004, 0.034), Vector3(-0.036 - i * 0.013, 0.034 - i * 0.004, -0.030), 0.0050, 0.0030, MeshKit.BRASS, 7)
 	_bipod(k, -0.560, 0.004)
 	_notch(k, height, -0.585, -0.095)
-
-## A modern belt-fed gun: polymer butt and fore-end, folding bipod, carrying handle and a hanging belt box.
-static func _belt_gun(k: MeshKit) -> void:
-	var height: float = SIGHT_M["belt_gun"]
-	var steel := MeshKit.shade(MeshKit.STEEL, 0.62)
-	k.plate([Vector2(0.235, 0.026), Vector2(0.300, 0.018), Vector2(0.480, 0.022), Vector2(0.485, -0.115), Vector2(0.440, -0.112), Vector2(0.320, -0.040), Vector2(0.235, -0.034)], 0.040, POLYMER, 0.010)
-	k.plate([Vector2(0.240, 0.040), Vector2(0.240, -0.040), Vector2(-0.130, -0.040), Vector2(-0.130, 0.030)], 0.054, steel, 0.006)
-	k.plate([Vector2(0.150, 0.056), Vector2(0.160, 0.038), Vector2(-0.120, 0.032), Vector2(-0.110, 0.066), Vector2(0.000, 0.070)], 0.060, MeshKit.shade(steel, 0.8), 0.008) # feed cover
-	for i in range(7): # rail on the cover
-		k.block(Vector3(0, 0.072, -0.085 + i * 0.022), Vector3(0.022, 0.007, 0.012), MeshKit.DARK, 0.002)
-	k.block(Vector3(0.031, 0.005, -0.030), Vector3(0.004, 0.026, 0.075), MeshKit.DARK, 0.001) # ejection port
-	_pistol_grip(k, 0.165, POLYMER)
-	k.plate([Vector2(-0.130, 0.000), Vector2(-0.130, -0.052), Vector2(-0.330, -0.044), Vector2(-0.345, 0.000)], 0.048, POLYMER, 0.010)
-	for i in range(6):
-		k.block(Vector3(0, -0.024, -0.160 - i * 0.030), Vector3(0.051, 0.030, 0.007), MeshKit.DARK, 0.001)
-	k.tube(Vector3(0, 0.014, -0.125), Vector3(0, 0.014, -0.420), 0.0165, 0.0145, steel, 14)
-	k.tube(Vector3(0, 0.014, -0.420), Vector3(0, 0.014, -0.700), 0.0115, 0.0105, steel, 12)
-	k.tube(Vector3(0, 0.014, -0.700), Vector3(0, 0.014, -0.765), 0.0150, 0.0135, MeshKit.DARK, 12)
-	k.tube(Vector3(0, -0.018, -0.330), Vector3(0, -0.018, -0.520), 0.0095, 0.0095, steel, 10)
-	k.block(Vector3(0, -0.002, -0.520), Vector3(0.022, 0.050, 0.028), steel, 0.004)
-	# Carrying handle, folded to the right so that it clears the sights
-	k.tube(Vector3(0.010, 0.022, -0.180), Vector3(0.046, 0.050, -0.180), 0.005, 0.005, steel, 8)
-	k.tube(Vector3(0.046, 0.050, -0.235), Vector3(0.046, 0.050, -0.125), 0.010, 0.010, POLYMER, 10)
-	# Belt box and the belt climbing into the feed tray
-	k.block(Vector3(-0.052, -0.105, 0.005), Vector3(0.092, 0.105, 0.150), MeshKit.shade(MeshKit.OLIVE, 0.75), 0.012)
-	k.block(Vector3(-0.052, -0.055, 0.005), Vector3(0.096, 0.010, 0.154), MeshKit.shade(MeshKit.OLIVE, 0.55), 0.003)
-	for i in range(11):
-		var t := i / 10.0
-		var at := Vector3(-0.088 + 0.060 * t, lerpf(-0.052, 0.036, sin(t * PI * 0.5)), 0.005)
-		k.tube(at + Vector3(0, 0, 0.026), at + Vector3(0, 0, -0.014), 0.0045, 0.0045, MeshKit.BRASS, 7)
-		k.tube(at + Vector3(0, 0, -0.014), at + Vector3(0, 0, -0.032), 0.0040, 0.0010, Color(0.42, 0.22, 0.10, 0.4), 7)
-	_bipod(k, -0.560, 0.004)
-	k.block(Vector3(0, 0.036, -0.610), Vector3(0.012, 0.040, 0.020), steel, 0.003)
-	k.block(Vector3(0, 0.066, 0.115), Vector3(0.026, 0.020, 0.030), steel, 0.003)
-	_sights(k, height, -0.610, 0.115, 0.036)

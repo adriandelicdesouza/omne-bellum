@@ -4,6 +4,7 @@ extends SoldierView
 
 var man: Rifleman
 var _shadow_only: bool = false
+var _lying: bool = false
 
 func follow(m: Rifleman) -> void:
 	man = m
@@ -24,7 +25,17 @@ func _arm(ent: Dictionary) -> void:
 	_weapon_id = ent["weapon"]
 	var model: String = SmallArms.arm(_weapon_id)["model"]
 	_support = ArmMeshes.support(model)
-	_gun.mesh = ArmMeshes.of(model)
+	_low_grip = ArmMeshes.FORM[model]["low"]
+	_gun.mesh = ArmMeshes.carried(model)
+	_lying = false
+
+## The legs of a machine gun come out when he lies down behind it.
+func _process(_dt: float) -> void:
+	var lying := man != null and man.stance < 0.24
+	if lying != _lying and not _weapon_id.is_empty():
+		_lying = lying
+		var model: String = SmallArms.arm(_weapon_id)["model"]
+		_gun.mesh = ArmMeshes.of(model) if lying else ArmMeshes.carried(model)
 
 ## In the player's own eyes his body is only a shadow on the ground.
 func shadow_only(on: bool) -> void:

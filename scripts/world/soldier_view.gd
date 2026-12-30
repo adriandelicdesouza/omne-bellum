@@ -398,7 +398,7 @@ func _bend(ent: Dictionary, treating: bool) -> void:
 		gun = gun.interpolate_with(Transform3D(Basis(Vector3.UP, 0.6) * Basis(Vector3.BACK, PI * 0.5), Vector3(0.62, 0.05, -0.35)), _dead_roll)
 	_gun.transform = gun
 
-	var right := gun * WeaponMeshes.GRIP
+	var right := gun * (WeaponMeshes.GRIP - Vector3(0.0, _low_grip, 0.0))
 	var left := gun * _support
 	var right_turn := gun.basis * _facing(Vector3(0, -0.25, -1), Vector3(-1, 0, 0), 1.0)
 	var left_turn := gun.basis * _facing(Vector3(0.55, 0.15, -0.8), Vector3(0.1, 1, 0.1), -1.0)

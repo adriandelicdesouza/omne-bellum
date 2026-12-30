@@ -4,7 +4,7 @@ extends Node3D
 ## the sights drift, trail behind a quick turn and jump with recoil, and the round goes where they are.
 ## This node only draws that. It sits on the camera.
 
-const HIP := Vector3(0.140, -0.185, -0.47)
+const HIP := Vector3(0.125, -0.165, -0.40)
 const LOW := Vector3(0.10, -0.27, -0.30)
 const LENS_CODE: String = """
 shader_type spatial;
@@ -43,8 +43,12 @@ void fragment() {
 """
 
 var _model := MeshInstance3D.new()
-var _arms := MeshInstance3D.new()
+var _right := MeshInstance3D.new() ## His hands and sleeves, shaped to this weapon.
+var _left := MeshInstance3D.new()
 var _spare := MeshInstance3D.new()
+var _moving: Dictionary = {} ## part name -> MeshInstance3D: what moves on the weapon
+var _racking: bool = false
+var _fold: float = 1.0 ## 1 while the bipod is folded away
 var _lens := MeshInstance3D.new()
 var _flash := OmniLight3D.new()
 var _glare := MeshInstance3D.new()
@@ -61,9 +65,13 @@ var _at := HIP
 var _turn := Vector3.ZERO
 
 func _ready() -> void:
-	for mi in [_model, _arms, _spare, _lens, _glare]:
+	for mi in [_model, _right, _left, _spare, _lens, _glare]:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+	for part in ["bolt", "mag", "trigger", "belt", "bipod"]:
+		_moving[part] = MeshInstance3D.new()
+		_moving[part].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_model.add_child(_moving[part])
 	_glass = ShaderMaterial.new()
 	_glass.shader = Shader.new()
 	_glass.shader.code = LENS_CODE
@@ -104,9 +112,19 @@ func _equip(m: Rifleman) -> void:
 	_id = m.gun()["id"]
 	var model: String = m.arm()["model"]
 	_form = ArmMeshes.FORM[model]
-	_model.mesh = ArmMeshes.of(model)
-	_arms.mesh = SoldierView.view_arms(model, EraLoader.look("friendly" if m.side == "west" else "enemy"))
-	_spare.mesh = ArmMeshes.magazine(model)
+	var shape := WeaponModel.of(model)
+	_model.mesh = shape.mesh("body")
+	for part in _moving:
+		_moving[part].mesh = shape.mesh(part)
+		_moving[part].transform = Transform3D.IDENTITY
+		_moving[part].visible = true
+	_fold = 1.0
+	var hands := WeaponModel.of("arms_" + model)
+	var sleeves := WeaponModel.sleeve_paint(SoldierView._paint(EraLoader.look("friendly" if m.side == "west" else "enemy"), "cloth", Color(0.165, 0.155, 0.092)))
+	for hand in [_right, _left]:
+		hand.mesh = hands.mesh("right" if hand == _right else "left")
+		hand.material_override = sleeves
+	_spare.mesh = shape.mesh("mag")
 	_lens.visible = _form.has("scope")
 	if _lens.visible:
 		var glass := QuadMesh.new()
@@ -124,7 +142,7 @@ func fired(cam_basis: Basis, m: Rifleman) -> void:
 	_flash.light_energy = 4.5
 	_glare.visible = true
 	_glare.scale = Vector3.ONE * randf_range(0.7, 1.4)
-	var port := global_transform * (_place() * Vector3(0.03, 0.02, -0.02))
+	var port := global_transform * (_place() * (_form["port"] as Vector3))
 	_brass.append({"at": port, "v": cam_basis * Vector3(randf_range(1.6, 2.6), randf_range(1.0, 1.9), randf_range(0.2, 0.9)) + m.vel, "turn": Vector3(randf() * TAU, randf() * TAU, 0.0), "spin": randf_range(8.0, 24.0), "left": 1.6})
 	if _brass.size() > 40:
 		_brass.pop_front()
@@ -166,7 +184,7 @@ func tick(dt: float, m: Rifleman, ground: FightGround, cam: Camera3D, lowered: b
 		if done > 0.32 and done < 0.66: # the fresh magazine comes up from the pouch
 			var up := smoothstep(0.32, 0.62, done)
 			_spare.visible = true
-			_spare.transform = _model.transform * Transform3D(Basis.from_euler(Vector3(0.5 * (1.0 - up), 0.0, 0.3 * (1.0 - up))), (ArmMeshes.WELL[m.arm()["model"]] as Vector3) + Vector3(-0.06, -0.26, 0.10) * (1.0 - up))
+			_spare.transform = _model.transform * Transform3D(Basis.from_euler(Vector3(0.5 * (1.0 - up), 0.0, 0.3 * (1.0 - up))), Vector3(-0.06, -0.26, 0.10) * (1.0 - up))
 		if m.gun()["chamber"] == false and done > 0.78 and done < 0.92: # working the action
 			want.z += 0.018 * sin((done - 0.78) / 0.14 * PI)
 	# A wall in front pushes the weapon up and back
@@ -185,8 +203,10 @@ func tick(dt: float, m: Rifleman, ground: FightGround, cam: Camera3D, lowered: b
 	var swing := Basis.from_euler(Vector3(off.y, -off.x, m.lean * -0.06 * (1.0 - aim)))
 	var kicked := Vector3(0.0, -0.004 * _kick * (1.0 - aim), _kick * (0.030 if not pistol else 0.018) * (0.6 if m.rested else 1.0))
 	_model.transform = Transform3D(swing, Vector3.ZERO) * Transform3D(Basis.from_euler(_turn), _at + kicked)
-	_arms.transform = _model.transform
-	_arms.visible = kind != "climb"
+	_right.transform = _model.transform
+	_work_parts(dt, m, kind, done)
+	_right.visible = kind != "climb"
+	_left.visible = _right.visible
 	_flash.light_energy = maxf(0.0, _flash.light_energy - dt * 70.0)
 	_flash.position = _model.transform * ((_form["muzzle"] as Vector3) + Vector3(0, 0.03, -0.1))
 	_glare.position = _model.transform * ((_form["muzzle"] as Vector3) + Vector3(0, 0, -0.05))
@@ -194,6 +214,43 @@ func tick(dt: float, m: Rifleman, ground: FightGround, cam: Camera3D, lowered: b
 		_glare.visible = false
 	_look_through(m, aim, cam)
 	_drop_brass(dt, ground)
+
+## Bolt, trigger, magazine and bipod.
+func _work_parts(dt: float, m: Rifleman, kind: String, done: float) -> void:
+	var empty: bool = not m.gun()["chamber"]
+	var back := clampf(_kick * 1.6 - 0.35, 0.0, 1.0)
+	if empty and _form["holds"]:
+		back = 1.0
+	if kind == "reload" and empty: # pulled back and let go once the magazine is in
+		back = maxf(back if done < 0.80 else 0.0, sin(clampf((done - 0.74) / 0.18, 0.0, 1.0) * PI))
+	_moving["bolt"].position.z = float(_form["travel"]) * back
+	_moving["trigger"].position.z = 0.004 if m.trigger else 0.0
+	_moving["mag"].visible = kind != "reload" or done < 0.30 or done >= 0.66
+	var out := smoothstep(0.12, 0.30, done) if kind == "reload" and done < 0.30 else 0.0
+	_moving["mag"].position = Vector3(-0.02, -0.24, 0.03) * out
+	# The left hand takes the magazine out, fetches another, and works the bolt if the chamber is empty
+	var reach := Vector3.ZERO
+	if kind == "reload" and _moving["mag"].mesh != null:
+		var box: AABB = _moving["mag"].mesh.get_aabb()
+		var to_mag := Vector3(box.get_center().x, box.position.y + 0.035, box.get_center().z) - ArmMeshes.support(m.arm()["model"])
+		var pouch := Vector3(-0.06, -0.26, 0.10)
+		if done < 0.66:
+			reach = to_mag * smoothstep(0.0, 0.12, done) + Vector3(-0.02, -0.24, 0.03) * smoothstep(0.12, 0.30, done) * (1.0 - smoothstep(0.30, 0.33, done))
+			if done > 0.30:
+				reach = to_mag + (pouch * (1.0 - smoothstep(0.32, 0.62, done)) if done > 0.33 else reach - to_mag)
+		else:
+			reach = to_mag * (1.0 - smoothstep(0.66, 0.76, done))
+			if empty or _racking:
+				_racking = done < 0.98
+				var to_bolt: Vector3 = (_form["port"] as Vector3) + Vector3(-0.02, 0.05, float(_form["travel"]) * back) - ArmMeshes.support(m.arm()["model"])
+				reach = reach.lerp(to_bolt, smoothstep(0.68, 0.78, done) * (1.0 - smoothstep(0.90, 1.0, done)))
+	else:
+		_racking = false
+	_left.transform = _model.transform * Transform3D(Basis.IDENTITY, reach)
+	_moving["belt"].visible = _moving["mag"].visible and m.rounds_left() > 0
+	if _moving["bipod"].mesh != null:
+		_fold = move_toward(_fold, 0.0 if m.rested else 1.0, dt * 3.0)
+		_moving["bipod"].transform = ArmMeshes.bipod(m.arm()["model"], smoothstep(0.0, 1.0, _fold))
 
 func _look_through(m: Rifleman, aim: float, cam: Camera3D) -> void:
 	if not _lens.visible:
