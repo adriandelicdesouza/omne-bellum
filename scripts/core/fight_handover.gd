@@ -4,6 +4,13 @@ extends RefCounted
 ## fight is a man of the country: whoever dies there is dead here. The two levels keep one set of books.
 
 const TERRAIN: Dictionary = {"mountain": "mountain", "hills": "hills", "coast": "coast", "marsh": "marsh", "forest": "forest"}
+const MIDDLE := Vector2(0.0, -40.0) ## FightGround.middle
+## What each kind of work is for a man on the ground.
+const WORKS: Dictionary = {
+	"trench": "trench", "trench_connector": "trench", "sandbag_wall": "sandbags",
+	"rifle_pillbox": "nest", "mg_pillbox": "nest", "at_pillbox": "nest", "rifle_garrison": "nest", "mg_garrison": "nest"
+}
+const FALLEN_IN: float = 0.35 ## A trench shelled below this share of its strength no longer hides a man.
 const GUARD: String = "guard:" ## Townspeople under arms have no records of their own.
 
 ## Battles this side is in at a base: those that fall on it, or the one that goes out from it. Returns the
@@ -41,9 +48,32 @@ static func setup_for(war: CountryWar, to: Vector2i, faction: String) -> Diction
 		"works": clampf(0.12 + 0.88 * (open_ground - 1.0) / CountryWar.COVER_MOST, 0.0, 1.0), "wreck": float(war.town(to).get("wreck", 0.0)),
 		"attackers": side_of.call(attacker), "side": side_of.call(faction), "kit": "rifleman", "handover": {"to": to}, "name": war.world.get_region(to)["name"]
 	}
+	setup["lines"] = lines_of(war, to, attacks[0]["from"])
 	setup[side_of.call(attacker)] = in_attack
 	setup[side_of.call(holder)] = in_defence
 	return setup
+
+## The finished works round a base, turned so that the attack comes from the south of the fight's ground
+## and the base's middle is the middle of its village. Lengths are the same in both, in metres.
+static func lines_of(war: CountryWar, to: Vector2i, from: Vector2i) -> Array:
+	var way := HexMath.to_world_2d(from, 1.0) - HexMath.to_world_2d(to, 1.0)
+	var turn := Vector2(0.0, 1.0).angle() - way.angle()
+	var out: Array = []
+	for s in war.buildings(to, "", false):
+		if s["state"] != "built" or not WORKS.has(s["def_id"]):
+			continue
+		var at := Vector2(s["pos"].x, s["pos"].z)
+		var ahead := Vector2(sin(s["yaw_rad"]), cos(s["yaw_rad"])) # the side it faces
+		var a := at
+		var b := at + ahead
+		if BaseCatalog.is_linear(s["def_id"]):
+			b = Vector2(s["end_pos"].x, s["end_pos"].z)
+			if s["end_pos"] == Vector3.ZERO: # put down as one piece rather than drawn
+				var half: float = (BaseCatalog.get_def(s["def_id"])["footprint_m"] as Vector2).y * 0.5
+				a = at - ahead * half
+				b = at + ahead * half
+		out.append({"kind": WORKS[s["def_id"]], "a": a.rotated(turn) + MIDDLE, "b": b.rotated(turn) + MIDDLE, "shelled": float(s["hp"]) < float(s["max_hp"]) * FALLEN_IN})
+	return out
 
 static func _men_at(war: CountryWar, coord: Vector2i, faction: String) -> Array:
 	var out: Array = []

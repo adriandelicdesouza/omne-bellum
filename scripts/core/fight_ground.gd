@@ -7,8 +7,11 @@ extends RefCounted
 const HALF: float = 180.0
 const N: int = 361 ## Height posts along one side, a metre apart.
 const CELL: float = 6.0
-const TRENCH_DEPTH: float = 1.35
+const TRENCH_DEPTH: float = 1.25
 const TRENCH_HALF: float = 0.75
+const BAY_M: float = 9.0 ## A trench turns this often, so that one burst or one rifle does not reach along it.
+# assumption: how far out of his way a man goes to stay in a trench
+const OPEN_COST: float = 1.6
 const STEP_UP: float = 0.45
 const BODY_R: float = 0.32
 const LEAF_PER_M: float = 1.5 ## How fast a hedge swallows the view.
@@ -20,7 +23,7 @@ var marks := PackedByteArray() ## 0 field, 1 road, 2 yard, 3 trench
 var boxes: Array[Dictionary] = [] ## {c, half, yaw, sin, cos, mat, kind, thin}
 var trees: Array[Dictionary] = [] ## {pos, size, conifer}
 var houses: Array[Dictionary] = [] ## {pos, size, yaw, tall}
-var trenches: Array = [] ## [Vector2, Vector2]
+var trenches: Array = [] ## [Vector2, Vector2, depth]
 var posts: Array[Dictionary] = [] ## Places worth defending from: {pos, stance, face}
 var cover: Array[Vector3] = [] ## Places a man on the move can stop behind.
 var hedge_x: Array[float] = []
@@ -32,14 +35,19 @@ var _near: Dictionary = {}
 var _nav := AStarGrid2D.new()
 var _rng := RandomNumberGenerator.new()
 
-## `works` runs from 0 for an open village to 1 for one that is dug in all round.
-func _init(seed_value: int, p_terrain: String = "plains", works: float = 0.4, wreck: float = 0.0) -> void:
+## `works` runs from 0 for an open village to 1 for one that is dug in all round. `lines` are the works
+## that stand there in the country war, [{kind, a, b}]; with null the ground makes up its own.
+func _init(seed_value: int, p_terrain: String = "plains", works: float = 0.4, wreck: float = 0.0, lines: Variant = null) -> void:
 	_rng.seed = seed_value
 	terrain = p_terrain if ROUGH.has(p_terrain) else "plains"
 	marks.resize(N * N)
 	_raise()
 	_hamlet(wreck)
-	_dig(works)
+	if lines == null:
+		_dig(works)
+	else:
+		_dig_known(lines)
+	_cut()
 	_lay_road()
 	_hedgerows()
 	_plant()
@@ -196,27 +204,94 @@ func _dig(works: float) -> void:
 		var b := Vector2(x + long * 0.5, z + _rng.randf_range(-3.0, 3.0))
 		if not _free((a + b) * 0.5, 7.0):
 			continue
-		trenches.append([a, b])
-		for iz in range(int(minf(a.y, b.y) - 4.0 + HALF), int(maxf(a.y, b.y) + 5.0 + HALF)):
-			for ix in range(int(minf(a.x, b.x) - 4.0 + HALF), int(maxf(a.x, b.x) + 5.0 + HALF)):
-				var p := Vector2(ix - HALF, iz - HALF)
-				var d := Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p)
-				var cut := TRENCH_DEPTH * (1.0 - smoothstep(TRENCH_HALF, TRENCH_HALF + 0.95, d))
-				var heap := 0.28 * smoothstep(TRENCH_HALF + 0.6, 2.0, d) * (1.0 - smoothstep(2.2, 3.4, d))
-				heights[iz * N + ix] += heap - cut
-				if d < 2.9:
-					marks[iz * N + ix] = 3
-		var n := maxi(2, int(long / 3.2))
-		for k in range(n):
-			posts.append({"pos": on(a.lerp(b, (k + 0.5) / n)), "stance": 1.0, "face": Vector3(0.0, 0.0, 1.0), "worth": 2.0})
+		_trench(a, b, Vector2(x * 0.45, -20.0))
 	for i in range(2 + roundi(works * 6.0)):
 		var p := Vector2(_rng.randf_range(-34.0, 34.0), _rng.randf_range(-26.0, 0.0))
 		if absf(p.x) < 2.6 or not _free(p, 2.4):
 			continue
-		var yaw := _rng.randf_range(-0.35, 0.35)
-		add_box(on(p) - Vector3(0.0, 0.1, 0.0), Vector3(3.2, 1.12, 0.6), yaw, "earth", "sandbags")
-		var back := Basis(Vector3.UP, yaw) * Vector3(0.0, 0.0, -0.95)
-		posts.append({"pos": on(p + Vector2(back.x, back.z)), "stance": 0.62, "face": -back.normalized(), "worth": 1.6})
+		_bags(p, _rng.randf_range(-0.35, 0.35))
+
+## A trench that turns every few metres, and a second one from its middle to `back`, if that is given.
+func _trench(a: Vector2, b: Vector2, back: Vector2 = Vector2.INF, depth: float = TRENCH_DEPTH) -> void:
+	var bays := maxi(1, roundi(a.distance_to(b) / BAY_M))
+	var across := (b - a).orthogonal().normalized()
+	var line: Array[Vector2] = [a]
+	for i in range(1, bays):
+		line.append(a.lerp(b, float(i) / bays) + across * (1.5 if i % 2 == 0 else -1.5))
+	line.append(b)
+	var from: Vector2 = line[line.size() / 2]
+	var joined := back != Vector2.INF and from.distance_to(back) > 8.0
+	for i in range(5): # it may not run through a house
+		joined = joined and _free(from.lerp(back, (i + 1) / 5.0), 1.6)
+	var legs: Array = []
+	for i in range(line.size() - 1):
+		legs.append([line[i], line[i + 1], depth])
+	if joined:
+		var knee := from.lerp(back, 0.5) + (back - from).orthogonal().normalized() * 2.0
+		legs.append([from, knee, depth])
+		legs.append([knee, back, depth])
+	trenches.append_array(legs)
+	var face := Vector3(across.x, 0.0, across.y)
+	if face.z < 0.0:
+		face = -face
+	for i in range(line.size() - 1):
+		var n := maxi(1, int(line[i].distance_to(line[i + 1]) / 3.2))
+		for k in range(n):
+			posts.append({"pos": on(line[i].lerp(line[i + 1], (k + 0.5) / n)), "stance": 1.0, "face": face, "worth": 2.0})
+
+## Takes the earth out along all trenches together, so that they run into each other and no corner is dug twice.
+func _cut() -> void:
+	var near := PackedFloat32Array()
+	near.resize(N * N)
+	near.fill(INF)
+	var deep := PackedFloat32Array()
+	deep.resize(N * N)
+	for leg in trenches:
+		var from := (leg[0] as Vector2).min(leg[1])
+		var to := (leg[0] as Vector2).max(leg[1])
+		for iz in range(maxi(0, int(from.y - 4.0 + HALF)), mini(N, int(to.y + 5.0 + HALF))):
+			for ix in range(maxi(0, int(from.x - 4.0 + HALF)), mini(N, int(to.x + 5.0 + HALF))):
+				var p := Vector2(ix - HALF, iz - HALF)
+				var at := iz * N + ix
+				var d := Geometry2D.get_closest_point_to_segment(p, leg[0], leg[1]).distance_to(p)
+				near[at] = minf(near[at], d)
+				deep[at] = maxf(deep[at], float(leg[2]) * (1.0 - smoothstep(TRENCH_HALF, TRENCH_HALF + 0.95, d)))
+	for at in range(N * N):
+		var d := near[at]
+		if d < 3.4:
+			heights[at] += 0.28 * smoothstep(TRENCH_HALF + 0.6, 2.0, d) * (1.0 - smoothstep(2.2, 3.4, d))
+			heights[at] -= deep[at]
+			if d < 2.9:
+				marks[at] = 3
+	for post in posts:
+		post["pos"].y = height(post["pos"].x, post["pos"].z)
+
+## The works the player's own crews put up, each where it stands in the country.
+func _dig_known(lines: Array) -> void:
+	for w in lines:
+		var a: Vector2 = w["a"]
+		var b: Vector2 = w["b"]
+		if maxf(maxf(absf(a.x), absf(a.y)), maxf(absf(b.x), absf(b.y))) > HALF - 8.0:
+			continue
+		match w["kind"]:
+			"trench": _trench(a, b, Vector2.INF, TRENCH_DEPTH * (0.4 if w.get("shelled", false) else 1.0))
+			"sandbags":
+				var n := maxi(1, roundi(a.distance_to(b) / 3.2))
+				for i in range(n):
+					_bags(a.lerp(b, (i + 0.5) / n), -(b - a).angle())
+			"nest": # bags on three sides of a weapon
+				var way := (b - a).normalized()
+				_bags(a + way * 1.6, PI * 0.5 - way.angle())
+				for side in [1.0, -1.0]:
+					add_box(on(a + way.orthogonal() * side * 1.75) - Vector3(0.0, 0.1, 0.0), Vector3(2.6, 1.12, 0.6), -way.angle(), "earth", "sandbags")
+
+## A waist-high length of sandbags and the place behind it.
+func _bags(p: Vector2, yaw: float) -> void:
+	add_box(on(p) - Vector3(0.0, 0.1, 0.0), Vector3(3.2, 1.12, 0.6), yaw, "earth", "sandbags")
+	var back := Basis(Vector3.UP, yaw) * Vector3(0.0, 0.0, -0.95)
+	if back.z > 0.0: # away from where the attack comes from
+		back = -back
+	posts.append({"pos": on(p + Vector2(back.x, back.z)), "stance": 0.62, "face": -back.normalized(), "worth": 1.6})
 
 func _lay_road() -> void:
 	for i in range(N):
@@ -497,6 +572,10 @@ func _map_paths() -> void:
 	_nav.region = Rect2i(0, 0, N, N)
 	_nav.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	_nav.update()
+	for iz in range(N): # men move along a trench where there is one
+		for ix in range(N):
+			if marks[iz * N + ix] != 3:
+				_nav.set_point_weight_scale(Vector2i(ix, iz), OPEN_COST)
 	for b in boxes:
 		if b["kind"] == "ceiling" or b["c"].y - b["half"].y > height(b["c"].x, b["c"].z) + 1.7:
 			continue

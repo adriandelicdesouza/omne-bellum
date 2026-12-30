@@ -436,6 +436,8 @@ func _trenches() -> void:
 	for t in ground.trenches:
 		var a: Vector2 = t[0]
 		var b: Vector2 = t[1]
+		if t[2] < FightGround.TRENCH_DEPTH: # shelled in: no boards left
+			continue
 		var along := (b - a).normalized()
 		var yaw := atan2(-along.y, along.x)
 		var s := 0.5

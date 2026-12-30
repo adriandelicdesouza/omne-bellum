@@ -39,7 +39,7 @@ var _due: Dictionary = {}
 ## setup: {seed, terrain, works, wreck, attackers, west: [soldier ids], east: [...]}
 func _init(setup: Dictionary) -> void:
 	_rng.seed = int(setup.get("seed", 1))
-	ground = FightGround.new(int(setup.get("seed", 1)), setup.get("terrain", "plains"), float(setup.get("works", 0.4)), float(setup.get("wreck", 0.0)))
+	ground = FightGround.new(int(setup.get("seed", 1)), setup.get("terrain", "plains"), float(setup.get("works", 0.4)), float(setup.get("wreck", 0.0)), setup.get("lines"))
 	attackers = setup.get("attackers", "west")
 	defenders = "east" if attackers == "west" else "west"
 	at_once = int(setup.get("at_once", at_once))

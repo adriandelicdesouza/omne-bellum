@@ -54,6 +54,18 @@ func _test_ground(t: SceneTree) -> void:
 	var b := FightGround.new(77, "hills", 0.6, 0.0)
 	t.check(a.heights == b.heights and a.boxes.size() == b.boxes.size() and a.houses.size() > 0, "Ground: the same place looks the same every time")
 	t.check(a.trenches.size() > FightGround.new(77, "hills", 0.0, 0.0).trenches.size(), "Ground: a place that is dug in has trenches")
+	# A trench 24 m long, 60 m in front of the middle of the village
+	var dug := FightGround.new(77, "plains", 0.0, 0.0, [{"kind": "trench", "a": Vector2(8, 22), "b": Vector2(32, 22)}])
+	var bend: Vector2 = dug.trenches[0][1]
+	t.check(dug.height(bend.x, bend.y) < dug.height(bend.x, bend.y + 5.0) - 1.0, "Trench: it is more than a metre deep where the country has it")
+	t.check(dug.trenches[0][0] == Vector2(8, 22) and dug.trenches[2][1] == Vector2(32, 22) and absf(bend.y - 22.0) > 1.0, "Trench: it runs from end to end as the country has it, with corners in it")
+	var two := FightGround.new(77, "plains", 0.0, 0.0, [{"kind": "trench", "a": Vector2(8, 22), "b": Vector2(18, 22)}, {"kind": "trench", "a": Vector2(18, 22), "b": Vector2(24, 14)}])
+	t.check(two.height(18, 22) < two.height(18, 27) - 1.0, "Trench: two pieces that meet run into each other")
+	var fallen := FightGround.new(77, "plains", 0.0, 0.0, [{"kind": "trench", "a": Vector2(8, 22), "b": Vector2(32, 22), "shelled": true}])
+	t.check(fallen.height(bend.x, bend.y) > dug.height(bend.x, bend.y) + 0.7, "Trench: a shelled one is no more than a ditch")
+	var enemy := dug.on(Vector2(bend.x, 90.0)) + Vector3(0, 1.6, 0)
+	t.check(dug.sight(enemy, dug.on(bend) + Vector3(0, 1.0, 0)) == 0.0, "Trench: a man who ducks in it cannot be seen from the field")
+	t.check(dug.sight(dug.on(bend) + Vector3(0, 1.6, 0), dug.on(Vector2(bend.x, 40.0)) + Vector3(0, 1.0, 0)) > 0.0, "Trench: a man who stands in it sees over the edge")
 	var g := _bare().ground
 	g.add_box(Vector3(0, 0, -10), Vector3(4.0, 2.0, 0.4), 0.0, "stone", "wall")
 	var meets := g.trace(Vector3(0, 1, 0), Vector3(0, 1, -20))
@@ -199,6 +211,15 @@ func _test_handover(t: SceneTree) -> void:
 	var setup := FightHandover.setup_for(war, to, us)
 	t.check((setup["west"] as Array).size() == war.men_in(from, us) and (setup["east"] as Array).size() == war.men_in(to, them) + 2, "Handover: every man at both bases is in it, townspeople too")
 	t.check(setup["seed"] == FightHandover.setup_for(war, to, them)["seed"], "Handover: both sides fight over the same ground")
+	var way := HexMath.to_world_2d(from, 1.0) - HexMath.to_world_2d(to, 1.0)
+	way = way.normalized()
+	var spot := way * 64.0
+	var along := way.orthogonal() * 10.0
+	var trench: String = war._place("trench", them, to, Vector3(spot.x - along.x, 0, spot.y - along.y), 0.0, Vector3(spot.x + along.x, 0, spot.y + along.y))
+	war.builder.structures[trench]["state"] = "built"
+	var lines := FightHandover.lines_of(war, to, from)
+	t.check(lines.size() == 1 and absf(lines[0]["a"].y - 24.0) < 0.01 and absf(lines[0]["b"].y - 24.0) < 0.01, "Handover: a trench dug 64 m out towards the enemy lies between him and the village")
+	t.check(absf(lines[0]["a"].distance_to(lines[0]["b"]) - 20.0) < 0.01, "Handover: and is as long as it was dug")
 	var men := war.men_in(from, us)
 	var ammo := war.items_in(from, "ammo_rifle")
 	FightHandover.conclude(war, to, {"winner": "", "fired": {"west": 100, "east": 0}, "lost": {"west": [setup["west"][0], setup["west"][1]], "east": ["guard:0"]}})

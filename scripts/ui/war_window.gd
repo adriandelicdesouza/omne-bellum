@@ -78,7 +78,7 @@ func refresh() -> void:
 
 func _signature() -> String:
 	var t: Dictionary = war.town(coord)
-	var parts: Array = [page, war.tech[faction].known.size(), coord, structure_id, t.get("faction", ""), t.get("site", false), t.get("decaying", false)]
+	var parts: Array = [page, war.tech[faction].known.size(), coord, structure_id, t.get("faction", ""), t.get("site", false), t.get("decaying", false), FightHandover.place_of(war, coord, faction)]
 	if t.get("faction", "") == faction:
 		for s in war.buildings(coord, "", false):
 			parts.append("%s%s%s" % [s["id"], s["state"], s["tier"]])

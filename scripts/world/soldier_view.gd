@@ -452,7 +452,10 @@ static func view_arms(model: String, look: Dictionary) -> ArrayMesh:
 		man._at[R_ARM] = Vector3(0.19, -0.30, 0.62)
 		man._at[L_ARM] = Vector3(-0.19, -0.30, 0.60)
 	man._low_grip = ArmMeshes.FORM[model]["low"] if ArmMeshes.FORM.has(model) and ArmMeshes.FORM[model].has("low") else 0.0
-	man._hold(Transform3D.IDENTITY, ArmMeshes.support(model), Vector3(0.6, -0.8, 0.2), Vector3(-0.5, -0.8, 0.2))
+	const UP := Vector3(0.0, 2.0, 0.0) # worked out well above the ground, which would push the hands up
+	man._at[R_ARM] += UP
+	man._at[L_ARM] += UP
+	man._hold(Transform3D(Basis.IDENTITY, UP), ArmMeshes.support(model), Vector3(0.6, -0.8, 0.2), Vector3(-0.5, -0.8, 0.2))
 	var cloth := _paint(look, "cloth", Color(0.165, 0.155, 0.092, 0.96))
 	var k := MeshKit.new()
 	var part: Dictionary = body.parts["body"]
@@ -478,7 +481,7 @@ static func view_arms(model: String, look: Dictionary) -> ArrayMesh:
 					var near := L_ARM if verts[v].x < 0.0 else R_ARM
 					at += (man._at[near] + man._turned[near] * (verts[v] - _rest[near])) * weights[j]
 					facing += man._turned[near] * normals[v] * weights[j]
-			k.vertex(at, facing, Color(paint.r * colors[v].r, paint.g * colors[v].g, paint.b * colors[v].b, paint.a))
+			k.vertex(at - UP, facing, Color(paint.r * colors[v].r, paint.g * colors[v].g, paint.b * colors[v].b, paint.a))
 	man.free()
 	return k.commit()
 

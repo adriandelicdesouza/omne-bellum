@@ -408,7 +408,7 @@ func _result() -> void:
 	var won: bool = r["winner"] == side
 	var attacked: bool = r["attackers"] == side
 	_page.add_child(WarWindow._text("THE VILLAGE IS YOURS" if won and attacked else ("YOU HELD THE VILLAGE" if won else ("THE ATTACK FAILED" if attacked else "THE VILLAGE IS LOST")), 28))
-	_page.add_child(_wrapped("It took %d minutes. You lost %d of %d men." % [maxi(1, roundi(float(r["seconds"]) / 60.0)), (r["lost"][side] as Array).size(), r["started"][side]]))
+	_page.add_child(_wrapped("%s You lost %d of %d men." % ["It was over in a minute." if float(r["seconds"]) < 90.0 else "It took %d minutes." % roundi(float(r["seconds"]) / 60.0), (r["lost"][side] as Array).size(), r["started"][side]]))
 	_page.add_child(_wrapped("They left %d behind." % (r["lost"][fight.enemy_of(side)] as Array).size()))
 	_page.add_child(_wrapped("You fired %d rounds, %d of them hit, and %d men fell to you.%s" % [tally["shots"], tally["hits"], tally["felled"], "" if tally["men"] == 1 else " You were %d different men." % tally["men"]]))
 	if not next.has("handover"):
