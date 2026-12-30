@@ -31,6 +31,9 @@ var _heights: Array[PackedFloat32Array] = []
 var _tints: Array[PackedColorArray] = []
 var _noise := FastNoiseLite.new()
 var _fields: CountryFields
+var rivers := CountryRivers.new()
+var _cut: bool = false # whether the rivers have been traced, and the land gives way to them
+var _wild: Array[MultiMeshInstance3D] = [] ## Rocks and reeds.
 var _roads: Dictionary = {} # "a|b" with a before b -> PackedVector3Array from a to b
 var _trees_by_hex: Dictionary = {}
 var _base_nodes: Dictionary = {} # structure id -> [signature, Node3D]
@@ -73,12 +76,15 @@ func build(p_war: CountryWar, p_viewer: String) -> void:
 	_noise.fractal_octaves = 4
 	_fields = CountryFields.new(war.world.world_seed)
 	_read_regions()
+	rivers.trace(war.world, HEX_R, _noise, func(x: float, z: float) -> float: return _shape_at(x, z)[0])
+	_cut = true
 	_build_land()
 	_build_sea()
 	_build_roads()
 	_build_pits()
 	_build_villages()
 	_build_plants()
+	_build_wild()
 	_build_poles()
 	_paint_ground()
 	_grass = CountryGrass.new()
@@ -128,6 +134,11 @@ func pick(from: Vector3, dir: Vector3) -> Vector3:
 	return Vector3.INF
 
 
+## Where something stands: on the land, or on the water where a river runs.
+func _footing(x: float, z: float) -> float:
+	return rivers.level_at(x, z) if rivers.beside(x, z) < 0.0 else ground(x, z)
+
+
 func structure_pos(s: Dictionary) -> Vector3:
 	var c: Vector2 = HexMath.to_world_2d(s["hex_coord"], HEX_R)
 	var at: Vector3 = s["pos"]
@@ -135,7 +146,7 @@ func structure_pos(s: Dictionary) -> Vector3:
 		at = (at + s["end_pos"]) * 0.5
 	var x: float = c.x + at.x * SCALE
 	var z: float = c.y + at.z * SCALE
-	return Vector3(x, ground(x, z), z)
+	return Vector3(x, _footing(x, z), z)
 
 
 ## The building of the viewer's own side nearest to a point, or nothing.
@@ -193,16 +204,42 @@ func _shape_at(x: float, z: float) -> Array:
 	if not own.is_empty() and own[0] > 0.0:
 		var level: float = maxf(1.0, float(own[0]) + _noise.get_noise_2d(own[6].x, own[6].y) * float(own[1]))
 		var rough: bool = float(own[1]) > 8.0
-		var t: float = smoothstep(46.0 if rough else 36.0, 15.0 if rough else 21.0, at.distance_to(own[6]) + n * 12.0)
+		var t: float = smoothstep(42.0 if rough else 36.0, 15.0 if rough else 21.0, at.distance_to(own[6]) + n * (26.0 if rough else 12.0))
+		if v[1] > 4.0: # rain has cut gullies into the high ground
+			y -= maxf(0.0, 1.0 - absf(_noise.get_noise_2d(x * 5.5, z * 5.5 + 300.0)) * 5.0) * minf(1.6, (v[1] - 4.0) * 0.3)
+		if v[5] > 0.25:
+			var pool: float = smoothstep(0.08, 0.2, _noise.get_noise_2d(x * 5.0 + 300.0, z * 5.0)) * smoothstep(0.25, 0.6, v[5])
+			if pool > 0.0:
+				y -= pool * 1.5 * smoothstep(2.2, 4.5, _road_gap(home, at))
 		y = lerpf(y, level, t)
 		v[3] *= 1.0 - t
-		v[4] *= 1.0 - t
+		v[4] *= 1.0 - 0.6 * t
+	if _cut:
+		y = rivers.carve(x, z, y)
 	return [y, v[2], v[3], v[4], v[5]]
+
+
+## How far the nearest road out of a hexagon is, before there is any land to lay it on.
+func _road_gap(coord: Vector2i, at: Vector2) -> float:
+	var gap: float = INF
+	for n in HexMath.neighbors(coord):
+		if war.world.has_hex(n) and war.world.has_road_between(coord, n):
+			var a: Vector2 = HexMath.to_world_2d(coord if coord < n else n, HEX_R)
+			var b: Vector2 = HexMath.to_world_2d(n if coord < n else coord, HEX_R)
+			gap = minf(gap, at.distance_to(_way_at(a, b, clampf((at - a).dot(b - a) / (b - a).length_squared(), 0.0, 1.0))))
+	return gap
+
+
+## A road from a to b bends a little.
+func _way_at(a: Vector2, b: Vector2, t: float) -> Vector2:
+	var bend: float = _noise.get_noise_2d((a.x + b.x) * 3.0, (a.y + b.y) * 3.0) * 26.0
+	return a.lerp(b, t) + (b - a).orthogonal().normalized() * (sin(t * PI) * bend + sin(t * TAU * 2.0) * 1.6 * sin(t * PI))
 
 
 func _build_land() -> void:
 	var edge: float = size() + 60.0
-	_step = maxf(2.0, edge * 2.0 / 460.0)
+	var fine: bool = PictureDetail.look()["grass"] >= 1.0 # banks and gullies need more corners than fields do
+	_step = maxf(1.3 if fine else 2.0, edge * 2.0 / (640.0 if fine else 460.0))
 	_w = int(edge * 2.0 / _step) + 1
 	_h = _w
 	_origin = Vector2(-edge, -edge)
@@ -310,12 +347,23 @@ func _build_sea() -> void:
 
 
 func _build_roads() -> void:
+	var k := PaintKit.new() # the bridges
 	for a in war.world.ordered_coords:
 		for d in range(3):
 			var b: Vector2i = HexMath.neighbor(a, d)
 			if not war.world.has_hex(b) or war.world.get_region(a)["is_water"] or war.world.get_region(b)["is_water"]:
 				continue
-			_roads[_pair(a, b)] = _make_way(a, b)
+			var way: PackedVector3Array = _make_way(a, b)
+			if war.world.has_road_between(a, b):
+				way = rivers.bridge(k, way, ground)
+			_roads[_pair(a, b)] = way
+	if not rivers.lines.is_empty():
+		var water := MeshInstance3D.new()
+		water.mesh = rivers.water()
+		water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(water)
+	if not k.is_empty():
+		add_child(PaintKit.stand(k.mesh()))
 
 
 func _pair(a: Vector2i, b: Vector2i) -> String:
@@ -326,12 +374,9 @@ func _pair(a: Vector2i, b: Vector2i) -> String:
 func _make_way(p: Vector2i, q: Vector2i) -> PackedVector3Array:
 	var a: Vector2 = HexMath.to_world_2d(p if p < q else q, HEX_R)
 	var b: Vector2 = HexMath.to_world_2d(q if p < q else p, HEX_R)
-	var side: Vector2 = (b - a).orthogonal().normalized()
-	var bend: float = _noise.get_noise_2d((a.x + b.x) * 3.0, (a.y + b.y) * 3.0) * 26.0
 	var out := PackedVector3Array()
 	for i in range(81):
-		var t: float = float(i) / 80.0
-		var at: Vector2 = a.lerp(b, t) + side * (sin(t * PI) * bend + sin(t * TAU * 2.0) * 1.6 * sin(t * PI))
+		var at: Vector2 = _way_at(a, b, float(i) / 80.0)
 		out.append(Vector3(at.x, ground(at.x, at.y), at.y))
 	return out
 
@@ -527,7 +572,7 @@ func _build_poles() -> void:
 				var way: Vector3 = (line[i + 1] - line[i - 1]).normalized()
 				var p: Vector3 = line[i] + Vector3(-way.z, 0.0, way.x) * 1.35
 				p.y = ground(p.x, p.z) - 0.05
-				if p.y > 0.3:
+				if p.y > 0.3 and rivers.beside(p.x, p.z) > 0.8:
 					at.append(Transform3D(Basis(Vector3.UP, atan2(way.x, way.z) + PI / 2.0).scaled(Vector3.ONE * SCALE), p))
 	if at.is_empty():
 		return
@@ -537,13 +582,16 @@ func _build_poles() -> void:
 	add_child(node)
 
 
-func _crowd(mesh: Mesh, at: Array) -> MultiMesh:
+func _crowd(mesh: Mesh, at: Array, tint: Color = Color.WHITE) -> MultiMesh:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = tint != Color.WHITE
 	mm.mesh = mesh
 	mm.instance_count = at.size()
 	for i in range(at.size()):
 		mm.set_instance_transform(i, at[i])
+		if mm.use_colors:
+			mm.set_instance_color(i, (tint * (0.8 + 0.4 * absf(sin(i * 1.7)))).srgb_to_linear())
 	return mm
 
 
@@ -583,6 +631,11 @@ func _paint_ground() -> void:
 					pts.append((Vector2(p.x, p.z) + Vector2(edge, edge)) * k)
 				for w in [[2.3, 0.31], [1.8, 0.24], [1.35, 0.29]]:
 					sheet.draw_polyline(pts, Color(w[1], 0.0, 0.0), w[0] * k)
+		for line in rivers.lines: # mud and gravel along the water
+			for i in range(line[0].size()):
+				var p: Vector3 = line[0][i]
+				var r: float = (line[1][i] + 1.5) * k
+				sheet.draw_texture_rect(blob, Rect2((p.x + edge) * k - r, (p.z + edge) * k - r, 2.0 * r, 2.0 * r), false, Color(0.26, 0.0, 0.0))
 		for list in [[_churned, Color(0.62, 0.0, 0.0)], [_shade, Color(0.0, 0.6, 0.0)]]:
 			for o in list[0]:
 				var r: float = o.z * k
@@ -624,6 +677,31 @@ func _churn(at: Vector3, r: float, much: float) -> void:
 	_scar_new = true
 
 
+func _build_wild() -> void:
+	var land: Array[Vector2i] = []
+	for coord in war.world.ordered_coords:
+		if not war.world.get_region(coord)["is_water"]:
+			land.append(coord)
+	var found: Array = []
+	found.resize(land.size())
+	var task: int = WorkerThreadPool.add_group_task(func(i: int) -> void: found[i] = CountryStones.in_hex(self, land[i]), land.size())
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	for i in range(land.size()):
+		for kind in range(4):
+			if found[i][kind].is_empty():
+				continue
+			var node := MultiMeshInstance3D.new()
+			node.multimesh = _crowd(CountryGrass.blades() if kind == 3 else CountryStones.shape(kind), found[i][kind], Color("5c5f38") if kind == 3 else Color.WHITE)
+			if kind < 3:
+				node.material_override = PaintKit.paint()
+			else:
+				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.visibility_range_end = CountryStones.SEEN
+			node.visibility_range_end_margin = 30.0
+			add_child(node)
+			_wild.append(node)
+
+
 func _build_plants() -> void:
 	var land: Array[Vector2i] = []
 	for coord in war.world.ordered_coords:
@@ -657,6 +735,8 @@ func set_detail(look: Dictionary) -> void:
 	_grass.on = look["grass"] >= 1.0
 	for mi in _land:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if full else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for node in _wild:
+		node.multimesh.visible_instance_count = -1 if look["grass"] >= 1.0 else int(node.multimesh.instance_count * 0.6)
 	for node in _plants:
 		node.multimesh.mesh = CountryPlants.plant(node.get_meta("kind"), not full)
 		node.multimesh.visible_instance_count = -1 if look["grass"] >= 0.5 else node.multimesh.instance_count / 2
@@ -670,7 +750,7 @@ func _plants_in(coord: Vector2i) -> Array:
 	var c: Vector2 = HexMath.to_world_2d(coord, HEX_R)
 	var gap: float = 1.9
 	var open: Callable = func(x: float, z: float, road: float) -> bool:
-		if c.distance_to(Vector2(x, z)) < 20.0 or _near_road(Vector3(x, 0.0, z), coord, road):
+		if c.distance_to(Vector2(x, z)) < 20.0 or rivers.beside(x, z) < 0.7 or _near_road(Vector3(x, 0.0, z), coord, road):
 			return false
 		for pit in _pits.get(coord, []):
 			if Vector2(pit.x - x, pit.z - z).length() < 4.0:
@@ -818,7 +898,7 @@ func _pose(node: Node3D, def_id: String, coord: Vector2i, at: Vector3, yaw: floa
 func _on_ground(c: Vector2, at: Vector3) -> Vector3:
 	var x: float = c.x + at.x * SCALE
 	var z: float = c.y + at.z * SCALE
-	return Vector3(x, ground(x, z), z)
+	return Vector3(x, _footing(x, z), z)
 
 
 ## A point on the land as metres from the middle of a base.
@@ -1255,7 +1335,8 @@ void fragment() {
 	vec3 col = mix(g, d, bare * 0.93);
 	float steep = 1.0 - normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
 	vec3 rock = mix(vec3(0.09, 0.087, 0.075), vec3(0.2, 0.192, 0.17), m1);
-	col = mix(col, rock, clamp(smoothstep(0.10, 0.3, steep) + COLOR.b * smoothstep(8.0, 15.0, at.y), 0.0, 1.0));
+	rock *= mix(1.0, 0.72 + 0.5 * smoothstep(0.3, 0.7, sin(at.y * 5.5 + m2 * 7.0 + p.x * 0.12) * 0.5 + 0.5), smoothstep(0.2, 0.5, steep) * fine);
+	col = mix(col, rock, clamp(smoothstep(0.10, 0.3, steep) + COLOR.b * smoothstep(8.0, 15.0, at.y + (m2 - 0.5) * 16.0), 0.0, 1.0));
 	col = mix(col, vec3(0.58, 0.60, 0.62), smoothstep(23.0, 28.0, at.y + t1 * 5.0) * (1.0 - steep));
 	col = mix(vec3(0.17, 0.142, 0.098) * (0.7 + 0.6 * t1), col, smoothstep(0.25, 0.8, at.y + m1 * 0.4));
 	col = mix(vec3(0.05, 0.06, 0.05), col, smoothstep(-2.5, 0.0, at.y));
@@ -1294,12 +1375,13 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = mix(1.0, 0.24, smoothstep(0.5, 1.0, wet));
 	SPECULAR = mix(0.12, 0.5, smoothstep(0.5, 1.0, wet));
-	float bump = 0.28 * fine * mix(t1 * 0.34 + row * rows * 0.38, m1 * 0.75, bare) * (1.0 - wet);
-	vec3 sx = dFdx(VERTEX), sy = dFdy(VERTEX);
-	vec3 r1 = cross(sy, NORMAL), r2 = cross(NORMAL, sx);
-	float det = dot(sx, r1);
-	float lx = 0.55 * length(sx), ly = 0.55 * length(sy);
-	NORMAL = normalize(abs(det) * NORMAL - sign(det) * (clamp(dFdx(bump), -lx, lx) * r1 + clamp(dFdy(bump), -ly, ly) * r2));
+	// The lie of the grass, from how the picture of it changes a little to the side.
+	float e = max(px, 0.04);
+	vec2 gt = vec2(texture(turf, (p + vec2(e, 0.0)) / 7.0).r, texture(turf, (p + vec2(0.0, e)) / 7.0).r) - t1;
+	vec2 gm = vec2(texture(mud, (p + vec2(e, 0.0)) / 9.0).r, texture(mud, (p + vec2(0.0, e)) / 9.0).r) - m1;
+	vec2 rise = mix(gt / e * 0.34 + rows * 2.1 * cos(dot(p, vec2(cos(turn), sin(turn))) * 11.0) * vec2(cos(turn), sin(turn)), gm / e * 0.75, bare) * 0.28 * fine * (1.0 - wet);
+	rise *= min(1.0, 0.55 / max(length(rise), 0.001));
+	NORMAL = normalize(NORMAL - (VIEW_MATRIX * vec4(rise.x, 0.0, rise.y, 0.0)).xyz);
 }
 """
 
