@@ -39,6 +39,14 @@ and timed runs. Squad publishes no numbers for sway, recoil or suppression, so o
 
 The computer's soldiers live by the same rules, and save some breath for the fight.
 
+## What the hands show
+
+Taken from a Squad clip Adrian gave as the example (2026-12-30). A magazine change is done high and rolled over, so the
+magazine and both hands are in view. While a wound is treated the weapon is put by and the hands wind a dressing before
+him. A drawn weapon comes up muzzle first, and it cants on the way to the eye. A step while aiming moves the whole
+weapon, never turning it off the line the round takes. Suppression darkens and drains the view more than it did.
+All the positions are by eye.
+
 ## Turning, stoppages and hits
 
 - **Turning.** The look turns first, then the front hand with the muzzle, and the shoulder last, as in the game Bodycam. So the

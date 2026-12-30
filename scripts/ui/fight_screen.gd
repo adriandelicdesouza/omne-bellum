@@ -222,8 +222,8 @@ func _draw_men(delta: float) -> void:
 func _feel(delta: float, man: Rifleman) -> void:
 	_flinch = maxf(0.0, _flinch - delta * 1.3)
 	var weak := smoothstep(0.95, Rifleman.FAINT_BLOOD, man.blood)
-	_paint.set_shader_parameter("grey", clampf(weak * 0.85 + man.shock * 0.3, 0.0, 1.0))
-	_paint.set_shader_parameter("narrow", clampf(man.suppression * 0.62 + weak * 0.4 + (1.0 - man.stamina) * 0.15, 0.0, 1.0))
+	_paint.set_shader_parameter("grey", clampf(weak * 0.85 + man.shock * 0.3 + man.suppression * 0.3, 0.0, 1.0))
+	_paint.set_shader_parameter("narrow", clampf(man.suppression * 0.85 + weak * 0.4 + (1.0 - man.stamina) * 0.15, 0.0, 1.0))
 	_paint.set_shader_parameter("blur", clampf(man.suppression * 0.55 + man.pain * 0.45 + sound.deafened * 0.8, 0.0, 1.0))
 	_struck = maxf(0.0, _struck - delta * 2.2)
 	_paint.set_shader_parameter("struck", _struck)
