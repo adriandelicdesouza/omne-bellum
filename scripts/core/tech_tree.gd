@@ -10,10 +10,11 @@ const RATE: Dictionary = {"bmats": 10, "rmats": 3, "emats": 3} ## assumption: th
 const STEPS: Dictionary = {
 	"wire": {"branch": 0, "name": "Barbed wire", "needs": [], "cost": {"rmats": 30}, "opens": ["barbed_wire"], "does": "Wire to hold men up under fire."},
 	"posts": {"branch": 0, "name": "Machine-gun posts", "needs": ["wire"], "cost": {"rmats": 60}, "opens": ["mg_pillbox"], "does": "Small posts that cover the ground in front."},
+	"braced": {"branch": 0, "name": "Braced earthworks", "needs": ["wire"], "cost": {"bmats": 200, "rmats": 40}, "opens": [], "does": "Bases, trenches and bunkers can be raised to tier 2."},
 	"obstacles": {"branch": 0, "name": "Mines and tank traps", "needs": ["wire"], "cost": {"bmats": 120, "rmats": 40, "emats": 40}, "opens": ["tank_traps", "minefield"], "does": "Stops tanks, and hurts whatever crosses."},
 	"bunkers": {"branch": 0, "name": "Timber bunkers", "needs": ["posts"], "cost": {"bmats": 400, "rmats": 80}, "opens": ["bunker_square", "bunker_corner", "rifle_garrison", "mg_garrison", "observation_bunker"], "does": "Bunkers for rifles and machine guns."},
 	"at_guns": {"branch": 0, "name": "Anti-tank guns", "needs": ["posts", "obstacles"], "cost": {"rmats": 120}, "opens": ["at_pillbox", "at_garrison"], "does": "Posts and bunkers that stop tanks."},
-	"concrete": {"branch": 0, "name": "Reinforced concrete", "needs": ["bunkers", "obstacles"], "cost": {"bmats": 800, "rmats": 160}, "opens": [], "does": "Shells do half the damage to all your defences."},
+	"concrete": {"branch": 0, "name": "Reinforced concrete", "needs": ["bunkers", "obstacles", "braced"], "cost": {"bmats": 800, "rmats": 160}, "opens": [], "does": "Refineries make concrete, for tier 3 defences."},
 	"towers": {"branch": 1, "name": "Observation towers", "needs": [], "cost": {"bmats": 120, "rmats": 20}, "opens": ["watchtower"], "does": "Watchtowers, which see one hexagon further."},
 	"howitzers": {"branch": 1, "name": "Field howitzers", "needs": [], "cost": {"rmats": 100, "emats": 80}, "opens": ["towed_howitzer", "shell_arty_105"], "does": "Howitzers and the shells for them."},
 	"casemates": {"branch": 1, "name": "Gun casemates", "needs": ["howitzers", "bunkers"], "cost": {"bmats": 300, "rmats": 120}, "opens": ["howitzer_garrison"], "does": "Bunkers that hold a howitzer."},
@@ -31,6 +32,7 @@ const STEPS: Dictionary = {
 	"diggers": {"branch": 4, "name": "Steam shovels", "needs": [], "cost": {"bmats": 240, "rmats": 40}, "opens": [], "does": "Mines gather half as much again."},
 	"furnaces": {"branch": 4, "name": "Hot-blast furnaces", "needs": ["diggers"], "cost": {"bmats": 400, "rmats": 60}, "opens": [], "does": "Refineries work a third faster."},
 	"assembly": {"branch": 4, "name": "Assembly lines", "needs": ["furnaces"], "cost": {"bmats": 600, "rmats": 120}, "opens": [], "does": "Factories and garages work a third faster."},
+	"mass": {"branch": 4, "name": "Mass production", "needs": ["assembly"], "cost": {"bmats": 800, "rmats": 160}, "opens": [], "does": "Orders of 3 to 9 crates are made together, up to a third cheaper."},
 	"cans": {"branch": 4, "name": "Canned food", "needs": [], "cost": {"rmats": 40}, "opens": [], "does": "Rations last a third longer."},
 	"engineers": {"branch": 4, "name": "Engineer companies", "needs": ["diggers"], "cost": {"bmats": 300, "rmats": 60}, "opens": [], "does": "Everything is built and repaired half as fast again."},
 }
