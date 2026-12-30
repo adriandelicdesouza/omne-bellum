@@ -24,3 +24,28 @@ the soldier's fingers closed.
 
 The small arms, the hands that hold them, the howitzer, tracked carrier, surveillance drone, uniforms, helmets and field kit are built
 by this project's own code.
+
+## Surface pictures
+
+The pictures in `assets/surfaces/` are from [Poly Haven](https://polyhaven.com) and are in the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Each is the 1K colour (`_d`) and surface-slope (`_n`)
+picture of one material, unchanged apart from the file name. The country view uses them for ground, walls and roofs.
+
+- [withered_grass](https://polyhaven.com/a/withered_grass)
+- [leafy_grass](https://polyhaven.com/a/leafy_grass)
+- [farm_soil](https://polyhaven.com/a/farm_soil)
+- [dirt_aerial_02](https://polyhaven.com/a/dirt_aerial_02)
+- [snow_02](https://polyhaven.com/a/snow_02)
+- [snow_03](https://polyhaven.com/a/snow_03)
+- [aerial_sand](https://polyhaven.com/a/aerial_sand)
+- [rock_face_03](https://polyhaven.com/a/rock_face_03)
+- [forest_leaves_03](https://polyhaven.com/a/forest_leaves_03)
+- [cracked_concrete_wall](https://polyhaven.com/a/cracked_concrete_wall)
+- [brick_wall_001](https://polyhaven.com/a/brick_wall_001)
+- [sandstone_blocks_05](https://polyhaven.com/a/sandstone_blocks_05)
+- [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02)
+- [corrugated_iron_03](https://polyhaven.com/a/corrugated_iron_03)
+- [roof_planks](https://polyhaven.com/a/roof_planks)
+- [concrete_wall_008](https://polyhaven.com/a/concrete_wall_008)
+- [tarred_gravel](https://polyhaven.com/a/tarred_gravel)
+- [worn_plaster_wall](https://polyhaven.com/a/worn_plaster_wall)

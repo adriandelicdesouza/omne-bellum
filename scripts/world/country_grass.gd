@@ -6,7 +6,7 @@ extends Node3D
 const SQUARE: float = 8.0
 const REACH: int = 5 ## squares each way
 const THICK: float = 9.0 ## tufts on a square unit of land
-const HIGHEST: float = 62.0 ## Seen from further off than this it would only shimmer.
+const HIGHEST: float = 46.0 ## Seen from further off than this it would only shimmer.
 const AT_ONCE: int = 3
 
 var on: bool = false
@@ -85,12 +85,15 @@ func _grow(at: Vector2i, stands: Array[Vector2]) -> PackedFloat32Array:
 		var y: float = view.ground(p.x, p.y)
 		if y < 0.7 or y > 9.0 or view.worn_at(p) > 0.22 or view.rivers.beside(p.x, p.y) < 0.6 or stands.any(func(o: Vector2) -> bool: return o.distance_squared_to(p) < 9.0):
 			continue
+		var sky: Vector2 = view._climate_at(p.x, p.y)
+		if rng.randf() < maxf(smoothstep(0.35, 0.6, sky.x) * 0.86, smoothstep(0.35, 0.6, sky.y) * 0.95):
+			continue
 		var land: Color = view._tint_at(p.x, p.y)
 		var tall: float = 0.11
-		var color := Color("5a6043")
+		var color := Color("8b7f48")
 		if land.r > 0.3:
 			var kind: Array = view._fields.crop_at(p)
-			color = kind[0]
+			color = (kind[0] as Color).lerp(Color("a08a4a"), 0.6)
 			tall = kind[1]
 		if tall <= 0.0:
 			continue

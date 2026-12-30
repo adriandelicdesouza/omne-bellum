@@ -6,6 +6,7 @@ extends Node3D
 
 const HEX_R: float = 60.0 ## Size of a hexagon in this model, whatever it measures in the world.
 const SCALE: float = 0.24 ## Metres in a base to model units. Bases are drawn larger than the country round them.
+const DUG: float = 0.2 ## How much of a man is below the edge of his trench.
 const VEHICLE_SCALE: float = 0.34
 const MAN_SCALE: float = 0.38
 const SIDE_COLORS: Array[Color] = [Color(0.30, 0.48, 0.72), Color(0.72, 0.32, 0.22)] ## the player, the enemy
@@ -55,17 +56,20 @@ var _scar_new: bool = false
 var daylight: float = 1.0: ## Smoke has no light of its own to go by, so it is told.
 	set(v):
 		daylight = v
-		var tone: float = lerpf(0.3, 1.0, v)
-		_smoke_mat.albedo_color = Color(tone, tone, tone * lerpf(1.2, 1.0, v))
-var _smoke_mat := StandardMaterial3D.new()
+		BattleShow.light(v, sun_way)
+var sun_way := Vector3(0.5, 0.7, 0.3) ## Towards the sun.
 var _land_mat: ShaderMaterial
 var _ghost: Node3D
 var _ghost_sig: String = ""
 var _arrows: MeshInstance3D
 var _smoke: Dictionary = {} # battle key -> Node3D
+var _marks: BattleMarks
+var show: BattleShow ## Fire, smoke and flying earth.
 var _slow: float = 0.0
 var _flash: float = 0.0
 var _border_sig: String = ""
+var _spare: bool = false
+var _lean: bool = false
 
 
 func build(p_war: CountryWar, p_viewer: String) -> void:
@@ -78,11 +82,20 @@ func build(p_war: CountryWar, p_viewer: String) -> void:
 	_read_regions()
 	rivers.trace(war.world, HEX_R, _noise, func(x: float, z: float) -> float: return _shape_at(x, z)[0])
 	_cut = true
+	Surfaces.chart(size() + 60.0, _climate_at)
+	PaintKit.redress()
+	CountryPlants.redress()
 	_build_land()
 	_build_sea()
 	_build_roads()
 	_build_pits()
 	_build_villages()
+	_build_tracks()
+	_marks = BattleMarks.new()
+	add_child(_marks)
+	show = BattleShow.new()
+	show.view = self
+	add_child(show)
 	_build_plants()
 	_build_wild()
 	_build_poles()
@@ -173,6 +186,30 @@ func _read_regions() -> void:
 		var g: Array = (GROUND.get("ocean" if reg["is_water"] else reg["terrain"], GROUND["plains"]) as Array).duplicate()
 		g.append(HexMath.to_world_2d(coord, HEX_R))
 		_ground[coord] = g
+
+
+## What kind of country a hexagon is: snow, desert.
+func _weather_of(coord: Vector2i) -> Vector2:
+	match String(war.world.get_region(coord).get("biome", "")):
+		"winter": return Vector2(1.0, 0.0)
+		"alpine": return Vector2(0.42, 0.0)
+		"arid": return Vector2(0.0, 1.0)
+	return Vector2.ZERO
+
+
+func _climate_at(x: float, z: float) -> Vector2:
+	var at := Vector2(x, z) + Vector2(_noise.get_noise_2d(x * 2.0, z * 2.0), _noise.get_noise_2d(z * 2.0 + 700.0, x * 2.0)) * 26.0
+	var coord: Vector2i = HexMath.from_world_2d(at, HEX_R)
+	var near: Array[Vector2i] = [coord]
+	near.append_array(HexMath.neighbors(coord))
+	var out := Vector2.ZERO
+	var sum: float = 0.0
+	for c in near:
+		if war.world.has_hex(c):
+			var w: float = pow(maxf(0.0, 1.0 - HexMath.to_world_2d(c, HEX_R).distance_to(at) / (HEX_R * 1.75)), 3.0) * (0.02 if war.world.get_region(c)["is_water"] else 1.0)
+			out += _weather_of(c) * w
+			sum += w
+	return out / maxf(sum, 0.0001)
 
 
 ## [height, fields, wood, rock, marsh] of the land before the mesh is made, blended over the hexagons around.
@@ -276,6 +313,7 @@ func _build_land() -> void:
 	_scar = Image.create(SCARS, SCARS, false, Image.FORMAT_R8)
 	_scar_tex = ImageTexture.create_from_image(_scar)
 	mat.set_shader_parameter("scar", _scar_tex)
+	Surfaces.dress(mat)
 	# Pieces, so what is out of sight is not drawn.
 	var piece: int = 58
 	for z0 in range(0, _h - 1, piece):
@@ -343,6 +381,7 @@ func _build_sea() -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = plane
 	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
 
@@ -364,6 +403,33 @@ func _build_roads() -> void:
 		add_child(water)
 	if not k.is_empty():
 		add_child(PaintKit.stand(k.mesh()))
+
+
+## The roads themselves, and what drove across the fields.
+func _build_tracks() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for a in war.world.ordered_coords:
+		for d in range(3):
+			var b: Vector2i = HexMath.neighbor(a, d)
+			if _roads.has(_pair(a, b)) and war.world.has_road_between(a, b):
+				CountryTracks.lay(st, self, _roads[_pair(a, b)], CountryTracks.HALF, 0.0)
+		if not war.world.get_region(a)["is_water"]:
+			for line in CountryTracks.wander(self, a):
+				CountryTracks.lay(st, self, line, 0.42, 1.0)
+	var node := MeshInstance3D.new()
+	node.mesh = st.commit()
+	node.material_override = CountryTracks.paint()
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+
+
+## A shell hole, lying with the slope.
+func crater(at: Vector3, r: float) -> void:
+	if _marks == null or rivers.beside(at.x, at.z) < 0.5 or ground(at.x, at.z) < 0.3:
+		return
+	var up := Vector3(ground(at.x - 0.6, at.z) - ground(at.x + 0.6, at.z), 1.2, ground(at.x, at.z - 0.6) - ground(at.x, at.z + 0.6)).normalized()
+	_marks.add(Vector3(at.x, ground(at.x, at.z) + 0.02, at.z), up, r)
 
 
 func _pair(a: Vector2i, b: Vector2i) -> String:
@@ -513,6 +579,15 @@ func _build_villages() -> void:
 				if fits.call(p, 4.6) and not _near_road(p, coord, 3.2):
 					placed.append([p, a, -1.0]) # the church
 					break
+			var blocks: int = 0
+			for _try in range(160): # flats and works halls on the edge of bigger towns
+				var a: float = rng.randf() * TAU
+				var far: float = rng.randf_range(25.0, 34.0)
+				var p := Vector3(c.x + sin(a) * far, 0.0, c.z + cos(a) * far)
+				p.y = ground(p.x, p.z)
+				if blocks < (7 if reg["is_capital"] else 5) and fits.call(p, 5.0) and not _near_road(p, coord, 3.6):
+					placed.append([p, roundf(a / (PI / 2.0)) * PI / 2.0 + 0.3, -2.0 if blocks % 3 < 2 else -3.0])
+					blocks += 1
 		if placed.is_empty():
 			continue
 		var node: MeshInstance3D = PaintKit.stand(_town_mesh(coord, placed, 0.0))
@@ -531,19 +606,33 @@ func _town_mesh(coord: Vector2i, placed: Array[Array], wreck: float, gone: Dicti
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(coord)
 	var c: Vector3 = centre_of(coord)
+	var desert: bool = _weather_of(coord).y > 0.5
 	for i in range(placed.size()):
 		var o: Array = placed[i]
 		var p: Vector3 = o[0] - c
 		k.at(p.x, p.y - 0.03, p.z, o[1], SCALE)
-		if o[2] < 0.0:
-			if not gone.has(i):
-				CountryModels.church(k)
-			continue
 		var own := RandomNumberGenerator.new()
 		own.seed = rng.randi()
+		if o[2] < 0.0:
+			if gone.has(i):
+				continue
+			if o[2] < -1.5:
+				var hit: bool = own.randf() < wreck * 0.85
+				if o[2] < -2.5:
+					TownModels.hall(k, own, hit)
+				else:
+					TownModels.flats(k, own, hit, desert)
+			elif not desert:
+				CountryModels.church(k)
+			continue
 		var size := Vector3(rng.randf_range(5.6, 7.8), rng.randf_range(4.2, 5.2), 5.3 if rng.randf() < 0.45 else 2.9)
 		if not gone.has(i):
-			CountryModels.house(k, size.x, size.y, size.z, own, o[2] < wreck * 0.85)
+			if desert:
+				TownModels.desert_house(k, size.x + 1.2, size.y + 1.0, 3.2 if size.z < 4.0 else 5.6, own, o[2] < wreck * 0.85, not _near_road(o[0], coord, 2.9))
+			else:
+				CountryModels.house(k, size.x, size.y, size.z, own, o[2] < wreck * 0.85)
+				if own.randf() < 0.6:
+					TownModels.farmyard(k, size.x, size.y, own)
 	return k.mesh()
 
 
@@ -581,7 +670,9 @@ func _sync_wrecks() -> void:
 			var c: Vector3 = centre_of(coord)
 			for _i in range(now * 6):
 				var a: float = randf() * TAU
-				_churn(c + Vector3(sin(a), 0.0, cos(a)) * randf_range(8.0, 30.0), randf_range(1.5, 4.0), 0.5)
+				var hole: Vector3 = c + Vector3(sin(a), 0.0, cos(a)) * randf_range(8.0, 30.0)
+				_churn(hole, randf_range(1.5, 4.0), 0.5)
+				crater(hole, randf_range(0.3, 0.75))
 
 
 func _build_poles() -> void:
@@ -688,6 +779,11 @@ func worn_at(p: Vector2) -> float:
 ## Where the player looks, and from how far.
 func look_at_place(focus: Vector3, zoom: float) -> void:
 	_grass.follow(focus, zoom)
+	var lean: bool = _spare or zoom > 95.0 # from high up nobody counts leaves
+	if lean != _lean:
+		_lean = lean
+		for node in _plants:
+			node.multimesh.mesh = CountryPlants.plant(node.get_meta("kind"), lean)
 
 
 ## Shells turn the ground over.
@@ -717,7 +813,7 @@ func _build_wild() -> void:
 			if found[i][kind].is_empty():
 				continue
 			var node := MultiMeshInstance3D.new()
-			node.multimesh = _crowd(CountryGrass.blades() if kind == 3 else CountryStones.shape(kind), found[i][kind], Color("5c5f38") if kind == 3 else Color.WHITE)
+			node.multimesh = _crowd(CountryGrass.blades() if kind == 3 else CountryStones.shape(kind), found[i][kind], Color("7a6f3c") if kind == 3 else Color.WHITE)
 			if kind < 3:
 				node.material_override = PaintKit.paint()
 			else:
@@ -738,7 +834,7 @@ func _build_plants() -> void:
 	var task: int = WorkerThreadPool.add_group_task(func(i: int) -> void: found[i] = _plants_in(land[i]), land.size())
 	WorkerThreadPool.wait_for_group_task_completion(task)
 	for i in range(land.size()):
-		for kind in range(4):
+		for kind in range(5):
 			var spots: Array = found[i][kind]
 			if spots.is_empty():
 				continue
@@ -746,7 +842,7 @@ func _build_plants() -> void:
 			node.multimesh = _crowd(CountryPlants.plant(kind), spots)
 			node.set_meta("kind", kind)
 			if kind == CountryPlants.BUSH:
-				node.visibility_range_end = 420.0
+				node.visibility_range_end = 800.0
 				node.visibility_range_end_margin = 30.0
 			add_child(node)
 			_plants.append(node)
@@ -758,13 +854,15 @@ func _build_plants() -> void:
 ## Leaves out what costs most on weak graphics: the shadows of the hills, half of the leaves, and on low some of the trees.
 func set_detail(look: Dictionary) -> void:
 	var full: bool = look["ssao"]
+	_spare = not full
+	show.most = 5 if full else 3
 	_grass.on = look["grass"] >= 1.0
 	for mi in _land:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if full else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for node in _wild:
 		node.multimesh.visible_instance_count = -1 if look["grass"] >= 1.0 else int(node.multimesh.instance_count * 0.6)
 	for node in _plants:
-		node.multimesh.mesh = CountryPlants.plant(node.get_meta("kind"), not full)
+		node.multimesh.mesh = CountryPlants.plant(node.get_meta("kind"), _lean or not full)
 		node.multimesh.visible_instance_count = -1 if look["grass"] >= 0.5 else node.multimesh.instance_count / 2
 
 
@@ -772,7 +870,8 @@ func set_detail(look: Dictionary) -> void:
 func _plants_in(coord: Vector2i) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(coord) ^ war.world.world_seed
-	var out: Array = [[], [], [], []]
+	var out: Array = [[], [], [], [], []]
+	var dry: bool = _weather_of(coord).y > 0.5
 	var c: Vector2 = HexMath.to_world_2d(coord, HEX_R)
 	var gap: float = 1.9
 	var open: Callable = func(x: float, z: float, road: float) -> bool:
@@ -801,7 +900,12 @@ func _plants_in(coord: Vector2i) -> Array:
 			var wood: float = tint.g * (0.55 + 1.1 * _noise.get_noise_2d(x * 3.0, z * 3.0))
 			if c.distance_to(Vector2(x, z)) < 26.0:
 				wood *= 0.05
+			if dry:
+				wood = wood * 0.22 + 0.01 * smoothstep(38.0, 20.0, c.distance_to(Vector2(x, z)))
 			if rng.randf() < maxf(wood * 2.4, 0.004) and open.call(x, z, 1.8):
+				if dry:
+					put.call(CountryPlants.PALM if rng.randf() < 0.75 else CountryPlants.BUSH, x, y, z, rng.randf_range(0.2, 0.32))
+					continue
 				put.call(CountryPlants.PINE if y > 9.0 or rng.randf() < tint.b + 0.2 * tint.g else CountryPlants.OAK, x, y, z, rng.randf_range(0.2, 0.31))
 	var reach: float = HEX_R + 8.0
 	for i in range(floori((c.x - reach) / CountryFields.STRIP), ceili((c.x + reach) / CountryFields.STRIP) + 1):
@@ -811,10 +915,12 @@ func _plants_in(coord: Vector2i) -> Array:
 			if HexMath.from_world_2d(p, HEX_R) != coord or rng.randf() < 0.06:
 				continue
 			var y: float = ground(x, z)
-			if y < 0.5 or y > 12.0 or _tint_at(x, z).r < 0.3 or not open.call(x, z, 1.5):
+			if y < 0.5 or y > 12.0 or (dry and rng.randf() < 0.9) or _tint_at(x, z).r < 0.3 or not open.call(x, z, 1.5):
 				continue
 			var dice: float = rng.randf()
-			if dice < 0.045:
+			if dry:
+				put.call(CountryPlants.PALM if dice < 0.4 else CountryPlants.BUSH, x, y, z, rng.randf_range(0.2, 0.32))
+			elif dice < 0.045:
 				put.call(CountryPlants.OAK, x, y, z, rng.randf_range(0.2, 0.28))
 			elif dice < 0.055:
 				put.call(CountryPlants.POPLAR, x, y, z, rng.randf_range(0.24, 0.32))
@@ -989,7 +1095,7 @@ func _trench_spots(coord: Vector2i) -> Array[Vector3]:
 			var m: float = start
 			while m < far:
 				var q: Vector2 = e[0].lerp(e[1], m / far)
-				out.append(_on_ground(c, Vector3(q.x, 0.0, q.y)))
+				out.append(_on_ground(c, Vector3(q.x, 0.0, q.y)) - Vector3(0.0, DUG, 0.0))
 				m += 3.0
 	return out
 
@@ -1045,7 +1151,7 @@ func _sync_men() -> void:
 		mm.instance_count = at[pose].size()
 		for i in range(at[pose].size()):
 			mm.set_instance_transform(i, at[pose][i])
-			mm.set_instance_custom_data(i, Color(tint[pose][i], 1.0))
+			mm.set_instance_custom_data(i, Color((tint[pose][i] as Color).lerp(Color("6b6750"), 0.45), 1.0))
 
 
 ## The way a garrison looks: at the nearest base of the other side it knows of.
@@ -1241,53 +1347,15 @@ func _make_smoke(at: Vector3, along: Vector3, _to: Vector2i, side: int) -> Node3
 			trench.scale = Vector3.ONE * SCALE
 			_churn(mid, 3.4, 0.5)
 			for i in range(5):
-				var p: Vector3 = mid + across * (float(i) - 2.0) * 0.75 + face * (0.55 if i % 2 else -0.5)
-				p.y = ground(p.x, p.z)
+				var p: Vector3 = mid + across * (float(i) - 2.0) * 0.75 + face * (0.1 if i % 2 else -0.06)
+				p.y = ground(p.x, p.z) - DUG
 				men.append([1 if i % 2 else 0, Transform3D(Basis(Vector3.UP, atan2(face.x, face.z)).scaled(Vector3.ONE * MAN_SCALE), p), color])
-	for i in range(12):
-		_churn(at + across * randf_range(-8.0, 8.0) + dir * randf_range(-3.0, 3.0), randf_range(1.0, 2.6), 0.55)
+	for i in range(26):
+		var hole: Vector3 = at + across * randf_range(-10.0, 10.0) + dir * randf_range(-3.0, 3.0) * (1.0 if i < 14 else 2.6)
+		_churn(hole, randf_range(0.8, 2.0), 0.4)
+		crater(hole, randf_range(0.16, 0.42) if i % 4 else randf_range(0.5, 0.8))
 	root.set_meta("men", men)
-	var smoke := CPUParticles3D.new()
-	smoke.amount = 46
-	smoke.lifetime = 6.0
-	smoke.preprocess = 4.0
-	smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	smoke.emission_box_extents = Vector3(11.0, 0.2, 7.0)
-	smoke.direction = Vector3(0.3, 1.0, 0.1)
-	smoke.spread = 12.0
-	smoke.gravity = Vector3(0.15, 0.05, 0.0)
-	smoke.initial_velocity_min = 0.6
-	smoke.initial_velocity_max = 1.6
-	smoke.scale_amount_min = 3.5
-	smoke.scale_amount_max = 8.0
-	var fade := Gradient.new()
-	fade.set_color(0, Color(0.32, 0.3, 0.27, 0.0))
-	fade.set_color(1, Color(0.5, 0.49, 0.47, 0.0))
-	fade.add_point(0.15, Color(0.34, 0.32, 0.29, 0.42))
-	smoke.color_ramp = fade
-	var quad := QuadMesh.new()
-	var mat: StandardMaterial3D = _smoke_mat
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mat.vertex_color_use_as_albedo = true
-	var puff := GradientTexture2D.new()
-	puff.fill = GradientTexture2D.FILL_RADIAL
-	puff.fill_from = Vector2(0.5, 0.5)
-	puff.fill_to = Vector2(0.5, 0.0)
-	puff.gradient = Gradient.new()
-	puff.gradient.set_color(0, Color.WHITE)
-	puff.gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
-	mat.albedo_texture = puff
-	mat.billboard_keep_scale = true
-	quad.material = mat
-	smoke.mesh = quad
-	root.add_child(smoke)
-	var light := OmniLight3D.new()
-	light.omni_range = 9.0
-	light.light_color = Color(1.0, 0.72, 0.35)
-	light.light_energy = 0.0
-	root.add_child(light)
+	show.burn(root, across)
 	return root
 
 
@@ -1295,40 +1363,21 @@ func _make_smoke(at: Vector3, along: Vector3, _to: Vector2i, side: int) -> Node3
 func _show_flash(root: Node3D) -> void:
 	var dir: Vector3 = root.get_meta("dir")
 	var across := Vector3(-dir.z, 0.0, dir.x)
-	var spot: Vector3 = root.position + across * randf_range(-8.0, 8.0) + dir * randf_range(-3.0, 3.0)
-	spot.y = ground(spot.x, spot.z)
-	for child in root.get_children():
-		if child is OmniLight3D:
-			child.position = spot - root.position + Vector3.UP
-			child.light_energy = 5.0
-			create_tween().tween_property(child, "light_energy", 0.0, 0.12)
-	if randf() < 0.25:
-		_churn(spot, randf_range(0.8, 1.8), 0.4)
 	var forth: bool = randf() < 0.5
 	var from: Vector3 = root.position + across * randf_range(-7.0, 7.0) - dir * (3.0 if forth else -3.0)
 	var to: Vector3 = root.position + across * randf_range(-7.0, 7.0) + dir * (3.4 if forth else -3.4)
-	from.y = ground(from.x, from.z) + 0.5
-	to.y = ground(to.x, to.z) + 0.4
-	var streak := MeshInstance3D.new()
-	streak.mesh = _streak()
-	add_child(streak)
-	streak.look_at_from_position(from, to)
-	var go: Tween = create_tween()
-	go.tween_property(streak, "position", to, 0.16)
-	go.tween_callback(streak.queue_free)
-
-
-var _tracer: BoxMesh
-
-func _streak() -> Mesh:
-	if _tracer == null:
-		_tracer = BoxMesh.new()
-		_tracer.size = Vector3(0.035, 0.035, 1.1)
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = Color(1.0, 0.82, 0.45)
-		_tracer.material = mat
-	return _tracer
+	from.y = ground(from.x, from.z) + 0.4
+	to.y = ground(to.x, to.z) + 0.3
+	show.tracers(from, to)
+	if randf() < 0.13 and show.has_room():
+		var spot: Vector3 = root.position + across * randf_range(-9.0, 9.0) + dir * randf_range(-4.0, 4.0)
+		spot.y = ground(spot.x, spot.z)
+		var big: float = randf_range(0.55, 1.0) if randf() < 0.75 else randf_range(1.2, 1.7)
+		if randf() < 0.35:
+			show.trail(from, spot + Vector3.UP * 0.2)
+		show.blast(spot, big)
+		_churn(spot, 1.6 * big, 0.4)
+		crater(spot, 0.5 * big)
 
 
 const LAND_SHADER: String = """
@@ -1344,7 +1393,7 @@ uniform int reach = 1;
 uniform float hex_r = 60.0;
 uniform vec3 ours : source_color;
 uniform vec3 theirs : source_color;
-""" + CountryFields.SHADER + """
+""" + CountryFields.SHADER + Surfaces.SHADER + """
 int holder(vec2 h) {
 	ivec2 at_cell = ivec2(h) + reach;
 	if (min(at_cell.x, at_cell.y) < 0 || max(at_cell.x, at_cell.y) > 2 * reach) return 0;
@@ -1355,50 +1404,77 @@ varying vec3 at;
 void vertex() { at = VERTEX; }
 void fragment() {
 	vec2 p = at.xz;
-	float far = length(VERTEX);
+	float far = length(VERTEX) * 3.732 / PROJECTION_MATRIX[1][1]; // as if through a lens of 30 degrees
 	float px = max(length(dFdx(p)), length(dFdy(p)));
 	float fine = 1.0 - smoothstep(0.05, 0.4, px);
 	float t1 = texture(turf, p / 7.0).r, t2 = texture(turf, p.yx / 34.0 + 0.3).r;
 	float m1 = texture(mud, p / 9.0).r, m2 = texture(mud, p.yx / 47.0 + 0.1).r, broad = texture(mud, p / 230.0).r;
+	vec2 sky = weather_at(p);
+	float snow = smoothstep(0.32, 0.62, sky.x + (m2 - 0.5) * 0.35), sand = smoothstep(0.35, 0.65, sky.y + (m2 - 0.5) * 0.3);
+	float steep = 1.0 - normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
 	float gap, hedge;
-	vec4 who = field(p, gap, hedge);
-	float tilled = smoothstep(0.15, 0.4, COLOR.r);
-	vec3 wild = mix(paint(84, 91, 60), paint(106, 104, 72), broad);
+	vec4 who = field(p + (vec2(t1, m1) - 0.5) * 0.9, gap, hedge);
+	float tilled = smoothstep(0.15, 0.4, COLOR.r) * (1.0 - sand);
+	vec3 wild = mix(paint(122, 112, 62), paint(150, 128, 74), broad);
 	vec3 crop;
-	float rows = 0.0;
-	if (who.r < 0.42) crop = who.g < 0.25 ? paint(93, 97, 66) : who.g < 0.5 ? paint(102, 103, 70) : who.g < 0.75 ? paint(84, 91, 60) : paint(106, 104, 72);
-	else if (who.r < 0.62) { crop = who.g < 0.33 ? paint(106, 90, 66) : who.g < 0.66 ? paint(95, 80, 59) : paint(113, 95, 69); rows = 1.0; }
-	else if (who.r < 0.80) { crop = who.g < 0.33 ? paint(130, 119, 82) : who.g < 0.66 ? paint(122, 112, 77) : paint(134, 123, 88); rows = 0.42; }
-	else { crop = who.g < 0.33 ? paint(81, 92, 56) : who.g < 0.66 ? paint(89, 97, 58) : paint(75, 85, 53); rows = 0.7; }
+	float rows = 0.0, soil = 0.0;
+	if (who.r < 0.42) crop = who.g < 0.25 ? paint(132, 121, 62) : who.g < 0.5 ? paint(152, 131, 68) : who.g < 0.75 ? paint(116, 114, 58) : paint(160, 137, 74);
+	else if (who.r < 0.62) { crop = who.g < 0.33 ? paint(100, 83, 64) : who.g < 0.66 ? paint(88, 73, 56) : paint(112, 94, 72); rows = 1.0; soil = 1.0; }
+	else if (who.r < 0.80) { crop = who.g < 0.33 ? paint(178, 152, 92) : who.g < 0.66 ? paint(166, 141, 82) : paint(186, 162, 104); rows = 0.5; }
+	else { crop = who.g < 0.33 ? paint(100, 110, 56) : who.g < 0.66 ? paint(110, 116, 58) : paint(92, 102, 54); rows = 0.7; }
+	float margin = smoothstep(0.05, 0.4, gap + (t1 - 0.5) * 0.5);
+	crop = mix(paint(128, 116, 64), crop, margin);
+	soil *= tilled * margin;
 	vec3 base = mix(wild, crop, tilled);
-	base = mix(base, paint(54, 61, 37), 0.45 * tilled * (1.0 - smoothstep(0.15, 0.6, hedge)));
-	base = mix(base, paint(50, 57, 36), smoothstep(0.25, 0.8, COLOR.g) * 0.7);
-	base = mix(base, paint(66, 70, 50), COLOR.a * 0.8);
+	base = mix(base, paint(76, 72, 38), 0.5 * tilled * (1.0 - smoothstep(0.15, 0.6, hedge)));
+	float wood = smoothstep(0.25, 0.8, COLOR.g) * (1.0 - sand);
+	base = mix(base, paint(104, 82, 48), wood * 0.75);
+	base = mix(base, paint(88, 84, 52), COLOR.a * 0.8);
 	float turn = who.b * 3.14159;
-	float row = sin(dot(p, vec2(cos(turn), sin(turn))) * 11.0) * 0.5 + 0.5;
-	rows *= smoothstep(0.3, 0.8, at.y) * tilled * smoothstep(0.2, 0.5, gap) * (1.0 - smoothstep(0.05, 0.24, px));
-	vec3 g = base * 0.74 * (0.5 + 0.62 * t1 + 0.5 * t2);
-	g = mix(g, g * vec3(1.18, 1.08, 0.8), smoothstep(0.5, 0.75, t2));
-	g *= 1.0 - 0.42 * rows * (1.0 - row);
+	vec2 across = vec2(cos(turn), sin(turn)), along = vec2(-across.y, across.x);
+	float row = sin(dot(p, across) * 19.0 + (m1 - 0.5) * 1.6) * 0.5 + 0.5;
+	rows *= smoothstep(0.3, 0.8, at.y) * tilled * smoothstep(0.2, 0.5, gap) * (1.0 - smoothstep(0.03, 0.15, px));
+	vec2 u1 = p / 4.6, u2 = p.yx / 15.0 + 0.37, u3 = vec2(dot(p, along), dot(p, across)) / 4.0;
+	vec3 grass = mix(pic(u1, 0), pic(u2, 1), 0.45);
+	vec3 g = base * mix(mix(grass, pic(u3, 2), soil), pic(p / 3.6, 8), wood * 0.7);
+	g *= 0.62 + 0.5 * t2 + 0.28 * t1;
+	g = mix(g, g * vec3(1.16, 1.02, 0.74), smoothstep(0.5, 0.72, t2));
+	g = mix(g, g * vec3(0.72, 0.86, 0.62), smoothstep(0.5, 0.36, m2) * 0.8 * (1.0 - soil));
+	g *= 1.0 - 0.26 * rows * (1.0 - row);
+	vec2 bend1 = mix(bump(u1, 0), vec2(along * bump(u3, 2).x + across * bump(u3, 2).y), soil);
+	// Desert: pale sand, darker crusts, scattered scrub.
+	vec3 dune = mix(paint(176, 137, 95), paint(203, 165, 119), smoothstep(0.35, 0.65, m2)) * mix(pic(p / 8.0, 6), vec3(1.0), 0.35);
+	dune *= mix(vec3(1.0), pic(p.yx / 21.0, 3), 0.42);
+	dune = mix(dune, paint(140, 112, 74) * pic(u1, 0), 0.55 * smoothstep(0.56, 0.68, t2 * 0.6 + t1 * 0.4));
+	g = mix(g, dune, sand);
+	bend1 = mix(bend1, bump(p / 8.0, 6) * 1.4 + bump(p.yx / 21.0, 3).yx * 0.7, sand);
 	vec2 q = (p + edge) / (2.0 * edge);
 	vec2 used = texture(worn, q).rg;
 	float hit = texture(scar, q).r;
-	float bare = smoothstep(0.34, 0.6, max(used.r, hit * 1.05) + (mix(m1, m2, 0.4) - 0.5) * 0.75);
-	float wet = smoothstep(0.47, 0.36, m2 + 0.25 * (m1 - 0.5)) * smoothstep(0.55, 0.95, bare) * step(0.4, at.y);
-	vec3 d = mix(vec3(0.062, 0.048, 0.032), vec3(0.225, 0.180, 0.122), smoothstep(0.25, 0.75, m1 * 0.7 + m2 * 0.3));
-	d = mix(d, vec3(0.075, 0.066, 0.054), smoothstep(0.45, 0.9, hit));
+	float bare = smoothstep(0.36, 0.72, max(used.r * 0.9, hit * 0.95) + (mix(m1, m2, 0.4) - 0.5) * 0.8);
+	float wet = smoothstep(0.43, 0.33, m2 + 0.25 * (m1 - 0.5)) * smoothstep(0.65, 0.98, bare) * step(0.4, at.y) * (1.0 - max(snow, sand)) * 0.7;
+	vec3 d = mix(vec3(0.115, 0.083, 0.054), vec3(0.23, 0.172, 0.112), smoothstep(0.25, 0.75, m1 * 0.7 + m2 * 0.3));
+	d = mix(d, vec3(0.42, 0.30, 0.185), sand) * mix(pic(p / 5.0, 3), pic(p.yx / 3.1, 2), 0.35);
+	d = mix(d, d * vec3(0.42, 0.44, 0.48), smoothstep(0.4, 0.9, hit));
 	d = mix(d, vec3(0.03, 0.029, 0.025), wet * 0.8);
 	vec3 col = mix(g, d, bare * 0.93);
-	float steep = 1.0 - normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
-	vec3 rock = mix(vec3(0.09, 0.087, 0.075), vec3(0.2, 0.192, 0.17), m1);
+	bend1 = mix(bend1, bump(p / 5.0, 3), bare);
+	float stony = clamp(smoothstep(0.10, 0.3, steep) + COLOR.b * smoothstep(8.0, 15.0, at.y + (m2 - 0.5) * 16.0), 0.0, 1.0);
+	vec3 rock = mix(mix(vec3(0.135, 0.125, 0.108), vec3(0.25, 0.235, 0.21), m1), vec3(0.36, 0.25, 0.16), sand) * mix(pic(p / 7.0, 7), pic(p.yx / 23.0, 7), 0.4);
 	rock *= mix(1.0, 0.72 + 0.5 * smoothstep(0.3, 0.7, sin(at.y * 5.5 + m2 * 7.0 + p.x * 0.12) * 0.5 + 0.5), smoothstep(0.2, 0.5, steep) * fine);
-	col = mix(col, rock, clamp(smoothstep(0.10, 0.3, steep) + COLOR.b * smoothstep(8.0, 15.0, at.y + (m2 - 0.5) * 16.0), 0.0, 1.0));
-	col = mix(col, vec3(0.58, 0.60, 0.62), smoothstep(23.0, 28.0, at.y + t1 * 5.0) * (1.0 - steep));
-	col = mix(vec3(0.17, 0.142, 0.098) * (0.7 + 0.6 * t1), col, smoothstep(0.25, 0.8, at.y + m1 * 0.4));
+	col = mix(col, rock, stony);
+	bend1 = mix(bend1, bump(p / 7.0, 7) * 1.3, stony);
+	col = mix(vec3(0.24, 0.195, 0.13) * (0.7 + 0.6 * t1), col, smoothstep(0.25, 0.8, at.y + m1 * 0.4));
+	// Snow lies on what is flat and undisturbed. Stubble, ruts and shell holes come through.
+	float peaks = smoothstep(23.0, 28.0, at.y + t1 * 5.0);
+	float lies = max(snow, peaks) * smoothstep(0.25, 0.6, 1.02 + (m1 - 0.5) * 0.7 - steep * 2.2 - rows * (1.0 - row) * 0.62 - bare * 0.72 - wood * 0.18 - (1.0 - smoothstep(0.1, 0.4, hedge)) * 0.3 * tilled);
+	lies *= smoothstep(0.05, 0.3, at.y + m1 * 0.1);
+	vec3 white = mix(vec3(0.66, 0.69, 0.76), vec3(0.80, 0.82, 0.86), smoothstep(0.3, 0.7, m2)) * mix(vec3(1.0), pic(p / 6.0, 4), 0.7);
+	col = mix(mix(col, col * vec3(0.72, 0.72, 0.75), snow), white, lies);
+	bend1 = mix(bend1, bump(p / 6.0, 4) * 1.6 + bump(p.yx / 19.0, 5) * 0.35, lies);
 	col = mix(vec3(0.05, 0.06, 0.05), col, smoothstep(-2.5, 0.0, at.y));
-	col *= 1.0 - 0.55 * used.g;
-	col = mix(vec3(dot(col, vec3(0.3, 0.55, 0.15))), col, 0.76) * vec3(0.97, 1.0, 1.02);
-	col *= 0.8 + 0.32 * smoothstep(0.4, 0.56, texture(mud, p / 260.0 + TIME * vec2(0.0016, 0.0007)).r);
+	col *= 1.0 - 0.42 * used.g;
+	col *= 0.9 + 0.16 * smoothstep(0.4, 0.56, texture(mud, p / 260.0 + TIME * vec2(0.0016, 0.0007)).r);
 	// Borders: the hexagon this point is in, and the nearest one beside it.
 	float hq = (0.57735 * p.x - 0.33333 * p.y) / hex_r;
 	float hr = 0.66667 * p.y / hex_r;
@@ -1423,21 +1499,16 @@ void fragment() {
 		if (mine > 0) {
 			vec3 flag = mine == 1 ? ours : theirs;
 			float light = dot(col, vec3(0.4));
-			col = mix(col, flag * (0.35 + 2.2 * light), high * 0.26 + 0.14 * (1.0 - smoothstep(0.0, 9.0, rim)));
-			col = mix(col, flag * 1.2, 0.75 * (1.0 - smoothstep(wide, wide * 1.6, rim)));
+			col = mix(col, flag * (0.35 + 2.2 * light), high * 0.26 + 0.1 * smoothstep(40.0, 90.0, far) * (1.0 - smoothstep(0.0, 9.0, rim)));
+			col = mix(col, flag * 1.2, 0.75 * smoothstep(25.0, 60.0, far) * (1.0 - smoothstep(wide, wide * 1.6, rim)));
 		}
-		col = mix(col, vec3(0.6, 0.58, 0.48), 0.13 * (1.0 - smoothstep(wide * 0.3, wide * 0.6, seam)));
+		col = mix(col, vec3(0.6, 0.58, 0.48), 0.13 * smoothstep(60.0, 120.0, far) * (1.0 - smoothstep(wide * 0.3, wide * 0.6, seam)));
 	}
 	ALBEDO = col;
 	ROUGHNESS = mix(1.0, 0.24, smoothstep(0.5, 1.0, wet));
 	SPECULAR = mix(0.12, 0.5, smoothstep(0.5, 1.0, wet));
-	// The lie of the grass, from how the picture of it changes a little to the side.
-	float e = max(px, 0.04);
-	vec2 gt = vec2(texture(turf, (p + vec2(e, 0.0)) / 7.0).r, texture(turf, (p + vec2(0.0, e)) / 7.0).r) - t1;
-	vec2 gm = vec2(texture(mud, (p + vec2(e, 0.0)) / 9.0).r, texture(mud, (p + vec2(0.0, e)) / 9.0).r) - m1;
-	vec2 rise = mix(gt / e * 0.34 + rows * 2.1 * cos(dot(p, vec2(cos(turn), sin(turn))) * 11.0) * vec2(cos(turn), sin(turn)), gm / e * 0.75, bare) * 0.28 * fine * (1.0 - wet);
-	rise *= min(1.0, 0.55 / max(length(rise), 0.001));
-	NORMAL = normalize(NORMAL - (VIEW_MATRIX * vec4(rise.x, 0.0, rise.y, 0.0)).xyz);
+	vec2 rise = (bend1 * vec2(1.0, -1.0) * 0.85 + rows * 0.55 * cos(dot(p, across) * 19.0) * across * (1.0 - 0.5 * lies)) * (1.0 - wet) * (1.0 - smoothstep(0.1, 0.5, px));
+	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(rise.x, 0.0, rise.y, 0.0)).xyz);
 }
 """
 

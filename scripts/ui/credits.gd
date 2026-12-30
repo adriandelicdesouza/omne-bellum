@@ -17,4 +17,5 @@ static func fill(box: VBoxContainer) -> void:
 	for m in MODELS:
 		box.add_child(PaperKit.label("%s, by %s" % [m[1], m[2]], 14))
 	box.add_child(PaperKit.rule())
+	box.add_child(PaperKit.label("Ground, wall and roof pictures from Poly Haven (polyhaven.com), given to the public domain under CC0.", 13))
 	box.add_child(PaperKit.label("Made with the Godot Engine (godotengine.org), under the MIT licence. Everything else, sounds included, is made by the game's own code.", 13))

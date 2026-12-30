@@ -5,6 +5,7 @@
 - **Soldiers:** One skinned body per uniform. `SoldierView` bends each limb to a target, so boots stay planted, hands hold the weapon, and men kneel, crawl, dig, bandage and fall without stored animations. The same arms are drawn in first person.
 - **Color & Lighting:** Grounded, muted military palettes (mud, wet olive, slate, overcast sky, winter dust) with **dynamic weather and a full 24h day/night cycle** (dark tense nights where flares and muzzle flashes pop) plus optional **seasonal drift** over multi-week campaigns.
 - **Field HUD:** **Ultra-minimal & diegetic**—no permanent minimap or arcade clutter. Check compass/pocket watch/map physically, perform physical magazine checks, and read fire intensity through subtle suppression vignettes.
+- **Country view from above:** Near photographic. The view starts steep and with a long lens, and still turns and tilts freely. A low, crisp sun throws long shadows; ground, walls and roofs carry CC0 pictures (`Surfaces`). The region's climate decides the rest: autumn fields and tiled roofs, snow and bare trees, or sand, flat roofs, walled yards and palms. Trenches and shell holes are drawn cut into the ground, broken houses lose their roofs and show their rooms, and shells leave marks on the land (`BattleMarks`, picture only).
 - **VFX Weight:** Crisp muzzle flashes, tracer arcs, lingering volumetric smoke, dirt plumes, mud kickup, and lingering battlefield debris make simple geometry feel serious and tense.
 
 ## Audio Direction: Distant Physically Accurate Soundscape
