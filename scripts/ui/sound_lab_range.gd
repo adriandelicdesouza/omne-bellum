@@ -108,11 +108,13 @@ func fire() -> void:
 	who.pos = from - Vector3(0, 1.5, 0)
 	sound.ear = head
 	sound._on_shot(who, from, dir)
-	if designed != null: # keep the bullet, swap the bang: heard when it gets here, and weaker with distance
-		sound._coming = sound._coming.filter(func(c: Dictionary) -> bool:
+	if designed != null: # keep the bullet, swap the bang: the same times and levels, your design in place of the game's
+		var made: AudioStreamWAV = designed.far_take(from.distance_to(head))
+		sound._coming = sound._coming.filter(func(c: Dictionary) -> bool: return not (c["kind"] as String).ends_with("_near_echo")) # in the design's tail
+		for c in sound._coming:
 			var kind: String = c["kind"]
-			return not (kind.ends_with("_boom") or kind.ends_with("_near_echo") or kind.ends_with("_bounce")))
-		sound.send("designed", from, FightSound.others_gain(from.distance_to(head)) * FightSound.BOOM, 1.0, -1.0, -1, designed.built(1.0))
+			if kind.ends_with("_boom") or kind.ends_with("_bounce"):
+				c["made"] = made
 	_shooter.position = Vector3(from.x, 0.9, from.z)
 	var tracer := _box(from, Vector3(0.05, 0.05, 2.5), Color(1.0, 0.85, 0.4))
 	tracer.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -123,7 +125,7 @@ func fire() -> void:
 func fire_own() -> void:
 	sound.ear = camera.position
 	if designed != null:
-		designed.play()
+		designed.play_own()
 		return
 	sound._on_shot(fight.men[0], camera.position, -camera.global_basis.z)
 

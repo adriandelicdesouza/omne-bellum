@@ -192,9 +192,24 @@ func _test_lab(t: SceneTree) -> void:
 	# The designed gunshot: every layer is heard, the limiter holds, and the export carries it
 	var shot: Control = lab.gunshot
 	var made: GDScript = load("res://scripts/ui/sound_lab_shot.gd")
-	var whole: PackedFloat32Array = made.render(shot.design)
-	t.check(made.peak_of(whole) <= db_to_linear(-0.5) + 0.001 and whole.size() > int(made.rate()), "Lab: the gunshot renders under the limiter's ceiling, tail and all")
+	# Untouched, it is the game's shot: the recording, its echo and the action 7 dB down, both sides
+	for side in [0, 1]:
+		var whole: PackedFloat32Array = made.render(shot.design, made.PARTS, null, 0.0, side)
+		var bang: PackedFloat32Array = made.take("rifle_west_own", 0, side)
+		var echo: PackedFloat32Array = made.take("rifle_west_own_echo", 0, side)
+		var bolt: PackedFloat32Array = made.take("rifle_west_action", 0, side)
+		var off := 0.0
+		for i in range(0, whole.size(), 7):
+			var game := (bang[i] if i < bang.size() else 0.0) + (echo[i] if i < echo.size() else 0.0) + db_to_linear(-7.0) * (bolt[i] if i < bolt.size() else 0.0)
+			off = maxf(off, absf(whole[i] - clampf(game, -1.0, 1.0)))
+		t.check(off < 0.001 and whole.size() == maxi(bang.size(), echo.size()), "Lab: the gunshot editor starts as the game's own shot, side %d" % side)
+	t.check(made.peak_of(made.render(shot.designs["far"])) > 0.05, "Lab: and as the game's shot fired at you")
+	for p in ["transient", "sub"]:
+		shot.design[p]["gain"] = 0.5
 	t.check(made.PARTS.all(func(p: String) -> bool: return made.peak_of(made.render(shot.design, [p])) > 0.02), "Lab: each of its layers sounds alone")
+	shot.design["master"]["ceiling_db"] = -3.0
+	shot.design["body"]["gain"] = 3.0
+	t.check(made.peak_of(made.render(shot.design)) <= db_to_linear(-3.0) + 0.001, "Lab: the limiter holds its ceiling")
 	var wave: PackedFloat32Array = made.blast(2000, 0.25, 7.2, 0.5)
 	var back := int(0.0072 * made.rate())
 	t.check(wave[0] == 1.0 and wave[int(0.0005 * made.rate())] < 0.0 and absf(wave[back] - 0.5) < 0.01, "Lab: the blast wave swings below zero and comes back off the ground")

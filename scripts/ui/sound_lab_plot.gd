@@ -18,9 +18,10 @@ static func samples(w: AudioStreamWAV) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	if w == null:
 		return out
-	out.resize(w.data.size() / 2)
+	var step := 4 if w.stereo else 2 # the left side of a stereo one
+	out.resize(w.data.size() / step)
 	for i in range(out.size()):
-		out[i] = w.data.decode_s16(i * 2) / 32768.0
+		out[i] = w.data.decode_s16(i * step) / 32768.0
 	return out
 
 ## In place; `re` and `im` are a power of two long.

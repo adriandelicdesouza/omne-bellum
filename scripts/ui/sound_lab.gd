@@ -165,7 +165,7 @@ func set_value(key: String, v: float) -> void:
 	_dirty = 0.25
 
 func export_text() -> String:
-	return JSON.stringify({"lab": "omne-bellum sound lab 1", "tune": CrackSynth.tune, "types": CrackSynth.types, "layers": CrackSynth.layers, "gunshot": gunshot.design,
+	return JSON.stringify({"lab": "omne-bellum sound lab 1", "tune": CrackSynth.tune, "types": CrackSynth.types, "layers": CrackSynth.layers, "gunshot": gunshot.designs["own"], "gunshot_far": gunshot.designs["far"],
 		"listening_to": {"gun": gun, "shot": shot}, "notes": _notes.text if _notes != null else ""}, "\t")
 
 ## Takes back an exported text. False when it is not one.
@@ -192,6 +192,8 @@ func import_text(text: String) -> bool:
 						CrackSynth.layers[name_of][key] = got["layers"][name_of][key]
 	if got.get("gunshot") is Dictionary:
 		gunshot.take_in(got["gunshot"])
+	if got.get("gunshot_far") is Dictionary:
+		gunshot.take_in(got["gunshot_far"], "far")
 	if _notes != null:
 		_notes.text = str(got.get("notes", ""))
 	_show_values()

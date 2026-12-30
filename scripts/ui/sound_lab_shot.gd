@@ -1,24 +1,26 @@
 extends RefCounted
 ## Renders a gunshot from layers: transient, body, sub, mechanics and tail, each pitched, timed, filtered,
 ## saturated and drawn over, then a master chain of EQ, saturation, parallel compression and a limiter.
-## Mono. All defaults are starting points to be turned by ear (assumption), not measurements.
-
+## There are two designs, "own" (your rifle) and "far" (one fired at you), and both start as exactly what the
+## game plays: see defaults(). Everything that changes the sound starts at nothing.
 const PARTS: Array[String] = ["transient", "body", "sub", "mech", "tail"]
 const GUNS: Array[String] = ["rifle_west", "rifle_east", "marksman_west", "marksman_east", "pistol_west", "pistol_east"]
 const FLAT: Array = [[0.0, 1.0], [1.0, 1.0]]
 
 static var _taken: Dictionary = {}
 
-static func defaults() -> Dictionary:
-	var out := {"gun": "rifle_west",
-		"vary": {"pitch_st": 0.4, "gain_db": 1.0, "time_ms": 2.0},
-		"master": {"low_db": 0.0, "mid_hz": 900.0, "mid_db": 0.0, "mid_q": 1.0, "high_db": 0.0, "drive": 0.6, "squash": 0.35, "gain": 0.8, "ceiling_db": -0.5}}
+static func defaults(view: String = "own") -> Dictionary:
+	var out := {"view": view, "gun": "rifle_west", "far_m": 60.0,
+		"vary": {"pitch_st": 0.0, "gain_db": 0.0, "time_ms": 0.0},
+		"master": {"low_db": 0.0, "mid_hz": 900.0, "mid_db": 0.0, "mid_q": 1.0, "high_db": 0.0, "drive": 0.0, "squash": 0.0, "gain": 1.0, "ceiling_db": 0.0}}
+	var own := view == "own"
 	var parts := {
-		"transient": {"gain": 0.6, "hp_hz": 2000.0, "lp_hz": 6000.0, "length_ms": 14.0, "noise": 0.0, "blast_ms": 0.25, "ground_ms": 7.2, "ground": 0.5},
-		"body": {"gain": 1.0, "length_ms": 420.0},
-		"sub": {"gain": 0.35, "from_hz": 170.0, "to_hz": 55.0, "length_ms": 140.0},
-		"mech": {"gain": 0.25, "offset_ms": -12.0, "hp_hz": 700.0, "length_ms": 180.0},
-		"tail": {"gain": 0.55, "offset_ms": 30.0, "length_ms": 1500.0, "fade_in_ms": 40.0, "noise": 0.0, "lp_hz": 8000.0},
+		"transient": {"gain": 0.0, "hp_hz": 2000.0, "lp_hz": 6000.0, "length_ms": 14.0, "noise": 0.0, "blast_ms": 0.25, "ground_ms": 7.2, "ground": 0.5},
+		"body": {"gain": 1.0, "length_ms": 2000.0},
+		"sub": {"gain": 0.0, "from_hz": 170.0, "to_hz": 55.0, "length_ms": 140.0},
+		"mech": {"gain": db_to_linear(-7.0) if own else 0.0, "length_ms": 1000.0}, # FightSound plays the action 7 dB down
+		# Heard from afar the game sends the bang FightSound.BOOM louder than its echo
+		"tail": {"gain": 1.0 if own else 1.0 / FightSound.BOOM, "length_ms": 3000.0, "fade_in_ms": 0.0, "noise": 0.0},
 	}
 	for name_of in PARTS:
 		var p := {"gain": 1.0, "offset_ms": 0.0, "pitch": 1.0, "hp_hz": 20.0, "lp_hz": 20000.0, "drive": 0.0, "env": FLAT.duplicate(true)}
@@ -29,35 +31,66 @@ static func defaults() -> Dictionary:
 static func rate() -> float:
 	return AudioServer.get_mix_rate()
 
-## A take of a recording as plain samples.
-static func take(sound_name: String) -> PackedFloat32Array:
-	if _taken.has(sound_name):
-		return _taken[sound_name]
-	var out := PackedFloat32Array()
+static func takes(sound_name: String) -> int:
 	var path := "res://assets/sounds/%s.res" % sound_name
-	if ResourceLoader.exists(path):
-		var stream: AudioStream = load(path)
-		if stream is AudioStreamRandomizer:
-			stream = stream.get_stream(0)
-		var playing := stream.instantiate_playback()
-		playing.start()
-		var frames := playing.mix_audio(1.0, int(stream.get_length() * rate()))
-		out.resize(frames.size())
-		for i in range(frames.size()):
-			out[i] = (frames[i].x + frames[i].y) * 0.5
-	_taken[sound_name] = out
+	var stream: Variant = load(path) if ResourceLoader.exists(path) else null
+	return (stream as AudioStreamRandomizer).streams_count if stream is AudioStreamRandomizer else 1
+
+## One side (0 left, 1 right) of take `index` of a recording, as plain samples.
+static func take(sound_name: String, index: int = 0, side: int = 0) -> PackedFloat32Array:
+	var key := "%s %d" % [sound_name, index]
+	if not _taken.has(key):
+		var sides := [PackedFloat32Array(), PackedFloat32Array()]
+		var path := "res://assets/sounds/%s.res" % sound_name
+		if ResourceLoader.exists(path):
+			var stream: AudioStream = load(path)
+			if stream is AudioStreamRandomizer:
+				stream = stream.get_stream(index % (stream as AudioStreamRandomizer).streams_count)
+			var playing := stream.instantiate_playback()
+			playing.start()
+			var frames := playing.mix_audio(1.0, int(stream.get_length() * rate()))
+			sides[0].resize(frames.size())
+			sides[1].resize(frames.size())
+			for i in range(frames.size()):
+				sides[0][i] = frames[i].x
+				sides[1][i] = frames[i].y
+		_taken[key] = sides
+	return _taken[key][side]
+
+## The bang of a rifle fired at you from `far_m` off: low, middle and high part at the game's own levels.
+static func boom(gun: String, far_m: float, index: int, side: int) -> PackedFloat32Array:
+	var arm := SmallArms.arm(gun)
+	var levels := FightSound.band_db(arm["kind"], 0.0, far_m)
+	var tilt: float = (1.0 - float(arm["sound"])) * 30.0
+	levels[0] += tilt
+	levels[2] -= tilt
+	var out := PackedFloat32Array()
+	for i in range(FightSound.BANDS.size()):
+		var x := take("%s_%s" % [gun, FightSound.BANDS[i]], index, side)
+		if out.size() < x.size():
+			out.resize(x.size())
+		var much := db_to_linear(float(levels[i]))
+		for k in range(x.size()):
+			out[k] += x[k] * much
 	return out
 
-## `pitch` above 1 plays it higher and shorter; `length` samples at most, faded out over the last tenth.
+## `pitch` above 1 plays it higher and shorter; `length` samples at most, faded out over 20 ms where it is cut.
 static func repitch(x: PackedFloat32Array, pitch: float, length: int) -> PackedFloat32Array:
+	var whole := int(x.size() / pitch)
 	var out := PackedFloat32Array()
-	out.resize(mini(length, int(x.size() / pitch)))
-	var fade := maxf(1.0, out.size() * 0.1)
+	out.resize(mini(length, whole))
+	var fade := 0.02 * rate()
+	if pitch == 1.0: # copied whole, which is much quicker
+		var cut := x.slice(0, out.size())
+		if cut.size() < whole:
+			for i in range(maxi(0, cut.size() - int(fade)), cut.size()):
+				cut[i] *= (cut.size() - i) / fade
+		return cut
 	for i in range(out.size()):
 		var at := i * pitch
 		var k := int(at)
 		var v := x[k] if k + 1 >= x.size() else lerpf(x[k], x[k + 1], at - k)
-		out[i] = v * minf(1.0, (out.size() - i) / fade)
+		out[i] = v if out.size() == whole else v * minf(1.0, (out.size() - i) / fade)
 	return out
 
 ## The second-order filters of the Audio EQ Cookbook (R. Bristow-Johnson), in place.
@@ -122,7 +155,7 @@ static func blast(length: int, phase_ms: float, ground_ms: float, ground: float)
 	return x
 
 ## One part before its gain and place in time.
-static func part(design: Dictionary, name_of: String, rng: RandomNumberGenerator, bend: float = 1.0) -> PackedFloat32Array:
+static func part(design: Dictionary, name_of: String, rng: RandomNumberGenerator, bend: float = 1.0, index: int = 0, side: int = 0) -> PackedFloat32Array:
 	var how: Dictionary = design[name_of]
 	var gun: String = design["gun"]
 	var length := int(float(how["length_ms"]) * 0.001 * rate())
@@ -143,14 +176,25 @@ static func part(design: Dictionary, name_of: String, rng: RandomNumberGenerator
 		for i in range(length):
 			x[i] = rng.randf_range(-0.7, 0.7) * exp(-fall * i / float(length))
 	else:
-		var from: String = gun + {"transient": "_own", "body": "_own", "mech": "_action", "tail": "_own_echo"}[name_of]
-		x = repitch(take(from), pitch, length)
+		var far: bool = design["view"] == "far"
+		var from: PackedFloat32Array
+		if name_of == "mech":
+			from = take({"marksman_west": "rifle_west", "marksman_east": "rifle_east", "pistol_east": "pistol_west"}.get(gun, gun) + "_action", index, side)
+		elif name_of == "tail":
+			from = take(gun + ("_near_echo" if far else "_own_echo"), index, side)
+		elif far:
+			from = boom(gun, design["far_m"], index, side)
+		else:
+			from = take(gun + "_own", index, side)
+		x = repitch(from, pitch, length)
 	if how["hp_hz"] > 20.0:
 		biquad(x, "high_pass", how["hp_hz"])
 	if how["lp_hz"] < 20000.0:
 		biquad(x, "low_pass", how["lp_hz"])
 	saturate(x, how["drive"])
 	var rise := float(how.get("fade_in_ms", 0.0)) * 0.001 * rate()
+	if how["env"] == FLAT and rise <= 0.0:
+		return x
 	for i in range(x.size()):
 		var v: float = x[i] * CrackSynth.curve(how["env"], i / float(x.size()))
 		if rise > 0.0:
@@ -158,20 +202,32 @@ static func part(design: Dictionary, name_of: String, rng: RandomNumberGenerator
 		x[i] = v
 	return x
 
-## The whole shot. `only` leaves out all other parts; `vary` above 0 makes it one of many like it.
-static func render(design: Dictionary, only: Array = PARTS, rng: RandomNumberGenerator = null, vary: float = 0.0) -> PackedFloat32Array:
+## Both sides of the whole shot. The same dice for both, so that they are one shot.
+static func stereo(design: Dictionary, only: Array = PARTS, rng: RandomNumberGenerator = null, vary: float = 0.0) -> Array:
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.seed = 7
+	var state := rng.state
+	var left := render(design, only, rng, vary, 0)
+	rng.state = state
+	return [left, render(design, only, rng, vary, 1)]
+
+## One side of the whole shot. `only` leaves out all other parts; `vary` above 0 makes it one of many like it,
+## from another of the recorded takes.
+static func render(design: Dictionary, only: Array = PARTS, rng: RandomNumberGenerator = null, vary: float = 0.0, side: int = 0) -> PackedFloat32Array:
 	if rng == null:
 		rng = RandomNumberGenerator.new()
 		rng.seed = 7
 	var by: Dictionary = design["vary"]
 	var made: Array = []
 	var first := 0
+	var index := rng.randi_range(0, takes(design["gun"] + "_own") - 1) if vary > 0.0 else 0
 	for name_of in PARTS:
 		var how: Dictionary = design[name_of]
 		if not name_of in only or how["gain"] <= 0.0:
 			continue
 		var bend := pow(2.0, rng.randf_range(-1.0, 1.0) * float(by["pitch_st"]) * vary / 12.0)
-		var x := part(design, name_of, rng, bend)
+		var x := part(design, name_of, rng, bend, index, side)
 		var gain: float = float(how["gain"]) * db_to_linear(rng.randf_range(-1.0, 1.0) * float(by["gain_db"]) * vary)
 		var at := float(how["offset_ms"])
 		if name_of in ["mech", "tail"]: # the others are the blast itself and stay together, or they would comb
@@ -204,7 +260,9 @@ static func render(design: Dictionary, only: Array = PARTS, rng: RandomNumberGen
 	for i in range(out.size()):
 		var v: float = out[i] * float(master["gain"])
 		var knee := ceiling * 0.7
-		if absf(v) > knee: # a soft knee, so that what goes over is rounded off and not cut flat
+		if float(master["ceiling_db"]) >= 0.0: # off: the game's own limiter is all there is
+			v = clampf(v, -1.0, 1.0)
+		elif absf(v) > knee: # a soft knee, so that what goes over is rounded off and not cut flat
 			v = signf(v) * (knee + (ceiling - knee) * tanh((absf(v) - knee) / (ceiling - knee)))
 		out[i] = v
 	return out
@@ -223,13 +281,18 @@ static func _squash(x: PackedFloat32Array, mix: float) -> void:
 		var turn := 1.0 if level <= threshold else pow(level / threshold, 1.0 / 8.0 - 1.0)
 		x[i] += x[i] * turn * 3.0 * mix
 
-static func stream(x: PackedFloat32Array) -> AudioStreamWAV:
+## `sides` as stereo() gives them.
+static func stream(sides: Array) -> AudioStreamWAV:
+	var left: PackedFloat32Array = sides[0]
+	var right: PackedFloat32Array = sides[1]
 	var data := PackedByteArray()
-	data.resize(x.size() * 2)
-	for i in range(x.size()):
-		data.encode_s16(i * 2, clampi(int(x[i] * 32767.0), -32767, 32767))
+	data.resize(left.size() * 4)
+	for i in range(left.size()):
+		data.encode_s16(i * 4, clampi(int(left[i] * 32767.0), -32767, 32767))
+		data.encode_s16(i * 4 + 2, clampi(int(right[i] * 32767.0), -32767, 32767))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
 	w.mix_rate = int(rate())
+	w.stereo = true
 	w.data = data
 	return w
