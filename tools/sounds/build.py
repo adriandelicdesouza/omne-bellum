@@ -76,6 +76,14 @@ def slow(x: np.ndarray, times: float) -> np.ndarray:
     return resample_poly(x, int(round(times * 20)), 20, axis=0)
 
 
+def thump(x: np.ndarray, times: float = 3.0, seconds: float = 0.16) -> np.ndarray:
+    """The push in the chest: the blast itself, slowed until it lies at 45 to 150 Hz. Microphones near a muzzle
+    hardly catch it. Driven hard, so that its overtones carry it on speakers too small for the note itself."""
+    low = band(slow(band(mono(x), 40.0, 900.0)[:int(0.09 * HI)], times), 42.0, 150.0)[:int(seconds * HI)]
+    low = band(np.tanh(low / np.abs(low).max() * 2.5), 40.0, 330.0)
+    return fade(low / np.abs(low).max(), 0.0005, len(low) / HI * 0.7)
+
+
 def fade(x: np.ndarray, head: float, tail: float, rate: int = HI) -> np.ndarray:
     x = x.copy()
     a, b = max(1, int(head * rate)), max(1, int(tail * rate))
@@ -203,17 +211,28 @@ def small_arms() -> None:
             punch = squeeze(band(mono(m), 45.0, 18000.0), 0.75, 10.0)
             weight = squeeze(band(slow(band(mono(m), 40.0, 1200.0)[:int(0.1 * HI)], 2.2), 40.0, 500.0), 0.7, 10.0)
             x[:len(weight)] += fade(weight, 0.0005, 0.12)[:, None] * 0.5
-            x = drive(bright(x + 0.4 * punch[:, None], 6.0), 5.0)
+            x = bright(x + 0.4 * punch[:, None], 9.0)
+            x = x / np.abs(x).max()
+            low = thump(m, 2.6 if "pistol" in name else 3.2)
+            x[:len(low)] += low[:, None] * (0.7 if "pistol" in name else 0.62)
+            x = drive(x, 5.0)
             bang, echo = split(x)
             own.append(bang)
             own_echo.append(echo)
         for f in shots(folder, front, seconds):
             x = band(mono(f), 35.0)
-            bang, echo = split(drive(bright(shape(x, AT_FIELD), 6.0), 4.0))
+            low = thump(x, 3.0)
+            z = bright(shape(x, AT_FIELD), 9.0)
+            z = z / np.abs(z).max()
+            z[:len(low)] += low * (0.35 if "pistol" in name else 0.42)
+            bang, echo = split(drive(z, 4.0))
             near.append(bang)
             near_echo.append(echo)
             # Far off, the blast has spread out and the land's answer is nearly as loud
-            y = band(bright(shape(x, AT_FAR), 5.0), 60.0, 8000.0, 1)
+            y = bright(shape(x, AT_FAR), 7.0)
+            low = thump(x, 3.6, 0.3)
+            y[:len(low)] += low * 0.42 * np.abs(y).max()
+            y = band(y, 40.0, 8000.0, 1)
             far.append(fade(y, 0.004, 0.9))
         scale = max(np.abs(x).max() for x in own)
         save(f"{name}_own", own)
@@ -267,7 +286,9 @@ def blast(kind: str, take: int, times: float, seconds: float, earth: float, echo
     add(x, fade(ground, 0.05, 0.3), 0.012, echo)
     big = (times / 4.4) ** 0.6
     x = shape(x, [(0.0, -3.0), (0.03 * big, -7.0), (0.12 * big, -12.0), (0.35 * big, -18.0), (0.9 * big, -26.0), (2.0 * big, -40.0), (3.4 * big, -62.0)], 30.0)
-    x = drive(x, 3.0)
+    low = thump(charge, times * 0.8, 0.12 * times)
+    add(x, low, 0.0, 0.9)
+    x = drive(x, 4.0)
     if earth > 0.0:  # what it threw up comes down again
         for _ in range(int(34 * earth)):
             at = 0.10 + rng.gamma(2.2, 0.20 * (times / 4.5) ** 0.35)
@@ -299,8 +320,10 @@ def blasts() -> None:
         t = 0.05
         while t < 3.6:
             shot = bursts[rng.integers(len(bursts))] if rng.random() < 0.45 else single[rng.integers(len(single))]
-            y = squeeze(band(bright(mono(shot), 4.0), 70.0, 4500.0, 1), 0.45, 26.0)
-            add(x, fade(slow(y, rng.uniform(0.95, 1.12)), 0.004, 0.8), t, rng.uniform(0.15, 0.7))
+            y = squeeze(band(bright(mono(shot), 4.0), 40.0, 4500.0, 1), 0.45, 26.0)
+            loud = rng.uniform(0.15, 0.7)
+            add(x, fade(slow(y, rng.uniform(0.95, 1.12)), 0.004, 0.8), t, loud)
+            add(x, thump(mono(shot), 3.6, 0.3), t, loud * 0.5)
             t += rng.gamma(1.6, 0.32)
         fights.append(fade(x, 0.01, 1.6))
     save("distant_battle", fights, 0.85)
@@ -326,6 +349,7 @@ def mixed(*layers) -> np.ndarray:
 
 def impacts() -> None:
     thud = [pick(CLINK % n, 0.4, 0.0, 1500.0) for n in ("thud2", "thud3")]
+    thud = [x + np.pad(thump(x, 1.6, 0.12), (0, len(x)))[:len(x)] * 0.7 for x in thud]
     mud = [pick(MUD % n, 0.6, 120.0) for n in (2, 4, 5, 7, 9, 19)]
     stone, rock = pick(HIT % "Stone", 0.4), pick("z-9/breaking-rock/rock_break_0.ogg", 0.4, 200.0)
     save("hit_earth", [drive(mixed([slow(thud[i % 2], 0.7), 0.0, 0.9], [slow(mud[i], 0.75), 0.004, 0.7], [slow(mud[(i + 2) % 6], 0.9), 0.11, 0.16]), 5.0) for i in range(6)])

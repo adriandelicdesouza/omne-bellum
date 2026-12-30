@@ -58,12 +58,20 @@ func _test_quiet_is_not_dull(t: SceneTree) -> void:
 	t.check(FightSound.air_hz(30.0) > 14000.0 and FightSound.air_hz(180.0) > 9000.0 and FightSound.air_hz(1000.0) < 4500.0, "D14: air dulls a shot over hundreds of metres, not over a garden")
 	for set in ["rifle_west", "rifle_east", "marksman_west", "marksman_east", "pistol_west", "pistol_east"]:
 		var bang := _samples(set + "_near")
+		var low := 0.0
 		var sharp := 0.0
-		var all := 0.0
-		for i in range(1, 4000): # the difference from one sample to the next grows with the pitch
-			sharp += pow(bang[i] - bang[i - 1], 2.0)
-			all += pow(bang[i], 2.0)
-		t.check(sharp > all * 0.04, "Sound: the shot of %s is sharp, not muffled (%.3f)" % [set, sharp / all])
+		var middle := 0.0
+		var deep := 0.0
+		var before := 0.0
+		for i in range(4000):
+			low += (1.0 - exp(-TAU * 200.0 / AudioServer.get_mix_rate())) * (bang[i] - low)
+			var rest := bang[i] - low # what lies above 200 Hz
+			deep += low * low
+			middle += rest * rest
+			sharp += pow(rest - before, 2.0) # the step from one sample to the next grows with the pitch
+			before = rest
+		t.check(sharp > middle * 0.04, "Sound: the shot of %s is sharp, not muffled (%.3f)" % [set, sharp / middle])
+		t.check(deep > middle * 0.25, "Sound: and has weight below 200 Hz (%.2f)" % (deep / middle))
 
 func _test_foley(t: SceneTree, sound: FightSound, me: Rifleman) -> void:
 	var heard := func(kind: String) -> bool: return sound._local.any(func(p: AudioStreamPlayer) -> bool: return p.playing and p.stream == sound._streams[kind])
