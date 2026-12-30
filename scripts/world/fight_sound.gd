@@ -132,6 +132,8 @@ func _play_at(s: Dictionary) -> void:
 	var v := _play_world(s["kind"], s["at"], gain, float(s["hz"]) * (1.0 - 0.7 * minf(1.0, deafened)), s["pitch"], s.get("made"))
 	if crack and v != null: # louder than anything else out there may be
 		v.max_db = 12.0
+		if v.bus == &"Master": # not through a wall or stunned ears
+			v.bus = &"Field"
 		v.volume_db = linear_to_db(gain)
 		if gain > 1.2:
 			startled = 1.0

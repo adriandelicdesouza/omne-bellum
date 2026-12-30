@@ -192,6 +192,8 @@ func _test_startle(t: SceneTree, sound: FightSound, other: Rifleman) -> void:
 	sound._on_shot(other, there, (Vector3(1.0, 1.6, 0.0) - there).normalized())
 	sound._play_at(sound._coming[0])
 	t.check(sound.startled == 1.0, "Sound: a near crack startles")
+	var field := AudioServer.get_bus_index("Field")
+	t.check(field > 0 and AudioServer.get_bus_effect(field, 0) is AudioEffectReverb and sound._voices.any(func(v: AudioStreamPlayer3D) -> bool: return v.bus == &"Field"), "Sound: and rings out over open ground")
 	sound._coming.clear()
 	sound._process(0.5)
 	t.check(sound.startled == 0.0, "Sound: and it passes")
