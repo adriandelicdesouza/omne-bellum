@@ -165,6 +165,7 @@ func _on_burst(at: Vector3, kind: String) -> void:
 	if kind == "smoke":
 		var spec := SmallArms.grenade("smoke")
 		var p := _burst(at + Vector3(0, 0.5, 0), _smoke_material, 80, 8.0, Color(0.74, 0.75, 0.75, 0.70), Color(0.71, 0.72, 0.73, 0.50), Vector2(0.5, 1.9), 85.0, Vector2(2.6, 5.6), 3.0, -0.10, 0.5, 1.6, Vector3.UP, false)
+		_lean(p, 8.0)
 		get_tree().create_timer(float(spec["lasts"]) - 8.0).timeout.connect(func() -> void:
 			if is_instance_valid(p):
 				p.emitting = false)
@@ -173,8 +174,13 @@ func _on_burst(at: Vector3, kind: String) -> void:
 	_flash_light(at + Vector3(0, 0.6, 0), 9.0, 22.0, 0.12)
 	_burst(at + Vector3(0, 0.3, 0), _flash_material, 6, 0.10, Color(1, 1, 1, 1), Color(1, 0.5, 0.15, 0.9), Vector2(2, 8), 80.0, Vector2(0.5, 1.5), 1.6, 0.0, 0.0, 0.2)
 	_burst(at, _dirt_material, 42, 1.3, Color(0.10, 0.080, 0.058, 1.0), Color(0.17, 0.14, 0.105, 0.6), Vector2(4.0, 14.0), 38.0, Vector2(0.25, 1.1), 2.2, 11.0, 1.5, 0.3)
-	_burst(at + Vector3(0, 0.4, 0), _smoke_material, 20, 3.4, Color(0.24, 0.22, 0.195, 0.8), Color(0.40, 0.385, 0.36, 0.28), Vector2(1.0, 5.5), 75.0, Vector2(1.2, 3.2), 3.2, -0.2, 3.0, 0.5)
+	_lean(_burst(at + Vector3(0, 0.4, 0), _smoke_material, 20, 3.4, Color(0.24, 0.22, 0.195, 0.8), Color(0.40, 0.385, 0.36, 0.28), Vector2(1.0, 5.5), 75.0, Vector2(1.2, 3.2), 3.2, -0.2, 3.0, 0.5), 3.4)
 	ground_shake.emit(clampf(1.0 - far / 32.0, 0.0, 1.0))
+
+## Smoke goes off with the wind, by as much as the cloud does that blocks the view (FightGround.step).
+func _lean(p: GPUParticles3D, life: float) -> void:
+	var blown: Vector3 = fight.ground.air.wind * FightAir.NEAR_GROUND
+	p.process_material.gravity += blown * FightGround.DRIFT_SEC * 6.0 / (life * life) # the mean over its life is the cloud's own drift
 
 func _process(delta: float) -> void:
 	for l in _lamps:

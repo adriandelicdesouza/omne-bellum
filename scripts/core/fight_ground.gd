@@ -14,6 +14,7 @@ const BAY_M: float = 9.0 ## A trench turns this often, so that one burst or one 
 const OPEN_COST: float = 1.6
 const STEP_UP: float = 0.45
 const BODY_R: float = 0.32
+const DRIFT_SEC: float = 2.0 ## assumption: a smoke grenade keeps feeding its cloud, so the cloud only leans downwind
 const LEAF_PER_M: float = 1.5 ## How fast a hedge swallows the view.
 const ROUGH: Dictionary = {"plains": 2.2, "coast": 2.0, "marsh": 1.2, "forest": 4.0, "hills": 8.0, "pass": 9.0, "mountain": 11.0}
 const WOODED: Dictionary = {"plains": 0.12, "coast": 0.08, "marsh": 0.15, "forest": 0.65, "hills": 0.25, "pass": 0.3, "mountain": 0.25}
@@ -30,6 +31,7 @@ var hedge_x: Array[float] = []
 var hedge_z: Array[float] = []
 var smokes: Array[Dictionary] = [] ## {pos, r, left}
 var terrain: String = "plains"
+var air: FightAir
 var middle := Vector3.ZERO ## What the fight is about.
 var _near: Dictionary = {}
 var _nav := AStarGrid2D.new()
@@ -37,8 +39,9 @@ var _rng := RandomNumberGenerator.new()
 
 ## `works` runs from 0 for an open village to 1 for one that is dug in all round. `lines` are the works
 ## that stand there in the country war, [{kind, a, b}]; with null the ground makes up its own.
-func _init(seed_value: int, p_terrain: String = "plains", works: float = 0.4, wreck: float = 0.0, lines: Variant = null) -> void:
+func _init(seed_value: int, p_terrain: String = "plains", works: float = 0.4, wreck: float = 0.0, lines: Variant = null, hour: String = "") -> void:
 	_rng.seed = seed_value
+	air = FightAir.new(seed_value, hour)
 	terrain = p_terrain if ROUGH.has(p_terrain) else "plains"
 	marks.resize(N * N)
 	_raise()
@@ -609,9 +612,11 @@ func way(from: Vector3, to: Vector3) -> PackedVector2Array:
 func step(dt: float) -> void:
 	for s in smokes:
 		s["left"] = float(s["left"]) - dt
-		s["r"] = float(s["full"]) * clampf(minf(float(s["age"]) / 4.0, float(s["left"]) / 8.0), 0.05, 1.0)
+		s["r"] = float(s["full"]) * clampf(minf(float(s["age"]) / float(s["grow"]), float(s["left"]) / float(s["fade"])), 0.05, 1.0)
+		s["pos"] = (s["pos"] as Vector3) + air.wind * FightAir.NEAR_GROUND * dt * exp(-float(s["age"]) / DRIFT_SEC)
 		s["age"] = float(s["age"]) + dt
 	smokes = smokes.filter(func(s: Dictionary) -> bool: return float(s["left"]) > 0.0)
 
-func add_smoke(at: Vector3, radius: float, lasts: float) -> void:
-	smokes.append({"pos": at + Vector3(0.0, 1.4, 0.0), "r": 0.3, "full": radius, "left": lasts, "age": 0.0})
+## A cloud that takes `grow` seconds to spread and `fade` to thin out. The wind pushes it off its source.
+func add_smoke(at: Vector3, radius: float, lasts: float, grow: float = 4.0, fade: float = 8.0) -> void:
+	smokes.append({"pos": at + Vector3(0.0, 1.4, 0.0), "r": 0.3, "full": radius, "left": lasts, "age": 0.0, "grow": grow, "fade": fade})
