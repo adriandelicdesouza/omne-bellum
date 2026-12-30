@@ -58,6 +58,18 @@ static func clear_cache() -> void:
 	_tinted_cache.clear()
 
 
+## Pre-synthesizes and caches procedural PBR materials (all presets when `keys` is empty)
+## so loading screens can pay texture generation cost up front instead of mid-frame.
+static func prewarm(keys: Array[String] = []) -> void:
+	_ensure_noise()
+	if keys.is_empty():
+		for k in PRESET_KEYS:
+			get_mat(k)
+	else:
+		for k in keys:
+			get_mat(k)
+
+
 ## Returns a cached PBR StandardMaterial3D for the requested preset key and optional tint.
 ## Unknown keys fall back to "concrete_reinforced" so callers never receive null.
 static func get_mat(key: String, tint: Color = Color.WHITE) -> StandardMaterial3D:
@@ -1059,9 +1071,11 @@ static func _finalize_material(
 			var gx: float = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl)
 			var gy: float = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr)
 
-			# Godot MikkTSpace tangent frame (+u right, +v down in image coords)
+			# Godot uses OpenGL Y+ (Green-Up) tangent-space normal maps:
+			# +X right (R > 0.5), +Y up toward image top / -v (G > 0.5), +Z outward (B > 0.5).
+			# Since image +y runs downward, gy = dh/dy_down = -dh/dy_up, so ny = +gy * sobel_strength.
 			var nx: float = -gx * sobel_strength
-			var ny: float = -gy * sobel_strength
+			var ny: float = gy * sobel_strength
 			var inv_len: float = 1.0 / sqrt(nx * nx + ny * ny + 1.0)
 			nx *= inv_len
 			ny *= inv_len

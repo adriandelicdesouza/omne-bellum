@@ -80,11 +80,19 @@ func take_material(mat_id: String, amount: int) -> int:
 
 ## Checks whether all material (or raw/unboxed) costs in `cost` are present in stock.
 func can_afford(cost: Dictionary) -> bool:
+	var totals: Dictionary = {}
 	for key in cost.keys():
-		var res_id: String = String(key)
-		var need: int = int(cost[key])
+		var raw_val: Variant = cost[key]
+		if raw_val is float and (not is_finite(raw_val) or raw_val > 9.0e18):
+			return false
+		var need: int = _safe_int(raw_val, 0)
 		if need <= 0:
 			continue
+		var res_id: String = String(key)
+		totals[res_id] = int(totals.get(res_id, 0)) + need
+	for res_key in totals.keys():
+		var res_id: String = String(res_key)
+		var need: int = int(totals[res_key])
 		if ItemCatalog.has_material(res_id):
 			if int(materials.get(res_id, 0)) < need:
 				return false
@@ -103,11 +111,16 @@ func can_afford(cost: Dictionary) -> bool:
 func spend(cost: Dictionary) -> bool:
 	if not can_afford(cost):
 		return false
+	var totals: Dictionary = {}
 	for key in cost.keys():
-		var res_id: String = String(key)
-		var need: int = int(cost[key])
+		var need: int = _safe_int(cost[key], 0)
 		if need <= 0:
 			continue
+		var res_id: String = String(key)
+		totals[res_id] = int(totals.get(res_id, 0)) + need
+	for res_key in totals.keys():
+		var res_id: String = String(res_key)
+		var need: int = int(totals[res_key])
 		if ItemCatalog.has_material(res_id):
 			take_material(res_id, need)
 		elif ItemCatalog.has_raw(res_id):
@@ -208,13 +221,13 @@ func has_unboxed(item_id: String, qty: int = 1) -> bool:
 
 
 ## Pulls available items for a preset Armory kit from unboxed stock, auto-unboxing sealed crates
-## when unboxed stock cannot satisfy an item's requirement. Returns {"pulled": Dict, "missing": Dict}.
+## when unboxed stock cannot satisfy an item's requirement. Returns {"ok": bool, "pulled": Dict, "missing": Dict}.
 func pull_kit(kit_id: String) -> Dictionary:
 	var pulled: Dictionary = {}
 	var missing: Dictionary = {}
 	var kit: Dictionary = ItemCatalog.get_kit(kit_id)
 	if kit.is_empty():
-		return {"pulled": pulled, "missing": missing}
+		return {"ok": false, "pulled": pulled, "missing": missing}
 
 	var req_items: Dictionary = kit.get("items", {})
 	for key in req_items.keys():
@@ -231,7 +244,7 @@ func pull_kit(kit_id: String) -> Dictionary:
 		if got < need:
 			missing[item_id] = need - got
 
-	return {"pulled": pulled, "missing": missing}
+	return {"ok": true, "pulled": pulled, "missing": missing}
 
 
 func set_standing_order(item_or_mat_id: String, min_qty: int, target_qty: int) -> void:
@@ -319,18 +332,50 @@ func serialize() -> Dictionary:
 
 
 func deserialize(data: Dictionary) -> void:
-	owner_id = String(data.get("owner_id", ""))
-	capacity_crates = int(data.get("capacity_crates", 500))
-	raw = _copy_positive_ints(data.get("raw", {}) as Dictionary)
-	materials = _copy_positive_ints(data.get("materials", {}) as Dictionary)
-	crates = _copy_positive_ints(data.get("crates", {}) as Dictionary)
-	unboxed = _copy_positive_ints(data.get("unboxed", {}) as Dictionary)
+	owner_id = _safe_str(data.get("owner_id", ""), "")
+	capacity_crates = _safe_int(data.get("capacity_crates", 500), 500)
+
+	raw = {}
+	var raw_in: Dictionary = _safe_dict(data.get("raw", {}))
+	for key in raw_in.keys():
+		var id: String = _safe_str(key)
+		if not id.is_empty():
+			add_raw(id, _safe_int(raw_in[key], 0))
+
+	materials = {}
+	var mats_in: Dictionary = _safe_dict(data.get("materials", {}))
+	for key in mats_in.keys():
+		var id: String = _safe_str(key)
+		if not id.is_empty():
+			add_material(id, _safe_int(mats_in[key], 0))
+
+	crates = {}
+	var crates_in: Dictionary = _safe_dict(data.get("crates", {}))
+	for key in crates_in.keys():
+		var id: String = _safe_str(key)
+		if not id.is_empty():
+			add_crates(id, _safe_int(crates_in[key], 0))
+
+	unboxed = {}
+	var unboxed_in: Dictionary = _safe_dict(data.get("unboxed", {}))
+	for key in unboxed_in.keys():
+		var id: String = _safe_str(key)
+		if not id.is_empty():
+			add_unboxed(id, _safe_int(unboxed_in[key], 0))
+
 	standing_orders = {}
-	var raw_orders: Dictionary = data.get("standing_orders", {}) as Dictionary
+	var raw_orders: Dictionary = _safe_dict(data.get("standing_orders", {}))
 	for key in raw_orders.keys():
-		var id: String = String(key)
-		var entry: Dictionary = raw_orders[key]
-		set_standing_order(id, int(entry.get("min", 0)), int(entry.get("target", 0)))
+		var id: String = _safe_str(key)
+		if id.is_empty():
+			continue
+		if not (ItemCatalog.has_item(id) or ItemCatalog.has_material(id) or ItemCatalog.has_raw(id)):
+			continue
+		var raw_entry: Variant = raw_orders[key]
+		if not (raw_entry is Dictionary):
+			continue
+		var entry: Dictionary = raw_entry
+		set_standing_order(id, _safe_int(entry.get("min", 0), 0), _safe_int(entry.get("target", 0), 0))
 
 
 static func from_dict(data: Dictionary) -> Stockpile:
@@ -354,7 +399,49 @@ static func _compare_deficit_urgency(a: Dictionary, b: Dictionary) -> bool:
 static func _copy_positive_ints(src: Dictionary) -> Dictionary:
 	var out: Dictionary = {}
 	for key in src.keys():
-		var v: int = int(src[key])
-		if v > 0:
-			out[String(key)] = v
+		var id: String = _safe_str(key)
+		var v: int = _safe_int(src[key], 0)
+		if not id.is_empty() and v > 0:
+			out[id] = int(out.get(id, 0)) + v
 	return out
+
+
+static func _safe_dict(val: Variant) -> Dictionary:
+	return val if val is Dictionary else {}
+
+
+static func _safe_array(val: Variant) -> Array:
+	return val if val is Array else []
+
+
+static func _safe_int(val: Variant, default_val: int = 0) -> int:
+	if val is int:
+		return val
+	if val is float:
+		var f: float = val
+		if is_finite(f) and f >= -9.0e18 and f <= 9.0e18:
+			return int(f)
+	return default_val
+
+
+static func _safe_float(val: Variant, default_val: float = 0.0) -> float:
+	if val is float:
+		var f: float = val
+		return f if is_finite(f) else default_val
+	if val is int:
+		return float(val)
+	return default_val
+
+
+static func _safe_str(val: Variant, default_val: String = "") -> String:
+	if val is String:
+		return val
+	if val is StringName:
+		return String(val)
+	return default_val
+
+
+static func _safe_bool(val: Variant, default_val: bool = false) -> bool:
+	if val is bool:
+		return val
+	return default_val

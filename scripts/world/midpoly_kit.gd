@@ -29,6 +29,7 @@ const DEFAULT_UV_SCALE: float = 0.5
 class SurfaceBatch extends RefCounted:
 	var _tools: Array[SurfaceTool] = []
 	var _mats: Array[Material] = []
+	var _has_verts: Array[bool] = []
 	var _index_by_id: Dictionary = {}
 
 	func get_st(mat: Material) -> SurfaceTool:
@@ -41,18 +42,29 @@ class SurfaceBatch extends RefCounted:
 		var idx: int = _tools.size()
 		_tools.append(st)
 		_mats.append(resolved)
+		_has_verts.append(false)
 		_index_by_id[key] = idx
 		return st
+
+	func mark_verts(mat: Material) -> void:
+		var resolved: Material = mat if mat != null else PBRMaterials.get_mat("concrete_reinforced")
+		var key: int = resolved.get_instance_id()
+		if _index_by_id.has(key):
+			_has_verts[int(_index_by_id[key])] = true
 
 	func commit() -> ArrayMesh:
 		var mesh := ArrayMesh.new()
 		for i in range(_tools.size()):
 			var st: SurfaceTool = _tools[i]
-			var check_arrays: Array = st.commit_to_arrays()
-			if check_arrays.is_empty() or check_arrays[Mesh.ARRAY_VERTEX] == null:
-				continue
-			if (check_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
-				continue
+			if not (_has_verts[i] or st.has_meta(&"_mpk_has_verts")):
+				# External callers may emit vertices via st.add_vertex() directly without MidPolyKit helpers;
+				# fall back to checking emptiness only when not already marked populated.
+				var probe: Array = st.commit_to_arrays()
+				if probe.is_empty() or probe[Mesh.ARRAY_VERTEX] == null:
+					continue
+				if (probe[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+					continue
+				_has_verts[i] = true
 			st.generate_tangents()
 			st.set_material(_mats[i])
 			st.commit(mesh)
@@ -427,7 +439,7 @@ static func wheel_assembly(
 		var ang: float = TAU * float(i) / float(lug_cnt)
 		var side_shift: float = (wid * 0.16) if (i % 2 == 0) else (-wid * 0.16)
 		var pos_yz := Vector3(side_shift, cos(ang) * (rad + lug_h * 0.35), sin(ang) * (rad + lug_h * 0.35))
-		var rot_b := Basis(Vector3.RIGHT, -ang) * Basis(Vector3.UP, 0.24 if (i % 2 == 0) else -0.24)
+		var rot_b := Basis(Vector3.RIGHT, ang) * Basis(Vector3.UP, 0.24 if (i % 2 == 0) else -0.24)
 		_beveled_box_uv(st_tire, Vector3.ZERO, Vector3(wid * 0.42, lug_h, lug_len), lug_h * 0.28, Transform3D(rot_b, pos_yz), 2.0)
 
 	# 2. Recessed steel wheel rim, inner dish barrel, and hub boss (outward-facing both sides)
@@ -470,7 +482,7 @@ static func wheel_assembly(
 			var sx: float = side * hw * 0.42
 			var sp_pos := Vector3(sx, cos(ang) * mid_r, sin(ang) * mid_r)
 			var dish_tilt: float = -side * 0.22
-			var sp_basis := Basis(Vector3.RIGHT, -ang) * Basis(Vector3.FORWARD, dish_tilt)
+			var sp_basis := Basis(Vector3.RIGHT, ang) * Basis(Vector3.FORWARD, dish_tilt)
 			_beveled_box_uv(st_rim, Vector3.ZERO, Vector3(spoke_t, spoke_len, spoke_w), spoke_w * 0.18, Transform3D(sp_basis, sp_pos), 1.6)
 
 	# 3. Lug bolts & axle grease cap on outer face
@@ -518,7 +530,9 @@ static func _build_tank_barrel_into(
 	var total_len: float = maxf(length, 0.45)
 	var rb: float = maxf(breech_r, 0.025)
 	var rm: float = clampf(muzzle_r, 0.015, rb)
-	var brake_len: float = clampf(total_len * 0.13, rm * 2.6, minf(total_len * 0.28, rm * 5.4)) if has_muzzle_brake else 0.0
+	var max_brake: float = minf(total_len * 0.28, rm * 5.4)
+	var min_brake: float = minf(rm * 2.6, max_brake)
+	var brake_len: float = clampf(total_len * 0.13, min_brake, max_brake) if has_muzzle_brake else 0.0
 	var tube_end: float = total_len - brake_len
 
 	var ax: Vector3 = (xform.basis * Vector3.FORWARD).normalized()
@@ -533,7 +547,14 @@ static func _build_tank_barrel_into(
 	var z_evac1: float = tube_end * 0.46
 	var z_evac2: float = tube_end * 0.61
 	var z_evac3: float = tube_end * 0.65
-	var z_tip_ring: float = maxf(z_evac3 + 0.05, tube_end - rm * 0.65)
+	var collar_step: float = minf(0.02, (z_evac0 - z_collar) * 0.25)
+	var evac_span: float = z_evac2 - z_evac1
+	var evac_band_w: float = minf(0.06, evac_span * 0.36)
+	var evac_band_half: float = evac_band_w * 0.5
+	var fwd_span: float = tube_end - z_evac3
+	var tip_margin: float = minf(maxf(rm * 0.65, fwd_span * 0.12), fwd_span * 0.45)
+	var z_tip_ring: float = tube_end - tip_margin
+	var tip_step: float = minf(0.015, tip_margin * 0.40)
 	var bore_r: float = rm * 0.62
 
 	var profile: Array = [
@@ -541,17 +562,17 @@ static func _build_tank_barrel_into(
 		Vector2(z_collar * 0.72, rb * 1.42),
 		Vector2(z_collar * 0.80, rb * 1.24),
 		Vector2(z_collar, rb * 1.18),
-		Vector2(z_collar + 0.02, rb),
+		Vector2(z_collar + collar_step, rb),
 		Vector2(z_evac0, mid_r * 1.04),
 		Vector2(z_evac1, evac_r),
-		Vector2(z_evac1 + 0.03, evac_r * 1.05),
-		Vector2(z_evac1 + 0.06, evac_r),
-		Vector2(z_evac2 - 0.06, evac_r),
-		Vector2(z_evac2 - 0.03, evac_r * 1.05),
+		Vector2(z_evac1 + evac_band_half, evac_r * 1.05),
+		Vector2(z_evac1 + evac_band_w, evac_r),
+		Vector2(z_evac2 - evac_band_w, evac_r),
+		Vector2(z_evac2 - evac_band_half, evac_r * 1.05),
 		Vector2(z_evac2, evac_r),
 		Vector2(z_evac3, lerpf(mid_r, rm, 0.35)),
 		Vector2(z_tip_ring, rm * 1.04),
-		Vector2(z_tip_ring + 0.015, rm * 1.18),
+		Vector2(z_tip_ring + tip_step, rm * 1.18),
 		Vector2(tube_end, rm * 1.16),
 		Vector2(tube_end, bore_r),
 	]
@@ -628,8 +649,6 @@ static func _build_sandbag_course_into(
 ) -> void:
 	var m_burlap_a: Material = PBRMaterials.get_mat("sandbag_burlap")
 	var m_burlap_b: Material = PBRMaterials.get_mat("sandbag_burlap", Color(0.86, 0.84, 0.80))
-	var st_a: SurfaceTool = batch.get_st(m_burlap_a)
-	var st_b: SurfaceTool = batch.get_st(m_burlap_b)
 
 	var total_l: float = maxf(length, 0.55)
 	var c_cnt: int = maxi(1, courses)
@@ -664,7 +683,7 @@ static func _build_sandbag_course_into(
 				Basis.from_euler(Vector3(0.0, jitter_yaw, jitter_roll)),
 				Vector3(x_cur, y_center, jitter_z)
 			)
-			var target_st: SurfaceTool = st_a if ((ci + idx) % 2 == 0) else st_b
+			var target_st: SurfaceTool = batch.get_st(m_burlap_a if ((ci + idx) % 2 == 0) else m_burlap_b)
 			_emit_sandbag_pillow(target_st, bag_xform, Vector3(half_bag_x * scale_l, bag_ry, batter_depth), rings, segs)
 
 			idx += 1
@@ -931,12 +950,13 @@ static func _append_wall_segment(
 		"doorway":
 			var st_trim: SurfaceTool = batch.get_st(PBRMaterials.get_mat(lintel_mat_key))
 			var st_dark: SurfaceTool = batch.get_st(PBRMaterials.get_mat("gunmetal_dark"))
-			var door_w: float = clampf(minf(1.28, w_len * 0.44), 1.16, maxf(1.16, w_len - 0.36))
+			var max_open_w: float = maxf(0.20, w_len - 0.24)
+			var door_w: float = minf(clampf(minf(1.28, w_len * 0.44), 1.16, maxf(1.16, w_len - 0.36)), max_open_w)
 			if w_len < 1.52:
-				door_w = maxf(0.85, w_len - 0.30)
+				door_w = clampf(w_len - 0.30, 0.20, max_open_w)
 			var door_h: float = clampf(2.22, 2.14, maxf(2.14, w_h - 0.28))
 			if w_h < 2.38:
-				door_h = maxf(1.80, w_h - 0.20)
+				door_h = clampf(w_h - 0.20, 0.60, maxf(0.60, w_h - 0.16))
 			var jamb_w: float = (w_len - door_w) * 0.5
 			var lintel_h: float = w_h - door_h
 
@@ -976,7 +996,8 @@ static func _append_wall_segment(
 			var slit_h: float = clampf(0.36, 0.28, w_h * 0.20)
 			var top_y: float = sill_h + slit_h
 			var top_h: float = maxf(0.24, w_h - top_y)
-			var slit_w: float = clampf(w_len * 0.44, 0.88, maxf(0.88, w_len - 0.65))
+			var max_open_w: float = maxf(0.20, w_len - 0.24)
+			var slit_w: float = minf(clampf(w_len * 0.44, 0.88, maxf(0.88, w_len - 0.65)), max_open_w)
 			var pier_w: float = (w_len - slit_w) * 0.5
 
 			# Lower breastwork & upper wall header
@@ -1011,10 +1032,11 @@ static func _append_wall_segment(
 			var st_trim: SurfaceTool = batch.get_st(PBRMaterials.get_mat(lintel_mat_key))
 			var st_dark: SurfaceTool = batch.get_st(PBRMaterials.get_mat("gunmetal_dark"))
 			var sill_h: float = clampf(0.96, 0.72, w_h * 0.40)
-			var win_h: float = clampf(1.18, 0.78, maxf(0.78, w_h - sill_h - 0.32))
+			var win_h: float = clampf(1.18, 0.36, maxf(0.36, w_h - sill_h - 0.24))
 			var top_y: float = sill_h + win_h
 			var top_h: float = maxf(0.22, w_h - top_y)
-			var win_w: float = clampf(minf(1.26, w_len * 0.38), 0.80, maxf(0.80, w_len - 0.55))
+			var max_open_w: float = maxf(0.20, w_len - 0.24)
+			var win_w: float = minf(clampf(minf(1.26, w_len * 0.38), 0.80, maxf(0.80, w_len - 0.55)), max_open_w)
 			var pier_w: float = (w_len - win_w) * 0.5
 
 			beveled_box(st_wall, Vector3(0.0, sill_h * 0.5, 0.0), Vector3(w_len, sill_h, w_t), bev, xform)
@@ -1199,10 +1221,10 @@ static func bunker_module_mesh(kind: String, tier: int = 1) -> Dictionary:
 		"ramp":
 			_build_bunker_ramp(batch, colliders, t, wall_mat, floor_mat, trim_mat, wall_t)
 		"rifle_garrison":
-			_build_bunker_shell(batch, colliders, t, wall_mat, floor_mat, trim_mat, roof_mat, wall_t, "firing_slit", "doorway", "solid", "solid", true)
+			_build_bunker_shell(batch, colliders, t, wall_mat, floor_mat, trim_mat, roof_mat, wall_t, "firing_slit", "doorway", "solid", "solid", true, true)
 			_build_rifle_garrison_features(batch, colliders, muzzles, t, wall_mat, trim_mat)
 		"mg_garrison":
-			_build_bunker_shell(batch, colliders, t, wall_mat, floor_mat, trim_mat, roof_mat, wall_t, "firing_slit", "doorway", "solid", "solid", true)
+			_build_bunker_shell(batch, colliders, t, wall_mat, floor_mat, trim_mat, roof_mat, wall_t, "firing_slit", "doorway", "solid", "solid", true, true)
 			_build_mg_garrison_features(batch, colliders, muzzles, t, wall_mat, trim_mat)
 		"at_garrison":
 			_build_bunker_shell(batch, colliders, t, wall_mat, floor_mat, trim_mat, roof_mat, wall_t, "solid", "doorway", "solid", "solid", true)
@@ -1272,7 +1294,8 @@ static func _build_bunker_shell(
 	rear_open: String,
 	left_open: String,
 	right_open: String,
-	with_roof: bool
+	with_roof: bool,
+	has_front_bay: bool = false
 ) -> void:
 	var half: float = BUNKER_SIZE * 0.5
 	var side_len: float = BUNKER_SIZE - wall_t * 2.0
@@ -1315,19 +1338,36 @@ static func _build_bunker_shell(
 
 	# Tier-specific exterior armor / earthwork skirting
 	if tier == 1:
-		# Tier 1: Sandbag revetment breastwork along front & sloped earth apron
-		_build_sandbag_course_into(batch, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -half - 0.24)), BUNKER_SIZE - 0.2, 3, 0.96, 4, 8)
+		# Tier 1: Sandbag revetment breastwork along front (skip doorways and protruding garrison bays)
+		if front_open != "doorway" and not has_front_bay:
+			_build_sandbag_course_into(batch, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -half - 0.24)), BUNKER_SIZE - 0.2, 3, 0.96, 4, 8)
 	elif tier == 2:
-		# Tier 2: Exterior corrugated steel armor wainscoting + iron tie straps
+		# Tier 2: Exterior iron tie straps (split lower strap around doorways; avoid protruding bays)
 		var st_iron: SurfaceTool = batch.get_st(PBRMaterials.get_mat("gunmetal_dark"))
-		for sz in [-half - 0.03, half + 0.03]:
-			beveled_box(st_iron, Vector3(0.0, 0.45, sz), Vector3(BUNKER_SIZE + 0.06, 0.07, 0.06), 0.01)
+		var strap_faces: Array = [
+			[-half - 0.03, front_open, has_front_bay],
+			[half + 0.03, rear_open, false],
+		]
+		for face in strap_faces:
+			var sz: float = float(face[0])
+			var open_k: String = String(face[1])
+			var bay_front: bool = bool(face[2])
 			beveled_box(st_iron, Vector3(0.0, 2.38, sz), Vector3(BUNKER_SIZE + 0.06, 0.07, 0.06), 0.01)
+			if bay_front:
+				continue
+			if open_k == "doorway":
+				var wing_w: float = half + 0.03 - 0.72
+				var wing_cx: float = 0.72 + wing_w * 0.5
+				for sx in [-1.0, 1.0]:
+					beveled_box(st_iron, Vector3(sx * wing_cx, 0.45, sz), Vector3(wing_w, 0.07, 0.06), 0.01)
+			else:
+				beveled_box(st_iron, Vector3(0.0, 0.45, sz), Vector3(BUNKER_SIZE + 0.06, 0.07, 0.06), 0.01)
 	else:
-		# Tier 3: Thick angled concrete anti-shell glacis apron around front & sides
-		var st_glacis: SurfaceTool = batch.get_st(PBRMaterials.get_mat("concrete_weathered"))
-		var gl_xf := Transform3D(Basis(Vector3.RIGHT, 0.42), Vector3(0.0, 0.36, -half - 0.26))
-		beveled_box(st_glacis, Vector3.ZERO, Vector3(BUNKER_SIZE + 0.32, 0.88, 0.46), 0.055, gl_xf)
+		# Tier 3: Thick angled concrete anti-shell glacis apron (skip doorways and protruding bays)
+		if front_open != "doorway" and not has_front_bay:
+			var st_glacis: SurfaceTool = batch.get_st(PBRMaterials.get_mat("concrete_weathered"))
+			var gl_xf := Transform3D(Basis(Vector3.RIGHT, 0.42), Vector3(0.0, 0.36, -half - 0.26))
+			beveled_box(st_glacis, Vector3.ZERO, Vector3(BUNKER_SIZE + 0.32, 0.88, 0.46), 0.055, gl_xf)
 
 	# Overhead roof assembly
 	if with_roof:
@@ -1366,36 +1406,74 @@ static func _build_bunker_corner(
 	wall_t: float
 ) -> void:
 	var half: float = BUNKER_SIZE * 0.5
+	var s_inv: float = sqrt(0.5)
 	var st_floor: SurfaceTool = batch.get_st(PBRMaterials.get_mat(floor_mat))
 	var st_roof: SurfaceTool = batch.get_st(PBRMaterials.get_mat(roof_mat))
+	var st_wall: SurfaceTool = batch.get_st(PBRMaterials.get_mat(wall_mat))
 
-	# Triangular-beveled corner floor & roof (composed from two overlapping beveled slabs cleanly aligned)
-	beveled_box(st_floor, Vector3(0.45, -0.14, 0.45), Vector3(BUNKER_SIZE - 0.90, 0.28, BUNKER_SIZE - 0.90), 0.03)
-	var diag_xf := Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(-0.35, -0.14, -0.35))
-	beveled_box(st_floor, Vector3.ZERO, Vector3(BUNKER_SIZE * 1.12, 0.28, 1.95), 0.03, diag_xf)
-	_add_collider(colliders, Transform3D.IDENTITY, Vector3(0.45, -0.14, 0.45), Vector3(BUNKER_SIZE - 0.90, 0.28, BUNKER_SIZE - 0.90), Vector3.ZERO, "floor")
+	# Clean right-triangular corner floor trimmed flush with South (+Z), East (+X), and NW diagonal (x + z = 0)
+	_beveled_tri_prism(
+		st_floor,
+		Vector2(half, half),
+		Vector2(-half, half),
+		Vector2(half, -half),
+		-0.28,
+		0.0,
+		0.03,
+		DEFAULT_UV_SCALE
+	)
 
-	# Two orthogonal rear/side connecting doorway walls (+Z and +X)
-	_append_wall_segment(batch, colliders, BUNKER_SIZE, BUNKER_HEIGHT, wall_t, "doorway", wall_mat, trim_mat,
+	# Four flush BoxShape3D floor colliders covering the entire walkable interior & both doorway thresholds
+	var diag_slab_d: float = 0.885
+	var diag_slab_l: float = (half * sqrt(2.0) - diag_slab_d) * 2.0
+	var diag_slab_c: float = diag_slab_d * s_inv * 0.5
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(half * 0.5, -0.14, half * 0.5), Vector3(half, 0.28, half), Vector3.ZERO, "floor_se")
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(-half * 0.25, -0.14, half * 0.75), Vector3(half * 0.5, 0.28, half * 0.5), Vector3.ZERO, "floor_sw")
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(half * 0.75, -0.14, -half * 0.25), Vector3(half * 0.5, 0.28, half * 0.5), Vector3.ZERO, "floor_ne")
+	_add_collider(colliders, Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(diag_slab_c, -0.14, diag_slab_c)), Vector3.ZERO, Vector3(diag_slab_l, 0.28, diag_slab_d), Vector3.ZERO, "floor_diag")
+
+	# Two orthogonal rear/side connecting doorway walls (+Z and +X), centered on grid axes x=0 and z=0
+	var orth_len: float = BUNKER_SIZE - wall_t * 2.0
+	_append_wall_segment(batch, colliders, orth_len, BUNKER_HEIGHT, wall_t, "doorway", wall_mat, trim_mat,
 		Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.0, half - wall_t * 0.5)))
-	_append_wall_segment(batch, colliders, BUNKER_SIZE - wall_t, BUNKER_HEIGHT, wall_t, "doorway", wall_mat, trim_mat,
-		Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(half - wall_t * 0.5, 0.0, -wall_t * 0.5)))
+	_append_wall_segment(batch, colliders, orth_len, BUNKER_HEIGHT, wall_t, "doorway", wall_mat, trim_mat,
+		Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(half - wall_t * 0.5, 0.0, 0.0)))
 
-	# 45-degree diagonal armored outer front-left wall with angled firing slit facing NW (-X, -Z)
-	var diag_len: float = BUNKER_SIZE * 1.38
-	var diag_wall_xf := Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(-0.18, 0.0, -0.18))
+	# Solid SE corner pier + SW/NE acute miter wedges sealing the 5 m snap-grid footprint cleanly
+	var pier_bev: float = clampf(wall_t * 0.11, 0.016, 0.055)
+	beveled_box(st_wall, Vector3(half - wall_t * 0.5, BUNKER_HEIGHT * 0.5, half - wall_t * 0.5), Vector3(wall_t, BUNKER_HEIGHT, wall_t), pier_bev)
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(half - wall_t * 0.5, BUNKER_HEIGHT * 0.5, half - wall_t * 0.5), Vector3(wall_t, BUNKER_HEIGHT, wall_t), Vector3.ZERO, "corner_pier_se")
+	_beveled_tri_prism(st_wall, Vector2(-half + wall_t, half), Vector2(-half, half), Vector2(-half + wall_t, half - wall_t), 0.0, BUNKER_HEIGHT, 0.0, DEFAULT_UV_SCALE)
+	_beveled_tri_prism(st_wall, Vector2(half, -half + wall_t), Vector2(half - wall_t, -half + wall_t), Vector2(half, -half), 0.0, BUNKER_HEIGHT, 0.0, DEFAULT_UV_SCALE)
+
+	# 45-degree diagonal armored outer front-left wall with exterior flush on x + z = 0 inside [-2.5, +2.5]
+	var diag_len: float = BUNKER_SIZE * sqrt(2.0) - wall_t * 2.0 - 0.08
+	var diag_c: float = wall_t * s_inv * 0.5
+	var diag_wall_xf := Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(diag_c, 0.0, diag_c))
 	_append_wall_segment(batch, colliders, diag_len, BUNKER_HEIGHT, wall_t, "firing_slit", wall_mat, trim_mat, diag_wall_xf)
 
 	if tier == 1:
-		_build_sandbag_course_into(batch, Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(-0.42, 0.0, -0.42)), diag_len - 0.4, 3, 0.92, 4, 8)
+		_build_sandbag_course_into(batch, Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(-0.18, 0.0, -0.18)), diag_len - 1.0, 3, 0.92, 4, 8)
 
-	# Overhead beveled corner roof slab
+	# Overhead beveled corner roof slab trimmed flush with wall exteriors + matching 4-slab roof colliders
 	var roof_h: float = 0.34 if tier < 3 else 0.44
-	beveled_box(st_roof, Vector3(0.45, BUNKER_HEIGHT + roof_h * 0.5, 0.45), Vector3(BUNKER_SIZE - 0.72, roof_h, BUNKER_SIZE - 0.72), 0.065)
-	beveled_box(st_roof, Vector3.ZERO, Vector3(diag_len + 0.35, roof_h, 2.0), 0.065, Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(-0.28, BUNKER_HEIGHT + roof_h * 0.5, -0.28)))
-	_add_collider(colliders, Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(-0.28, BUNKER_HEIGHT + roof_h * 0.5, -0.28)), Vector3.ZERO, Vector3(diag_len + 0.2, roof_h, 2.0), Vector3.ZERO, "roof")
+	var roof_y_mid: float = BUNKER_HEIGHT + roof_h * 0.5
+	_beveled_tri_prism(
+		st_roof,
+		Vector2(half, half),
+		Vector2(-half, half),
+		Vector2(half, -half),
+		BUNKER_HEIGHT,
+		BUNKER_HEIGHT + roof_h,
+		0.065,
+		DEFAULT_UV_SCALE
+	)
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(half * 0.5, roof_y_mid, half * 0.5), Vector3(half, roof_h, half), Vector3.ZERO, "roof_se")
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(-half * 0.25, roof_y_mid, half * 0.75), Vector3(half * 0.5, roof_h, half * 0.5), Vector3.ZERO, "roof_sw")
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(half * 0.75, roof_y_mid, -half * 0.25), Vector3(half * 0.5, roof_h, half * 0.5), Vector3.ZERO, "roof_ne")
+	_add_collider(colliders, Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(diag_slab_c, roof_y_mid, diag_slab_c)), Vector3.ZERO, Vector3(diag_slab_l, roof_h, diag_slab_d), Vector3.ZERO, "roof_diag")
 
-	muzzles.append(Vector3(-0.55, 1.40, -0.55))
+	muzzles.append(Vector3(-0.22, 1.40, -0.22))
 
 
 static func _build_bunker_ramp(
@@ -1429,7 +1507,7 @@ static func _build_bunker_ramp(
 	for i in range(9):
 		var f: float = (float(i) + 0.5) / 9.0
 		var cz: float = lerpf(-run_l * 0.45, run_l * 0.45, f)
-		var cy: float = rise_h * f + 0.02
+		var cy: float = rise_h * (cz / run_l + 0.5) + 0.0175
 		_beveled_box_uv(st_trim, Vector3.ZERO, Vector3(deck_w - 0.16, 0.035, 0.11), 0.008, Transform3D(deck_basis, Vector3(0.0, cy, cz)), 1.2)
 
 	# Solid earth/concrete foundation wedge supporting the underside of the ramp
@@ -1465,22 +1543,28 @@ static func _build_rifle_garrison_features(
 	beveled_box(st_wall, Vector3(0.0, 0.62, -half - 0.24), Vector3(2.8, 1.24, 0.52), 0.045)
 	beveled_box(st_trim, Vector3(0.0, 1.88, -half - 0.28), Vector3(3.1, 0.24, 0.64), 0.03)
 	for sx in [-1.0, 1.0]:
-		var cheek_xf := Transform3D(Basis(Vector3.UP, sx * 0.62), Vector3(sx * 1.62, 1.38, -half - 0.10))
-		beveled_box(st_wall, Vector3.ZERO, Vector3(0.42, 1.75, 0.68), 0.035, cheek_xf)
-		beveled_box(st_trim, Vector3(0.0, 0.32, -0.22), Vector3(0.62, 0.16, 0.32), 0.02, cheek_xf)
+		var cheek_xf := Transform3D(Basis(Vector3.UP, sx * 0.62), Vector3(sx * 1.62, 1.06, -half - 0.10))
+		beveled_box(st_wall, Vector3.ZERO, Vector3(0.42, 2.12, 0.68), 0.035, cheek_xf)
+		beveled_box(st_trim, Vector3(0.0, 0.74, -0.22), Vector3(0.62, 0.16, 0.32), 0.02, cheek_xf)
 
-	# Interior firing step bench & wooden ammo shelf
+	# Interior firing step bench with support trestle legs + collider, and ammo crate clear of bench
 	beveled_box(st_wood, Vector3(0.0, 0.38, -half + 0.85), Vector3(3.2, 0.10, 0.55), 0.015)
-	_build_crate_into(batch, Transform3D(Basis.IDENTITY, Vector3(-1.35, 0.0, -half + 0.95)), Vector3(0.78, 0.44, 0.48), "crate_wood")
+	for lx in [-1.42, 0.0, 1.42]:
+		beveled_box(st_wood, Vector3(lx, 0.17, -half + 0.85), Vector3(0.12, 0.34, 0.48), 0.012)
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(0.0, 0.215, -half + 0.85), Vector3(3.2, 0.43, 0.55), Vector3.ZERO, "firing_bench")
+
+	_build_crate_into(batch, Transform3D(Basis.IDENTITY, Vector3(-1.42, 0.0, 0.55)), Vector3(0.78, 0.44, 0.48), "crate_wood")
+	_add_collider(colliders, Transform3D.IDENTITY, Vector3(-1.42, 0.22, 0.55), Vector3(0.78, 0.44, 0.48), Vector3.ZERO, "ammo_crate")
 	_add_collider(colliders, Transform3D.IDENTITY, Vector3(0.0, 0.62, -half - 0.24), Vector3(2.8, 1.24, 0.52), Vector3.ZERO, "garrison_bay")
 
 	if tier == 3:
 		# Raised reinforced concrete observation brow crown on roof
 		beveled_box(st_wall, Vector3(0.0, BUNKER_HEIGHT + 0.64, -0.6), Vector3(2.6, 0.46, 2.2), 0.06)
 
-	muzzles.append(Vector3(0.0, 1.42, -half - 0.48))
-	muzzles.append(Vector3(-1.85, 1.42, -half + 0.25))
-	muzzles.append(Vector3(1.85, 1.42, -half + 0.25))
+	# Center & left/right oblique firing-arc muzzles clearing the front embrasure opening (|x| < 1.10) & bay sill
+	muzzles.append(Vector3(0.0, 1.42, -half - 0.56))
+	muzzles.append(Vector3(-0.92, 1.42, -half - 0.56))
+	muzzles.append(Vector3(0.92, 1.42, -half - 0.56))
 
 
 static func _build_mg_garrison_features(
@@ -1530,8 +1614,9 @@ static func _build_at_garrison_features(
 	var st_brass: SurfaceTool = batch.get_st(PBRMaterials.get_mat("brass_casing"))
 
 	var roof_y: float = BUNKER_HEIGHT + (0.42 if tier == 3 else 0.32)
-	# Heavy reinforced armored turret base ring + beveled octagonal AT casemate turret
-	_cylinder_ringed_uv(st_wall, Vector3(0.0, roof_y - 0.05, -0.15), Vector3.UP, 1.55, 1.42, 0.38, 12, 1, true, true, 0.6)
+	var base_drop: float = 0.05 if tier == 3 else 0.25
+	# Heavy reinforced armored turret base ring (skirted down into pitched T1/T2 roofs) + beveled AT casemate turret
+	_cylinder_ringed_uv(st_wall, Vector3(0.0, roof_y - base_drop, -0.15), Vector3.UP, 1.55, 1.42, 0.33 + base_drop, 12, 1, true, true, 0.6)
 	beveled_box(st_turret, Vector3(0.0, roof_y + 0.78, -0.10), Vector3(2.25, 1.05, 2.35), 0.14)
 	# Sloped frontal glacis armor plate on AT turret
 	var glacis_xf := Transform3D(Basis(Vector3.RIGHT, 0.32), Vector3(0.0, roof_y + 0.74, -1.24))
@@ -1570,9 +1655,11 @@ static func _build_howitzer_garrison_features(
 	for sx in [-1.0, 1.0]:
 		beveled_box(st_wall, Vector3(sx * 1.95, pit_y + 0.58, 0.0), Vector3(0.95, 1.16, BUNKER_SIZE + 0.24), 0.07)
 		_add_collider(colliders, Transform3D.IDENTITY, Vector3(sx * 1.95, pit_y + 0.58, 0.0), Vector3(0.95, 1.16, BUNKER_SIZE + 0.24), Vector3.ZERO, "howitzer_cheek")
-	# Rear overhead blast hood & front low shield apron
+	# Rear overhead blast hood & split left/right front shield panels flanking a 0.90 m gun embrasure
 	beveled_box(st_wall, Vector3(0.0, pit_y + 0.22, 1.55), Vector3(BUNKER_SIZE + 0.24, 0.44, 1.95), 0.06)
-	beveled_box(st_armor, Vector3(0.0, pit_y + 0.36, -2.05), Vector3(3.2, 0.72, 0.55), 0.045)
+	for sx in [-1.0, 1.0]:
+		beveled_box(st_armor, Vector3(sx * 1.025, pit_y + 0.36, -2.05), Vector3(1.15, 0.72, 0.55), 0.045)
+		_add_collider(colliders, Transform3D.IDENTITY, Vector3(sx * 1.025, pit_y + 0.36, -2.05), Vector3(1.15, 0.72, 0.55), Vector3.ZERO, "howitzer_shield")
 
 	# Heavy 150 mm howitzer traverse turntable, recoil carriage, and trunnion arms
 	_cylinder_ringed_uv(st_armor, Vector3(0.0, 0.0, -0.15), Vector3.UP, 1.38, 1.24, 1.55, 16, 2, false, true, 0.8)
@@ -1599,8 +1686,10 @@ static func _build_howitzer_garrison_features(
 	# Ready-use 150 mm brass artillery shells racked inside rear niche
 	for i in range(4):
 		_cylinder_ringed_uv(st_brass, Vector3(-1.35 + float(i) * 0.22, 0.02, 1.45), Vector3.UP, 0.075, 0.062, 0.78, 12, 2, true, true, 1.8)
-	# Extra armored trim band on front shield
-	beveled_box(batch.get_st(PBRMaterials.get_mat(trim_mat)), Vector3(0.0, pit_y + 0.74, -2.05), Vector3(3.32, 0.12, 0.64), 0.02)
+	# Extra armored trim band on split left/right front shield panels (central embrasure x in [-0.44, +0.44] open)
+	var st_shield_trim: SurfaceTool = batch.get_st(PBRMaterials.get_mat(trim_mat))
+	for sx in [-1.0, 1.0]:
+		beveled_box(st_shield_trim, Vector3(sx * 1.04, pit_y + 0.74, -2.05), Vector3(1.20, 0.12, 0.64), 0.02)
 
 	muzzles.append(breech_pos + gun_basis * Vector3(0.0, 0.0, -barrel_len))
 
@@ -1628,11 +1717,16 @@ static func _build_engine_room_features(
 	_cylinder_ringed_uv(st_gun, Vector3(-0.35, 0.72, -1.30), Vector3.FORWARD, 0.46, 0.46, 0.16, 16, 1, true, true, 1.4)
 	beveled_box(st_brass, Vector3(0.24, 1.15, 0.35), Vector3(0.18, 0.42, 0.48), 0.015)
 
-	# Roof-piercing flanged steel exhaust stack with angled rain cap
+	# Roof-piercing flanged steel exhaust stack with standoff-mounted rain cap
 	var roof_y: float = BUNKER_HEIGHT + (0.42 if tier == 3 else 0.30)
 	_cylinder_ringed_uv(st_gun, Vector3(-0.35, 1.45, -0.75), Vector3.UP, 0.13, 0.12, roof_y + 1.15 - 1.45, 14, 3, false, true, 1.2)
 	_cylinder_ringed_uv(st_gun, Vector3(-0.35, roof_y + 0.02, -0.75), Vector3.UP, 0.24, 0.24, 0.10, 14, 1, true, true, 1.5)
-	_cylinder_ringed_uv(st_trim, Vector3(-0.35, roof_y + 1.22, -0.75), Vector3.UP, 0.22, 0.06, 0.14, 12, 1, true, true, 1.5)
+	for si in range(3):
+		var s_ang: float = TAU * float(si) / 3.0
+		var st_x: float = -0.35 + cos(s_ang) * 0.105
+		var st_z: float = -0.75 + sin(s_ang) * 0.105
+		beveled_box(st_gun, Vector3(st_x, roof_y + 1.17, st_z), Vector3(0.024, 0.12, 0.024), 0.004)
+	_cylinder_ringed_uv(st_trim, Vector3(-0.35, roof_y + 1.20, -0.75), Vector3.UP, 0.22, 0.06, 0.14, 12, 1, true, true, 1.5)
 
 	# Two fuel drums staged along east interior wall
 	_build_fuel_drum_into(batch, Transform3D(Basis.IDENTITY, Vector3(1.42, 0.0, -0.95)))
@@ -1660,8 +1754,9 @@ static func _build_observation_features(
 	var st_glass: SurfaceTool = batch.get_st(PBRMaterials.get_mat("dark_glass"))
 
 	var roof_y: float = BUNKER_HEIGHT + (0.42 if tier == 3 else 0.34)
-	# Elevated armored 360-degree observation cupola with dark armored vision glass band
-	_cylinder_ringed_uv(st_wall, Vector3(0.0, roof_y - 0.04, 0.0), Vector3.UP, 1.45, 1.38, 0.72, 12, 1, true, true, 0.65)
+	var base_drop: float = 0.04 if tier == 3 else 0.25
+	# Elevated armored 360-degree observation cupola (skirted into pitched T1/T2 roofs) with dark vision glass band
+	_cylinder_ringed_uv(st_wall, Vector3(0.0, roof_y - base_drop, 0.0), Vector3.UP, 1.45, 1.38, 0.68 + base_drop, 12, 1, true, true, 0.65)
 	_cylinder_ringed_uv(st_glass, Vector3(0.0, roof_y + 0.68, 0.0), Vector3.UP, 1.26, 1.26, 0.34, 12, 1, false, false, 1.2)
 	# Structural vision-slit mullions around the glass ring
 	for mi in range(6):
@@ -1879,6 +1974,8 @@ static func _emit_tri_xform(
 	if not n2.is_finite() or n2.length_squared() < 1e-8:
 		n2 = Vector3.UP
 
+	if not st.has_meta(&"_mpk_has_verts"):
+		st.set_meta(&"_mpk_has_verts", true)
 	st.set_normal(n0)
 	st.set_uv(uv0)
 	st.add_vertex(p0)
@@ -1913,6 +2010,8 @@ static func _emit_tri_direct(
 	var uv1: Vector2 = uvc if rev else uvb
 	var uv2: Vector2 = uvb if rev else uvc
 
+	if not st.has_meta(&"_mpk_has_verts"):
+		st.set_meta(&"_mpk_has_verts", true)
 	st.set_normal(n0)
 	st.set_uv(uva)
 	st.add_vertex(a)
@@ -1922,3 +2021,126 @@ static func _emit_tri_direct(
 	st.set_normal(n2)
 	st.set_uv(uv2)
 	st.add_vertex(p2)
+
+
+static func _beveled_tri_prism(
+	st: SurfaceTool,
+	p0: Vector2,
+	p1: Vector2,
+	p2: Vector2,
+	y_bot: float,
+	y_top: float,
+	bevel: float,
+	uv_scale: float
+) -> void:
+	var pts: Array[Vector2] = [p0, p1, p2]
+	var h: float = y_top - y_bot
+	if h < 1e-4:
+		return
+	var b: float = clampf(bevel, 0.0, h * 0.42)
+
+	var edge_n: Array[Vector2] = []
+	var edge_dir: Array[Vector2] = []
+	var edge_d: Array[float] = []
+	for k in range(3):
+		var a: Vector2 = pts[k]
+		var b_pt: Vector2 = pts[(k + 1) % 3]
+		var c: Vector2 = pts[(k + 2) % 3]
+		var e: Vector2 = b_pt - a
+		var e_len: float = e.length()
+		if e_len < 1e-5:
+			return
+		var dir2: Vector2 = e / e_len
+		var n2 := Vector2(dir2.y, -dir2.x)
+		if n2.dot(c - a) > 0.0:
+			n2 = -n2
+		edge_n.append(n2)
+		edge_dir.append(dir2)
+		edge_d.append(n2.dot(a) - b)
+
+	var inset: Array[Vector2] = []
+	if b > 0.001:
+		for k in range(3):
+			var km: int = (k + 2) % 3
+			var n1: Vector2 = edge_n[km]
+			var n2: Vector2 = edge_n[k]
+			var d1: float = edge_d[km]
+			var d2: float = edge_d[k]
+			var det: float = n1.x * n2.y - n1.y * n2.x
+			if absf(det) < 1e-6:
+				inset.append(pts[k])
+			else:
+				inset.append(Vector2(
+					(d1 * n2.y - n1.y * d2) / det,
+					(n1.x * d2 - d1 * n2.x) / det
+				))
+	else:
+		inset = [p0, p1, p2]
+
+	var t0 := Vector3(inset[0].x, y_top, inset[0].y)
+	var t1 := Vector3(inset[1].x, y_top, inset[1].y)
+	var t2 := Vector3(inset[2].x, y_top, inset[2].y)
+	_emit_tri_direct(st, t0, t1, t2, Vector3.UP, Vector3.UP, Vector3.UP,
+		Vector2(t0.x * uv_scale, t0.z * uv_scale),
+		Vector2(t1.x * uv_scale, t1.z * uv_scale),
+		Vector2(t2.x * uv_scale, t2.z * uv_scale),
+		Vector3.UP)
+
+	var b0 := Vector3(inset[0].x, y_bot, inset[0].y)
+	var b1 := Vector3(inset[1].x, y_bot, inset[1].y)
+	var b2 := Vector3(inset[2].x, y_bot, inset[2].y)
+	_emit_tri_direct(st, b0, b2, b1, Vector3.DOWN, Vector3.DOWN, Vector3.DOWN,
+		Vector2(b0.x * uv_scale, b0.z * uv_scale),
+		Vector2(b2.x * uv_scale, b2.z * uv_scale),
+		Vector2(b1.x * uv_scale, b1.z * uv_scale),
+		Vector3.DOWN)
+
+	var y_hi: float = y_top - b
+	var y_lo: float = y_bot + b
+	for k in range(3):
+		var kn: int = (k + 1) % 3
+		var n2: Vector2 = edge_n[k]
+		var dir2: Vector2 = edge_dir[k]
+		var out_n := Vector3(n2.x, 0.0, n2.y)
+		var pa2: Vector2 = pts[k]
+		var pb2: Vector2 = pts[kn]
+		var edge_l: float = (pb2 - pa2).length()
+
+		var s_a_hi := Vector3(pa2.x, y_hi, pa2.y)
+		var s_b_hi := Vector3(pb2.x, y_hi, pb2.y)
+		var s_b_lo := Vector3(pb2.x, y_lo, pb2.y)
+		var s_a_lo := Vector3(pa2.x, y_lo, pa2.y)
+		var uv_a_hi := Vector2(0.0, -y_hi * uv_scale)
+		var uv_b_hi := Vector2(edge_l * uv_scale, -y_hi * uv_scale)
+		var uv_b_lo := Vector2(edge_l * uv_scale, -y_lo * uv_scale)
+		var uv_a_lo := Vector2(0.0, -y_lo * uv_scale)
+
+		if y_hi - y_lo > 1e-4:
+			_emit_tri_direct(st, s_a_hi, s_b_hi, s_b_lo, out_n, out_n, out_n, uv_a_hi, uv_b_hi, uv_b_lo, out_n)
+			_emit_tri_direct(st, s_a_hi, s_b_lo, s_a_lo, out_n, out_n, out_n, uv_a_hi, uv_b_lo, uv_a_lo, out_n)
+
+		if b > 0.001:
+			var ia2: Vector2 = inset[k]
+			var ib2: Vector2 = inset[kn]
+			var u_ia: float = (ia2 - pa2).dot(dir2) * uv_scale
+			var u_ib: float = (ib2 - pa2).dot(dir2) * uv_scale
+
+			var tn: Vector3 = (out_n + Vector3.UP).normalized()
+			var tn_top: Vector3 = tn.lerp(Vector3.UP, 0.30).normalized()
+			var tn_side: Vector3 = tn.lerp(out_n, 0.30).normalized()
+			var ti_a := Vector3(ia2.x, y_top, ia2.y)
+			var ti_b := Vector3(ib2.x, y_top, ib2.y)
+			var uv_ti_a := Vector2(u_ia, -y_top * uv_scale)
+			var uv_ti_b := Vector2(u_ib, -y_top * uv_scale)
+			_emit_tri_direct(st, ti_a, ti_b, s_b_hi, tn_top, tn_top, tn_side, uv_ti_a, uv_ti_b, uv_b_hi, tn)
+			_emit_tri_direct(st, ti_a, s_b_hi, s_a_hi, tn_top, tn_side, tn_side, uv_ti_a, uv_b_hi, uv_a_hi, tn)
+
+			var bn: Vector3 = (out_n + Vector3.DOWN).normalized()
+			var bn_bot: Vector3 = bn.lerp(Vector3.DOWN, 0.30).normalized()
+			var bn_side: Vector3 = bn.lerp(out_n, 0.30).normalized()
+			var bi_a := Vector3(ia2.x, y_bot, ia2.y)
+			var bi_b := Vector3(ib2.x, y_bot, ib2.y)
+			var uv_bi_a := Vector2(u_ia, -y_bot * uv_scale)
+			var uv_bi_b := Vector2(u_ib, -y_bot * uv_scale)
+			_emit_tri_direct(st, s_a_lo, s_b_lo, bi_b, bn_side, bn_side, bn_bot, uv_a_lo, uv_b_lo, uv_bi_b, bn)
+			_emit_tri_direct(st, s_a_lo, bi_b, bi_a, bn_side, bn_bot, bn_bot, uv_a_lo, uv_bi_b, uv_bi_a, bn)
