@@ -434,7 +434,7 @@ func _build_range_bar(page: Container) -> void:
 		cover["trees"] = on
 		range_scene.set_cover(cover["walls"], cover["trees"]))
 	_toggle(buttons, "Shots use my gunshot design", func(on: bool) -> void: range_scene.designed = gunshot if on else null)
-	var away := _row(_range_bar, "", "Shooter this far (m)", 10.0, 200.0, 5.0, func(v: float) -> void:
+	var away := _row(_range_bar, "", "Shooter this far (m)", 10.0, 600.0, 5.0, func(v: float) -> void:
 		range_scene.away = v
 		range_scene.place())
 	away[0].value = 60.0

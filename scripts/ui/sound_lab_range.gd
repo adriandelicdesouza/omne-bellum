@@ -39,8 +39,8 @@ func _ready() -> void:
 	sky.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	sky.environment.ambient_light_color = Color(0.6, 0.6, 0.6)
 	add_child(sky)
-	_box(Vector3(0, -0.5, -100), Vector3(400, 1, 400), Color(0.33, 0.37, 0.22))
-	for m in range(10, 210, 10): # lines every ten metres
+	_box(Vector3(0, -0.5, -300), Vector3(400, 1, 800), Color(0.33, 0.37, 0.22))
+	for m in range(10, 610, 10): # lines every ten metres
 		_box(Vector3(0, 0.02, -m), Vector3(24, 0.02, 0.15), Color(0.8, 0.8, 0.7) if m % 50 == 0 else Color(0.45, 0.48, 0.34))
 	var body := CapsuleMesh.new()
 	body.radius = 0.3
@@ -92,7 +92,13 @@ func set_cover(walls: bool, trees: bool) -> void:
 			_cover.append(_box(at + Vector3(0, 5.5, 0), Vector3(2.4, 3, 2.4), Color(0.15, 0.3, 0.15)))
 
 func place() -> void:
-	_shooter.position = Vector3(0, 0.9, -away)
+	_stand(0.0)
+
+## He is drawn bigger the further off he is, or nothing of him could be seen.
+func _stand(x: float) -> void:
+	var big := maxf(1.0, away / 60.0)
+	_shooter.scale = Vector3.ONE * big
+	_shooter.position = Vector3(x, 0.9 * big, camera.position.z - away)
 
 ## One shot from the shooter that passes `miss` metres from your head.
 func fire() -> void:
@@ -115,7 +121,7 @@ func fire() -> void:
 			var kind: String = c["kind"]
 			if kind.ends_with("_boom") or kind.ends_with("_bounce"):
 				c["made"] = made
-	_shooter.position = Vector3(from.x, 0.9, from.z)
+	_stand(from.x)
 	var tracer := _box(from, Vector3(0.05, 0.05, 2.5), Color(1.0, 0.85, 0.4))
 	tracer.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tracer.look_at_from_position(from, from + dir)

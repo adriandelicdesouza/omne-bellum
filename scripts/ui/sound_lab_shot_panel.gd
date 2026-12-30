@@ -106,7 +106,7 @@ func _ready() -> void:
 		_row(common, row)
 	var far := VBoxContainer.new()
 	left.add_child(far)
-	_row(far, ["top:far_m", "Heard from (m)", 10.0, 200.0, 5.0])
+	_row(far, ["top:far_m", "Heard from (m)", 10.0, 600.0, 5.0])
 	_far = _sliders["top:far_m"]
 	_sliders.erase("top:far_m")
 	for name_of in Shot.PARTS:

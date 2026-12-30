@@ -24,6 +24,7 @@ const HITS_HEARD_M: float = 70.0
 const TURN_SHARE: float = 0.7 ## assumption: how much of the real difference between front and rear is played, since distance is shown shortened too.
 const CRACK_M: float = 3.0 ## The distance from the path at which a 5.56 mm crack is as loud as LOUD_CRACK.
 const LOUD_CRACK: float = 1.0 ## assumption: it should cut through everything but your own rifle
+const REACH_M: float = 900.0 ## A bullet is followed this far for its crack: past any field, and the lab's 600 m range.
 const BOOM: float = 1.25 ## assumption: set by measurement against your own rifle
 const CRACKS_A_FRAME: int = 2 ## Building one takes a few milliseconds; past this the last one is heard again.
 const CRACK_LEAST: float = 0.05 ## Fainter ones are left out.
@@ -257,8 +258,8 @@ static func others_gain(far: float) -> float:
 func _crack(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 	if dir.dot(ear - from) <= 0.0:
 		return
-	var stop := fight.ground.trace(from, from + dir * 400.0) # the fields end before that
-	var reach := from.distance_to(stop["pos"]) if not stop.is_empty() else 400.0
+	var stop := fight.ground.trace(from, from + dir * REACH_M)
+	var reach := from.distance_to(stop["pos"]) if not stop.is_empty() else REACH_M
 	var id: String = who.gun()["id"]
 	var c := GunshotAcoustics.crack(id, from, dir, ear, reach)
 	var loud := 0.0
@@ -295,7 +296,7 @@ func _build_crack(arm_id: String, from: Vector3, dir: Vector3, c: Dictionary, st
 	var mine := maxf(0.2, ear.y - fight.ground.height(ear.x, ear.z))
 	var flat := Vector2(source.x - ear.x, source.z - ear.z).length()
 	var ground_late := (Vector2(flat, high + mine).length() - Vector2(flat, high - mine).length()) / GunshotAcoustics.C
-	var reach := from.distance_to(stop["pos"]) if not stop.is_empty() else 400.0
+	var reach := from.distance_to(stop["pos"]) if not stop.is_empty() else REACH_M
 	var backs: Array = []
 	for thing in _stands_around():
 		var there := GunshotAcoustics.crack(arm_id, from, dir, thing[0], reach)

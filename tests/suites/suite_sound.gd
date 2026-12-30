@@ -222,6 +222,11 @@ func _test_lab(t: SceneTree) -> void:
 	lab.range_scene.set_cover(true, true)
 	lab.range_scene.fire()
 	t.check(not lab.range_scene.sound._coming.is_empty(), "Lab: a shot on the range is heard")
+	lab.range_scene.sound._coming.clear()
+	lab.range_scene.away = 600.0
+	lab.range_scene.miss = 3.0
+	lab.range_scene.fire()
+	t.check(lab.range_scene.sound._coming.any(func(c: Dictionary) -> bool: return c["kind"] in ["crack", "whiz"]) and lab.range_scene.sound._coming.any(func(c: Dictionary) -> bool: return (c["kind"] as String).ends_with("_boom") and float(c["wait"]) > 1.6), "Lab: from 600 m the bullet is heard, and the bang much later")
 	CrackSynth.retune()
 	lab.queue_free()
 
