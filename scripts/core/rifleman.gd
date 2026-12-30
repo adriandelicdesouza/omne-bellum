@@ -66,6 +66,7 @@ var pain: float = 0.0
 var shock: float = 0.0
 var dead: bool = false
 var out: bool = false ## Unconscious.
+var unhurt: bool = false ## Nothing wounds him. Only the dev console sets it.
 var last_hit_by: int = -1
 
 # How the weapon sits against where he looks, in radians: x to the right, y up
@@ -486,7 +487,7 @@ func bleeding() -> float:
 
 ## `hard` is 1 for a rifle bullet at close range that stays in the body.
 func hurt(part: String, hard: float, by: int) -> void:
-	if dead:
+	if dead or unhurt:
 		return
 	if by >= 0:
 		last_hit_by = by

@@ -22,6 +22,7 @@ var driver: FighterDriver
 var views: Dictionary = {}
 var side: String = "west"
 var tally: Dictionary = {"shots": 0, "hits": 0, "felled": 0, "men": 1}
+var frozen: bool = false ## Nobody but the player moves. Only the dev console sets it.
 var _left_over: float = 0.0
 var _eye_before := Vector3.ZERO
 var _era_before: Dictionary = {}
@@ -63,6 +64,7 @@ void fragment() {
 """
 
 func _ready() -> void:
+	DevConsole.attach(self)
 	for old in ["SectorSim", "AIDirector", "AudioAcoustics"]: # they belong to the earlier game
 		get_node("/root/" + old).process_mode = Node.PROCESS_MODE_DISABLED
 	WarDirector.set_process(false) # the country waits: this fight is the same battle seen from nearer
@@ -155,7 +157,8 @@ func _process(delta: float) -> void:
 			_left_over -= Firefight.STEP
 			_eye_before = driver.man.eye()
 			driver.order(Firefight.STEP)
-			minds.step(Firefight.STEP)
+			if not frozen:
+				minds.step(Firefight.STEP)
 			fight.step(Firefight.STEP)
 			driver.after_step()
 	var man := driver.man
