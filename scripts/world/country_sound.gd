@@ -87,4 +87,4 @@ func _say(kind: String, at: Vector3, loud: float) -> void:
 	var far := _ear().distance_to(at)
 	var gain := loud * gain_at(far)
 	if gain > 0.01:
-		_play_world(kind, at, gain, 16000.0 / (1.0 + far * 0.02))
+		_play_world(kind, at, gain, 18000.0 / (1.0 + far * 0.010))
