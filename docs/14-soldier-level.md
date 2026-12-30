@@ -24,7 +24,7 @@ A man who falls does not end the fight: the player goes on as another man of the
 
 In a battle from the country the trenches, sandbags and pillboxes stand where they were built there, turned so that
 the attack comes from the south. A trench bends every nine metres. A man who ducks in it cannot be seen from the
-field, and men move along it where they can. One shelled below 35% of its strength is only a ditch.
+field, and men move along it where they can. Joined trenches are joined here too. One shelled below 35% of its strength is only a ditch.
 Pillboxes and garrisons are drawn as sandbags on three sides. Wire, mines and tank traps are not on the ground yet.
 
 ## The weapons' shapes

@@ -65,7 +65,7 @@ You run one side of a war over a whole country, seen from above and as close as 
 1. **Build your town.** A refinery turns what the land gives into materials, factories make rations, rifles, ammunition and kit, and a garage makes trucks, guns and tanks. Click the town to open its window.
 2. **Claim the land next to you.** Click a neighbouring hexagon to start a base there. Trucks bring the materials by themselves, to whoever has been short for longest.
 3. **Decide what each base keeps.** Soldiers eat rations, so the rations a base keeps decide how many can live there. They come by themselves when there are kits and rifles. The staff fills in whatever you leave alone.
-4. **Dig in where you want.** Trenches, wire, sandbags, tank traps, bunkers and gun positions go exactly where you point them.
+4. **Dig in where you want.** Trenches, wire, sandbags, tank traps, bunkers and gun positions go exactly where you point them. Digging takes no materials. Lead a trench up from the base, set it across the way the enemy comes and give it bends: fire along a straight one finds everybody in it, and shells can cut it.
 5. **Pick your technology.** Press `T` for 27 steps in five branches, paid for in materials at your home town.
 6. **Keep it standing.** Bases outside your home town use maintenance supplies, one an hour for each thing that stands there. Without them they start to fall apart after a day or so. Factories make the supplies and trucks bring them.
 7. **Make it stronger.** A base you have held for 14.5 hours can be raised to braced works, and after 60 hours to concrete. Gun casemates shell whoever attacks within 120 degrees of where they face.

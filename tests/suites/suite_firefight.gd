@@ -251,6 +251,21 @@ func _test_handover(t: SceneTree) -> void:
 	var lines := FightHandover.lines_of(war, to, from)
 	t.check(lines.size() == 1 and absf(lines[0]["a"].y - 24.0) < 0.01 and absf(lines[0]["b"].y - 24.0) < 0.01, "Handover: a trench dug 64 m out towards the enemy lies between him and the village")
 	t.check(absf(lines[0]["a"].distance_to(lines[0]["b"]) - 20.0) < 0.01, "Handover: and is as long as it was dug")
+	war.builder.structures[trench]["state"] = "upgrading"
+	t.check(FightHandover.lines_of(war, to, from).size() == 1, "Handover: a trench that is being improved is still there")
+	war.builder.structures[trench]["state"] = "ruined"
+	var net: Array[Array] = CountryTrenches.plan(way)
+	for piece in net:
+		var dug: Dictionary = war.builder.structures[war._place("trench", them, to, piece[0], 0.0, piece[1])]
+		dug["state"] = "built"
+		dug["hp"] = dug["max_hp"]
+	var ground := FightGround.new(5, "plains", 0.0, 0.0, FightHandover.lines_of(war, to, from))
+	t.check(net.size() > 6 and ground.trenches.size() >= net.size(), "Handover: a whole network comes along")
+	t.check(ground.trenches.all(func(leg: Array) -> bool:
+		return range(9).all(func(i: int) -> bool:
+			var p: Vector2 = (leg[0] as Vector2).lerp(leg[1], i / 8.0)
+			var beside: Vector2 = ((leg[1] - leg[0]) as Vector2).orthogonal().normalized() * 6.0
+			return ground.height(p.x, p.y) < maxf(ground.height(p.x + beside.x, p.y + beside.y), ground.height(p.x - beside.x, p.y - beside.y)) - 0.6)), "Handover: and a man can go all through it without coming up")
 	var men := war.men_in(from, us)
 	var ammo := war.items_in(from, "ammo_rifle")
 	FightHandover.conclude(war, to, {"winner": "", "fired": {"west": 100, "east": 0}, "lost": {"west": [setup["west"][0], setup["west"][1]], "east": ["guard:0"]}})

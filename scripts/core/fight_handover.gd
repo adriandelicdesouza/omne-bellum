@@ -10,7 +10,6 @@ const WORKS: Dictionary = {
 	"trench": "trench", "trench_connector": "trench", "sandbag_wall": "sandbags",
 	"rifle_pillbox": "nest", "mg_pillbox": "nest", "at_pillbox": "nest", "rifle_garrison": "nest", "mg_garrison": "nest"
 }
-const FALLEN_IN: float = 0.35 ## A trench shelled below this share of its strength no longer hides a man.
 const GUARD: String = "guard:" ## Townspeople under arms have no records of their own.
 
 ## Battles this side is in at a base: those that fall on it, or the one that goes out from it. Returns the
@@ -60,7 +59,7 @@ static func lines_of(war: CountryWar, to: Vector2i, from: Vector2i) -> Array:
 	var turn := Vector2(0.0, 1.0).angle() - way.angle()
 	var out: Array = []
 	for s in war.buildings(to, "", false):
-		if s["state"] != "built" or not WORKS.has(s["def_id"]):
+		if not s["state"] in ["built", "upgrading"] or not WORKS.has(s["def_id"]):
 			continue
 		var at := Vector2(s["pos"].x, s["pos"].z)
 		var ahead := Vector2(sin(s["yaw_rad"]), cos(s["yaw_rad"])) # the side it faces
@@ -72,7 +71,7 @@ static func lines_of(war: CountryWar, to: Vector2i, from: Vector2i) -> Array:
 				var half: float = (BaseCatalog.get_def(s["def_id"])["footprint_m"] as Vector2).y * 0.5
 				a = at - ahead * half
 				b = at + ahead * half
-		out.append({"kind": WORKS[s["def_id"]], "a": a.rotated(turn) + MIDDLE, "b": b.rotated(turn) + MIDDLE, "shelled": float(s["hp"]) < float(s["max_hp"]) * FALLEN_IN})
+		out.append({"kind": WORKS[s["def_id"]], "a": a.rotated(turn) + MIDDLE, "b": b.rotated(turn) + MIDDLE, "shelled": float(s["hp"]) < float(s["max_hp"]) * CountryTrenches.CUT})
 	return out
 
 static func _men_at(war: CountryWar, coord: Vector2i, faction: String) -> Array:
