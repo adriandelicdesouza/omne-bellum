@@ -24,8 +24,6 @@ const HITS_HEARD_M: float = 70.0
 const TURN_SHARE: float = 0.7 ## assumption: how much of the real difference between front and rear is played, since distance is shown shortened too.
 const CRACK_M: float = 3.0 ## The distance from the path at which a 5.56 mm crack is as loud as LOUD_CRACK.
 const LOUD_CRACK: float = 1.0 ## assumption: it should cut through everything but your own rifle
-const WHIZ_ALONE: float = 1.0 ## assumption: a near one without a crack, about as loud as the whiz under one
-const CRACK_UP_DB: float = 8.0 ## assumption: at 1 m a rifle's crack then peaks about as high as your own shot.
 const BOOM: float = 1.25 ## assumption: set by measurement against your own rifle
 const CRACKS_A_FRAME: int = 2 ## Building one takes a few milliseconds; past this the last one is heard again.
 const CRACK_LEAST: float = 0.05 ## Fainter ones are left out.
@@ -130,7 +128,7 @@ func _play_at(s: Dictionary) -> void:
 	var v := _play_world(s["kind"], s["at"], gain, float(s["hz"]) * (1.0 - 0.7 * minf(1.0, deafened)), s["pitch"], s.get("made"))
 	if s["kind"] == "crack" and v != null: # the same sound, only turned up
 		v.max_db = 12.0
-		v.volume_db += CRACK_UP_DB
+		v.volume_db += float(CrackSynth.tune["crack_up_db"])
 	if int(s.get("echo_of", -1)) >= 0 and v != null:
 		_new_echo(s["echo_of"], v)
 
@@ -267,14 +265,14 @@ func _crack(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 	if not c.is_empty():
 		# assumption: half of the real fall-off in decibels, as with the blast
 		loud = minf(1.4, LOUD_CRACK * sqrt(float(c["pascal"]) / _usual_crack()))
-		loud *= float(CrackSynth.TYPES[CrackSynth.type_of(who.arm()["kind"])]["level"])
+		loud *= float(CrackSynth.types[CrackSynth.type_of(who.arm()["kind"])]["level"])
 	if loud <= CRACK_LEAST:
 		_whiz(id, from, dir, reach)
 		return
 	if _built_in != Engine.get_process_frames():
 		_built_in = Engine.get_process_frames()
 		_built = 0
-	var parts := int(c["miss"] < CrackSynth.SNAP_M) + int(c["miss"] < CrackSynth.WHIZ_M)
+	var parts := int(c["miss"] < CrackSynth.tune["snap_m"]) + int(c["miss"] < CrackSynth.tune["whiz_m"])
 	if _built < CRACKS_A_FRAME or not _last_crack.has(parts):
 		_built += 1
 		_last_crack[parts] = _build_crack(id, from, dir, c, stop)
@@ -283,11 +281,11 @@ func _crack(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 ## A near bullet that does not crack still whizzes.
 func _whiz(id: String, from: Vector3, dir: Vector3, reach: float) -> void:
 	var by := GunshotAcoustics.pass_by(id, from, dir, ear, reach)
-	if by.is_empty() or by["miss"] >= CrackSynth.WHIZ_M:
+	if by.is_empty() or by["miss"] >= CrackSynth.tune["whiz_m"]:
 		return
 	var made := CrackSynth.whiz(by["miss"], by["mach"], float(SmallArms.cartridge(id)["bore_mm"]), _rng)
 	var late: float = float(by["time"]) + float(by["miss"]) / GunshotAcoustics.C
-	send("whiz", by["source"], WHIZ_ALONE / (1.0 + 0.25 * float(by["miss"])), 1.0, late, -1, made)
+	send("whiz", by["source"], float(CrackSynth.tune["whiz_alone"]) / (1.0 + 0.25 * float(by["miss"])), 1.0, late, -1, made)
 
 ## The crack of this bullet where the listener stands: the wave, the ground's answer to it, and what the
 ## trees and walls about send back, each by the way the shock really takes to it and on to the ear.

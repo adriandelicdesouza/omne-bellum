@@ -160,8 +160,26 @@ func _test_levels(t: SceneTree) -> void:
 			smooth = smooth and absf(FightSound.band_db("rifle", m * 0.2, float(m))[i] - FightSound.band_db("rifle", (m + 5) * 0.2, m + 5.0)[i]) < 1.0
 	t.check(smooth, "Sound: nothing switches over at any distance or angle")
 
+## The sound lab plays what the game would, and what it exports comes back as it was.
+func _test_lab(t: SceneTree) -> void:
+	var lab: Control = load("res://scripts/ui/sound_lab.gd").new()
+	t.root.add_child(lab)
+	t.check(lab.sound()["parts"] == ["snap", "crack", "whiz"], "Lab: a near rifle round snaps, cracks and whizzes")
+	lab.shot["mach"] = 0.9
+	t.check(lab.sound()["parts"] == ["whiz"], "Lab: a slow one only whizzes")
+	lab.set_value("wake_hz", 8000.0)
+	lab.set_value("tail", 0.1)
+	var out: String = lab.export_text()
+	lab.reset()
+	t.check(CrackSynth.tune == CrackSynth.DEFAULTS and CrackSynth.types == CrackSynth.TYPES, "Lab: reset is what the game ships")
+	t.check(lab.import_text(out) and CrackSynth.tune["wake_hz"] == 8000.0 and CrackSynth.types["rifle"]["tail"] == 0.1 and not lab.import_text("nonsense"), "Lab: an export loads back")
+	lab.reset()
+	CrackSynth.retune()
+	lab.queue_free()
+
 ## The crack as built: the wave, the ground's answer when the geometry says, and returns from what is near.
 func _test_crack(t: SceneTree) -> void:
+	_test_lab(t)
 	var dice := RandomNumberGenerator.new()
 	var made := func(miss: float, mach: float) -> PackedFloat32Array:
 		dice.seed = 5
@@ -241,7 +259,7 @@ func _test_fight(t: SceneTree) -> void:
 	t.check(float(sound._coming[0]["pitch"]) == 1.0, "Sound: a crack is not pitched either")
 	var near: Dictionary = sound._coming[0]
 	sound._play_at(near)
-	var up: float = linear_to_db(clampf(float(near["gain"]), 0.003, 1.4)) + sound.CRACK_UP_DB
+	var up: float = linear_to_db(clampf(float(near["gain"]), 0.003, 1.4)) + float(CrackSynth.tune["crack_up_db"])
 	t.check(sound._voices.any(func(v: AudioStreamPlayer3D) -> bool: return v.stream == near["made"] and absf(v.volume_db - up) < 0.1 and v.max_db > up - 0.1), "Sound: a near crack is played turned up")
 	sound._coming.clear()
 	sound._on_shot(other, there, past)

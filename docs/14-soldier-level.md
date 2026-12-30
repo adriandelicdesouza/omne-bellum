@@ -158,7 +158,7 @@ Godot dulls every quiet 3D sound by itself, so `SoundBank.OPEN_HZ` switches that
 python tools/sounds/build.py SOURCES /tmp/w
 godot --headless --path . --script res://tools/sounds/pack.gd -- /tmp/w
 ```
-A near crack is played turned up 8 dB (`CRACK_UP_DB`). The bullet decides the rest, with no chance in it: within 3 m a supersonic one adds a snap to its crack, within 8 m a whiz (a whine from 7 mm up), and a bullet slower than sound is a whiz with no crack. A whiz takes its pitch from the Doppler shift along the path (`CrackSynth.doppler`), so speed, miss distance and caliber set it.
+A near crack is played turned up 8 dB (`CrackSynth.DEFAULTS`). The bullet decides the rest, with no chance in it: within 3 m a supersonic one adds a snap to its crack, within 8 m a whiz (a whine from 7 mm up), and a bullet slower than sound is a whiz with no crack. A whiz takes its pitch from the Doppler shift along the path (`CrackSynth.doppler`), so speed, miss distance and caliber set it. `tools/build_lab.sh` builds a sound lab, a program of its own, where these settings can be turned by ear and exported as JSON.
 
 ## Not there yet
 

@@ -33,17 +33,21 @@ static var _noise := PackedFloat32Array()
 ## What the bullet itself decides, with no chance in it. A crack comes from GunshotAcoustics alone; on top of
 ## it, or by itself for a bullet slower than sound: a snap within SNAP_M of a supersonic one, a whiz within
 ## WHIZ_M of any, and from HEAVY_MM of bore the whiz whines. assumption: all three.
-const SNAP_M: float = 3.0
-const WHIZ_M: float = 8.0
-const HEAVY_MM: float = 7.0
-const SNAP: float = 1.0 ## Peak as a share of the crack's own.
 ## A whiz is the bullet's wake heard as it goes away, its pitch from the Doppler shift along its real path.
 ## assumption: the note of a 5.56 mm round at Mach 2.7, and that the path is heard STRETCH times as far off as
 ## it is, since at true scale a near pass is over in a few thousandths of a second.
-const WAKE_HZ: float = 6600.0
-const STRETCH: float = 14.0
-const WHIZ: Dictionary = {"note": 1.0, "peak": 0.40, "q": 3.0, "tone": 0.0, "late": 0.004, "long": 1.0}
-const WHINE: Dictionary = {"note": 0.65, "peak": 0.36, "q": 7.0, "tone": 0.55, "late": 0.020, "long": 1.8}
+## Everything that can be turned in the sound lab (scripts/ui/sound_lab.gd), with what the game ships. `_m` is metres,
+## `_ms` milliseconds, `_db` decibels, `peak` a share of the crack's own, `tone` how much of it is whistle.
+const DEFAULTS: Dictionary = {
+	"crack_up_db": 8.0, ## At 1 m a rifle's crack then peaks about as high as your own shot.
+	"whiz_alone": 1.0, ## A near one without a crack, about as loud as the whiz under one.
+	"snap_m": 3.0, "snap_peak": 1.0, "snap_ms": 1.1,
+	"whiz_m": 8.0, "heavy_mm": 7.0, "wake_hz": 6600.0, "stretch": 14.0, "flutter_hz": 55.0,
+	"whiz_note": 1.0, "whiz_peak": 0.40, "whiz_q": 3.0, "whiz_tone": 0.0, "whiz_late_ms": 4.0, "whiz_long": 1.0,
+	"whine_note": 0.65, "whine_peak": 0.36, "whine_q": 7.0, "whine_tone": 0.55, "whine_late_ms": 20.0, "whine_long": 1.8,
+}
+static var tune: Dictionary = DEFAULTS.duplicate()
+static var types: Dictionary = TYPES.duplicate(true)
 const TAKES: int = 4 ## Of the snap, made once; of each kind of pass, made as they are first heard.
 static var _snaps: Array = []
 static var _passes: Dictionary = {}
@@ -52,7 +56,7 @@ static var _passes: Dictionary = {}
 ## reflection off the ground arrives, `backs` are [seconds late, strength against the wave, miss] per object.
 static func make(miss: float, length: float, ground_late: float, backs: Array, rng: RandomNumberGenerator, type: String = "rifle", mach: float = 0.0,
 		bore: float = 5.56) -> AudioStreamWAV:
-	var t: Dictionary = TYPES[type]
+	var t: Dictionary = types[type]
 	var x := PackedFloat32Array()
 	x.resize(int(SECONDS * RATE))
 	var long := length * rng.randf_range(0.9, 1.12) # assumption: turbulent air never carries two alike
@@ -70,15 +74,20 @@ static func make(miss: float, length: float, ground_late: float, backs: Array, r
 	_wash(x, rng, t)
 	warm()
 	var add: Array = []
-	if mach > 1.0 and miss < SNAP_M:
+	if mach > 1.0 and miss < tune["snap_m"]:
 		add.append(_snaps[rng.randi_range(0, TAKES - 1)])
-	if mach > 1.0 and miss < WHIZ_M:
+	if mach > 1.0 and miss < tune["whiz_m"]:
 		add.append(_pass(miss, mach, bore, rng))
 	return _wav(x, add)
 
 ## The pass with no crack: a bullet slower than sound, or heard from outside its cone.
 static func whiz(miss: float, mach: float, bore: float, rng: RandomNumberGenerator) -> AudioStreamWAV:
 	return _wav(_pass(miss, mach, bore, rng).duplicate())
+
+## Drops what was made ahead, after `tune` was changed.
+static func retune() -> void:
+	_snaps.clear()
+	_passes.clear()
 
 ## Makes the snaps ahead of the first shot.
 static func warm() -> void:
@@ -101,7 +110,7 @@ static func _pass(miss: float, mach: float, bore: float, rng: RandomNumberGenera
 		_passes[key] = []
 	var takes: Array = _passes[key]
 	if takes.size() < TAKES:
-		takes.append(_whiz(rng, WHINE if bore >= HEAVY_MM else WHIZ, pow(2.0, near / 2.0), fast / 10.0, bore))
+		takes.append(_whiz(rng, "whine_" if bore >= float(tune["heavy_mm"]) else "whiz_", pow(2.0, near / 2.0), fast / 10.0, bore))
 		return takes.back()
 	return takes[rng.randi_range(0, TAKES - 1)]
 
@@ -122,19 +131,19 @@ static func _snap(rng: RandomNumberGenerator) -> PackedFloat32Array:
 	var was := rng.randf_range(-1.0, 1.0)
 	for i in range(out.size()):
 		var now := rng.randf_range(-1.0, 1.0)
-		out[i] = (now - was) * exp(-i / (0.0011 * RATE))
+		out[i] = (now - was) * exp(-i / (float(tune["snap_ms"]) * 0.001 * RATE))
 		if i < edge:
 			out[i] += lerpf(2.0, -2.0, i / float(edge - 1))
 		was = now
-	return _to_peak(out, SNAP)
+	return _to_peak(out, float(tune["snap_peak"]))
 
 ## Noise through a narrow band that follows the pass down; `tone` mixes in a fluttering whistle. A wider round
 ## sounds lower, assumption: by the square root of the width, so that big ones stay well above a rumble.
-static func _whiz(rng: RandomNumberGenerator, how: Dictionary, miss: float, mach: float, bore: float) -> PackedFloat32Array:
-	var sec: float = clampf(0.18 + 0.02 * miss, 0.2, 0.45) * float(how["long"])
-	var tone: float = how["tone"]
-	var hz: float = WAKE_HZ * float(how["note"]) * sqrt(5.56 / bore) * mach / 2.7
-	var spin := 55.0 * mach / 2.7 # the flutter, assumption
+static func _whiz(rng: RandomNumberGenerator, how: String, miss: float, mach: float, bore: float) -> PackedFloat32Array:
+	var sec: float = clampf(0.18 + 0.02 * miss, 0.2, 0.45) * float(tune[how + "long"])
+	var tone: float = tune[how + "tone"]
+	var hz: float = float(tune["wake_hz"]) * float(tune[how + "note"]) * sqrt(5.56 / bore) * mach / 2.7
+	var spin := float(tune["flutter_hz"]) * mach / 2.7 # the flutter, assumption
 	var lead: float = 0.0 if mach > 1.0 else sec * 0.4 # a slow one is heard coming
 	var body := PackedFloat32Array()
 	var freq := PackedFloat32Array()
@@ -144,17 +153,17 @@ static func _whiz(rng: RandomNumberGenerator, how: Dictionary, miss: float, mach
 	var band := 0.0
 	for i in range(body.size()):
 		if i % 32 == 0:
-			freq[i] = clampf(doppler(i / RATE - lead, miss * STRETCH, mach, hz), 250.0, RATE / 7.0)
+			freq[i] = clampf(doppler(i / RATE - lead, miss * float(tune["stretch"]), mach, hz), 250.0, RATE / 7.0)
 		else:
 			freq[i] = freq[i - 1]
 		var f := 2.0 * sin(PI * freq[i] / RATE)
 		low += f * band
-		var high := rng.randf_range(-1.0, 1.0) - low - band / float(how["q"])
+		var high := rng.randf_range(-1.0, 1.0) - low - band / float(tune[how + "q"])
 		band += f * high
 		body[i] = band
 	body = _to_peak(body, 1.0)
 	var phase := 0.0
-	var late := int(float(how["late"]) * RATE)
+	var late := int(float(tune[how + "late_ms"]) * 0.001 * RATE)
 	var out := PackedFloat32Array()
 	out.resize(late + body.size())
 	for i in range(body.size()):
@@ -163,7 +172,7 @@ static func _whiz(rng: RandomNumberGenerator, how: Dictionary, miss: float, mach
 		var whistle := sin(phase + 0.6 * sin(TAU * spin * time)) * (0.7 + 0.3 * sin(TAU * spin * 0.57 * time))
 		var env := minf(1.0, time / 0.012) * exp(-absf(time - lead) / (sec * 0.3)) * minf(1.0, (sec - time) / 0.02)
 		out[late + i] = lerpf(body[i], whistle, tone) * env
-	return _to_peak(out, float(how["peak"]))
+	return _to_peak(out, float(tune[how + "peak"]))
 
 static func _to_peak(x: PackedFloat32Array, peak: float) -> PackedFloat32Array:
 	var top := 0.0001
