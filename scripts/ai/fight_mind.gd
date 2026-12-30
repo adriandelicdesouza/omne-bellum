@@ -16,6 +16,7 @@ const ERROR_LEAST: float = 0.0034 ## and how good a frightened man's aim gets.
 const SETTLE_SEC: float = 1.3
 const GUESS_M: float = 1.1 ## assumption: how far beside a man he aims who can hardly make him out,
 const GUESS_SEC: float = 1.4 ## and how long he sticks to that before he looks again.
+const SEARCH_SEC: float = 12.0 ## assumption: how long a man waits in a village that is not quite taken
 const RANGE_OFF: float = 0.12 ## assumption: a trained man's guess of a distance is mostly within an eighth
 
 class Mind:
@@ -409,6 +410,11 @@ func _where_to(mind: Mind, contact: bool) -> Vector3:
 		return mind.post
 	var place := fight.ground.middle
 	if m.pos.distance_to(place) < 18.0:
+		if mind.arrived > SEARCH_SEC and fight.held < 1.0 and m.id % 2 == 0:
+			# The place is not theirs yet, so somebody is still in it: go and look
+			mind.post = _hide_near(mind, place + Vector3.FORWARD.rotated(Vector3.UP, _rng.randf() * TAU) * 24.0, 12.0)
+			mind.arrived = 0.0
+			return mind.post
 		return mind.post if mind.post != Vector3.INF and mind.post.distance_to(place) < 26.0 else _settle(mind, place)
 	# On towards the place from cover to cover
 	if mind.post == Vector3.INF or m.pos.distance_to(mind.post) < 1.6 and mind.arrived > (3.0 if contact else 0.4):
