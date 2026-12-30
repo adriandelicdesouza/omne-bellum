@@ -14,7 +14,7 @@ var view: ContinentView
 
 var _squares: Dictionary = {} # square -> MultiMeshInstance3D, or null where nothing grows
 var _busy: Dictionary = {} # square -> [task, result holder]
-var _tuft: ArrayMesh
+static var _tuft: ArrayMesh
 
 
 func follow(focus: Vector3, zoom: float) -> void:
@@ -83,7 +83,7 @@ func _grow(at: Vector2i, stands: Array[Vector2]) -> PackedFloat32Array:
 	for _i in range(int(THICK * SQUARE * SQUARE)):
 		var p := Vector2(at) * SQUARE + Vector2(rng.randf(), rng.randf()) * SQUARE
 		var y: float = view.ground(p.x, p.y)
-		if y < 0.7 or y > 9.0 or view.worn_at(p) > 0.22 or stands.any(func(o: Vector2) -> bool: return o.distance_squared_to(p) < 9.0):
+		if y < 0.7 or y > 9.0 or view.worn_at(p) > 0.22 or view.rivers.beside(p.x, p.y) < 0.6 or stands.any(func(o: Vector2) -> bool: return o.distance_squared_to(p) < 9.0):
 			continue
 		var land: Color = view._tint_at(p.x, p.y)
 		var tall: float = 0.11
@@ -110,7 +110,7 @@ func _show(buffer: PackedFloat32Array) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = _blades()
+	mm.mesh = blades()
 	mm.instance_count = buffer.size() / 16
 	mm.buffer = buffer
 	var node := MultiMeshInstance3D.new()
@@ -121,7 +121,7 @@ func _show(buffer: PackedFloat32Array) -> MultiMeshInstance3D:
 
 
 ## Seven blades, one unit tall.
-func _blades() -> ArrayMesh:
+static func blades() -> ArrayMesh:
 	if _tuft != null:
 		return _tuft
 	var st := SurfaceTool.new()
