@@ -9,6 +9,9 @@ const FOLDER: String = "res://assets/sounds/"
 const MIX_RATE: float = 44100.0
 ## Cutoffs of the muffled buses. Above the first one a sound is played as recorded.
 const AIR_HZ: Array[float] = [9000.0, 4500.0, 2200.0, 1100.0, 550.0]
+## The engine dulls whatever it plays quietly, by up to 24 dB above 5 kHz, as if quiet always meant far away.
+## From this cutoff on it leaves the sound alone: air_bus does that job, by the real distance.
+const OPEN_HZ: float = 20500.0
 const WORLD_VOICES: int = 64
 const HAND_VOICES: int = 20
 const RECORDED: Array[String] = ["rifle", "mg_burst", "crack", "crack_burst", "105mm_muzzle", "105mm_impact", "81mm_impact", "grenade_impact", "launcher", "distant_artillery", "distant_battle",
@@ -32,6 +35,7 @@ func _ready() -> void:
 		var v := AudioStreamPlayer3D.new()
 		v.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
 		v.panning_strength = 0.8
+		v.attenuation_filter_cutoff_hz = OPEN_HZ
 		v.max_db = 3.0
 		add_child(v)
 		_voices.append(v)
