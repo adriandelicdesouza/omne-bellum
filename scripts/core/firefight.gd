@@ -340,6 +340,6 @@ func finish(winner: String) -> void:
 	result = {"winner": winner, "attackers": attackers, "seconds": time, "fired": fired.duplicate(), "started": started.duplicate(), "lost": {"west": [], "east": []}}
 	for m in men:
 		# A man who has fainted lives if his side has the ground and he is not bleeding away
-		if m.dead or (m.out and (m.side != winner or m.bleeding() > 0.008)):
+		if m.dead or (m.out and ((m.side != winner and not winner.is_empty()) or m.bleeding() > 0.008)):
 			result["lost"][m.side].append(m.soldier_id)
 	ended.emit(result)

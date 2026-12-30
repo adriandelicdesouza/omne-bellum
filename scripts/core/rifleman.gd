@@ -553,4 +553,5 @@ func rounds_left() -> int:
 func magazine_words() -> String:
 	var full := float(gun()["mag"]) / float(arm()["magazine"])
 	var words: String = "full" if full > 0.95 else ("nearly full" if full > 0.7 else ("about half" if full > 0.35 else ("nearly empty" if full > 0.0 else "empty")))
-	return "Magazine %s. %d more." % [words, (gun()["pouches"] as Array).size()]
+	var spare: int = (gun()["pouches"] as Array).size()
+	return "Magazine %s. %s" % [words, "No others left." if spare == 0 else ("One more." if spare == 1 else "%d more." % spare)]

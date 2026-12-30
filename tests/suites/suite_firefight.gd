@@ -1,0 +1,251 @@
+class_name SuiteFirefight
+extends RefCounted
+## The soldier's level: bullets, cover, one man's body and weapon, the men around him, and the way back
+## into the country war.
+
+func run(t: SceneTree) -> void:
+	_test_bullets(t)
+	_test_ground(t)
+	_test_magazines(t)
+	_test_aim(t)
+	_test_wounds(t)
+	_test_eyes(t)
+	_test_fight_ends(t)
+	_test_handover(t)
+	_test_screen(t)
+
+
+func _men(n: int, tag: String) -> Array:
+	return range(n).map(func(i: int) -> String: return "%s%d" % [tag, i])
+
+
+## A fight on level ground with nothing on it, so that numbers can be worked out by hand.
+func _bare(west: int = 1, east: int = 1) -> Firefight:
+	var f := Firefight.new({"seed": 1, "terrain": "plains", "works": 0.0, "attackers": "west", "west": _men(west, "w"), "east": _men(east, "e")})
+	var g := f.ground
+	g.heights.fill(0.0)
+	g.middle.y = 0.0
+	for list in [g.boxes, g.trees, g.houses, g.trenches, g.posts, g.cover]:
+		list.clear()
+	g._near.clear()
+	g._nav.fill_solid_region(g._nav.region, false)
+	for m in f.men:
+		m.pos.y = 0.0
+	return f
+
+
+func _test_bullets(t: SceneTree) -> void:
+	# In 0.1 s a bullet falls 9.81 * 0.1^2 / 2 = 0.049 m; the drag along its path hardly changes that
+	var next := SmallArms.fly(Vector3.ZERO, Vector3(0, 0, -948), 0.151, 0.1)
+	t.check(absf(next[0].y + 0.049) < 0.003, "Bullets: they fall as far as gravity says in a tenth of a second (%.4f m)" % next[0].y)
+	t.check(next[1].length() < 948.0 and next[1].length() > 800.0, "Bullets: the air slows them")
+	var far := SmallArms.at_range("rifle_west", 300.0)
+	t.check(absf(float(far["speed"]) - 646.0) < 25.0, "Bullets: 5.56 mm has about 650 m/s left at 300 m (%.0f)" % far["speed"])
+	var up := SmallArms.zero_angle("rifle_west", 300.0)
+	t.check(absf(tan(up) * 300.0 - float(far["drop"]) - SmallArms.SIGHT_OVER_BORE_M) < 0.06, "Bullets: sights set to 300 m make up for the drop there")
+	# Table 7-3 of FM 3-06.11: 7.62 mm ball stops in 13 to 18 inches (0.33 to 0.46 m) of pine
+	t.check(SmallArms.after("marksman_west", 795.0, "wood", 0.30) > 60.0, "Bullets: 7.62 mm goes through 30 cm of pine")
+	t.check(SmallArms.after("marksman_west", 795.0, "wood", 0.55) <= 60.0, "Bullets: and is stopped by 55 cm of it")
+	t.check(SmallArms.after("rifle_east", 880.0, "stone", 0.38) <= 60.0, "Bullets: a house wall stops a rifle bullet")
+
+
+func _test_ground(t: SceneTree) -> void:
+	var a := FightGround.new(77, "hills", 0.6, 0.0)
+	var b := FightGround.new(77, "hills", 0.6, 0.0)
+	t.check(a.heights == b.heights and a.boxes.size() == b.boxes.size() and a.houses.size() > 0, "Ground: the same place looks the same every time")
+	t.check(a.trenches.size() > FightGround.new(77, "hills", 0.0, 0.0).trenches.size(), "Ground: a place that is dug in has trenches")
+	var g := _bare().ground
+	g.add_box(Vector3(0, 0, -10), Vector3(4.0, 2.0, 0.4), 0.0, "stone", "wall")
+	var meets := g.trace(Vector3(0, 1, 0), Vector3(0, 1, -20))
+	t.check(absf(meets["pos"].z + 9.8) < 0.001 and absf(float(meets["thick"]) - 0.4) < 0.001, "Ground: a shot meets the near face of a wall 40 cm thick")
+	t.check(g.trace(Vector3(0, 2.2, 0), Vector3(0, 2.2, -20)).is_empty(), "Ground: and passes over it")
+	t.check(g.sight(Vector3(0, 1, 0), Vector3(0, 1, -20)) == 0.0 and g.sight(Vector3(5, 1, 0), Vector3(5, 1, -20)) == 1.0, "Ground: nobody sees through it, everybody sees past it")
+	t.check(g.push_out(Vector3(0, 0, -9.7), 1.7).z >= -9.8 + FightGround.BODY_R - 0.001, "Ground: nobody walks into it")
+	g.add_smoke(Vector3(5, 0, -10), 7.0, 50.0)
+	for i in range(300):
+		g.step(1.0 / 60.0)
+	t.check(g.sight(Vector3(5, 1, 0), Vector3(5, 1, -20)) == 0.0, "Ground: smoke hides what is behind it")
+
+
+func _run(m: Rifleman, g: FightGround, seconds: float) -> void:
+	for i in range(roundi(seconds * 60.0)):
+		m.step(1.0 / 60.0, g)
+
+
+func _test_magazines(t: SceneTree) -> void:
+	var g := _bare().ground
+	var m := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+	t.check(m.rounds_left() == 30, "Rifle: it starts with 30 rounds, one of them in the chamber")
+	m.want_aim = true
+	_run(m, g, 1.0)
+	for i in range(10):
+		m.trigger = true
+		_run(m, g, 0.1)
+		m.trigger = false
+		_run(m, g, 0.1)
+	t.check(m.rounds_left() == 20, "Rifle: ten pulls on single shots fire ten rounds (%d left)" % m.rounds_left())
+	m.change_mode()
+	m.trigger = true
+	_run(m, g, 1.0)
+	m.trigger = false
+	_run(m, g, 0.1)
+	t.check(m.rounds_left() == 17, "Rifle: one long pull on bursts fires three (%d left)" % m.rounds_left())
+	m.reload()
+	t.check(m.busy(), "Rifle: a reload takes time")
+	_run(m, g, 3.0)
+	t.check(m.rounds_left() == 31, "Rifle: a fresh magazine goes under the round in the chamber, 30 and 1 (%d)" % m.rounds_left())
+	t.check((m.gun()["pouches"] as Array).has(16) and (m.gun()["pouches"] as Array).size() == 6, "Rifle: the part-used magazine with 16 rounds goes back in the pouch")
+	var words := m.magazine_words()
+	t.check(words == "Magazine full. 6 more.", "Rifle: a soldier feels how full a magazine is, he does not count its rounds (D16)")
+
+
+func _test_aim(t: SceneTree) -> void:
+	var g := _bare().ground
+	var standing := Rifleman.new(1, "west", "machine_gunner", Vector3.ZERO)
+	standing.want_aim = true
+	var lying := Rifleman.new(1, "west", "machine_gunner", Vector3.ZERO)
+	lying.want_aim = true
+	lying.want_stance = Rifleman.LYING
+	_run(standing, g, 2.0)
+	_run(lying, g, 2.0)
+	t.check(lying.rest_weapon(g), "Aim: a machine gun can stand on its bipod when he lies down")
+	t.check(lying.unsteadiness() * Rifleman.SWAY_MRAD[0] < standing.unsteadiness() * Rifleman.SWAY_MRAD[2] * 0.2, "Aim: that is more than five times as steady as standing")
+	for m in [standing, lying]:
+		m.trigger = true
+		_run(m, g, 0.5)
+	t.check(standing.climb.y > lying.climb.y * 2.0, "Aim: and it climbs much less in a burst")
+	standing.trigger = false
+	var before := standing.unsteadiness()
+	standing.suppression = 1.0
+	t.check(standing.unsteadiness() > before, "Aim: a man under fire holds it worse")
+
+
+func _test_wounds(t: SceneTree) -> void:
+	var g := _bare().ground
+	var m := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+	m.wounds.append({"part": "leg", "bleed": 0.01, "dressed": false, "tied": false})
+	_run(m, g, 10.0)
+	t.check(absf(m.blood - 0.90) < 0.002, "Wounds: ten seconds at 1 in 100 a second costs a tenth of his blood (%.3f)" % m.blood)
+	m.care("tourniquet")
+	_run(m, g, 3.2)
+	t.check(m.bleeding() < 0.001 and int(m.stores["tourniquet"]) == 0, "Wounds: a tourniquet all but stops it, and is used up")
+	m.care("bandage")
+	t.check(not m.busy(), "Wounds: what is tied off needs no bandage before the tourniquet comes off")
+	var gone := Rifleman.new(2, "west", "rifleman", Vector3.ZERO)
+	gone.wounds.append({"part": "torso", "bleed": 0.02, "dressed": false, "tied": false})
+	_run(gone, g, 20.0) # 1 - 20 * 0.02 = 0.60, under the 0.62 at which he faints
+	t.check(gone.out and not gone.dead, "Wounds: a man who loses that much passes out")
+	_run(gone, g, 10.0) # 0.40, under 0.45
+	t.check(gone.dead, "Wounds: and dies if nobody comes")
+
+
+func _test_eyes(t: SceneTree) -> void:
+	var f := _bare(1, 1)
+	var minds := FightMind.new(f, 1)
+	var him := f.men[0]
+	var foe := f.men[1]
+	him.pos = Vector3(0, 0, 0)
+	foe.pos = Vector3(0, 0, -60)
+	f.ground.add_box(Vector3(0, 0, -30), Vector3(10.0, 3.0, 0.5), 0.0, "stone", "wall")
+	him.yaw = 0.0
+	for i in range(300):
+		foe.go = Vector2.ZERO
+		minds._look(minds.mind_of(him), 1.0 / 60.0)
+	t.check(minds.mind_of(him).target == null and minds._believed(minds.mind_of(him)) == Vector3.INF, "Eyes: nobody knows of a man behind a wall (D12)")
+	f.ground.boxes.clear()
+	f.ground._near.clear()
+	var took := 0
+	while minds.mind_of(him).target == null and took < 600:
+		minds._look(minds.mind_of(him), 1.0 / 60.0)
+		took += 1
+	t.check(took > 5 and took < 120, "Eyes: in the open he is noticed after a moment, not at once (%.2f s)" % (took / 60.0))
+	him.yaw = PI
+	minds.mind_of(him).aware.clear()
+	for i in range(60):
+		minds._look(minds.mind_of(him), 1.0 / 60.0)
+	t.check(minds.mind_of(him).target == null, "Eyes: nobody sees behind his own back")
+	t.check(minds.describe(him).contains("Goal: ") and minds.describe(him).contains("Blocked: "), "Eyes: what he is about can be read in the inspector (D19)")
+
+
+func _test_fight_ends(t: SceneTree) -> void:
+	var f := Firefight.new({"seed": 9, "terrain": "plains", "works": 0.3, "attackers": "west", "west": _men(12, "w"), "east": _men(4, "e")})
+	var minds := FightMind.new(f, 9)
+	while f.result.is_empty() and f.time < 900.0:
+		minds.step(Firefight.STEP)
+		f.step(Firefight.STEP)
+	t.check(not f.result.is_empty(), "Fight: twelve against four comes to an end by itself (%d s)" % int(f.time))
+	var lost: Dictionary = f.result.get("lost", {"west": [], "east": []})
+	t.check((lost["west"] as Array).size() + (lost["east"] as Array).size() > 0, "Fight: and costs men")
+	var all := _men(12, "w") + _men(4, "e")
+	t.check((lost["west"] + lost["east"]).all(func(id: String) -> bool: return all.has(id)), "Fight: everybody lost is somebody who was there")
+
+
+func _test_handover(t: SceneTree) -> void:
+	var director: Node = t.root.get_node("WarDirector")
+	director.set_process(false)
+	var helper := SuiteCountryWar.new()
+	helper._wd = director
+	var war: CountryWar = helper._start()
+	var us: String = war.world.west_faction
+	var them: String = war.world.east_faction
+	var from: Vector2i = war.home_of(us)
+	var to: Vector2i = helper._free_next_to(war, us)
+	helper._hand_over(war, from, us, 20)
+	helper._hand_over(war, to, them, 8)
+	war.town(to)["guard"] = 2.0
+	t.check(FightHandover.setup_for(war, to, us).is_empty() and FightHandover.place_of(war, from, us) == null, "Handover: without a battle there is no fight to join")
+	war.attack(us, from, to)
+	t.check(FightHandover.place_of(war, from, us) == to and FightHandover.place_of(war, to, them) == to, "Handover: a battle can be joined from either end")
+	var setup := FightHandover.setup_for(war, to, us)
+	t.check((setup["west"] as Array).size() == war.men_in(from, us) and (setup["east"] as Array).size() == war.men_in(to, them) + 2, "Handover: every man at both bases is in it, townspeople too")
+	t.check(setup["seed"] == FightHandover.setup_for(war, to, them)["seed"], "Handover: both sides fight over the same ground")
+	var men := war.men_in(from, us)
+	var ammo := war.items_in(from, "ammo_rifle")
+	FightHandover.conclude(war, to, {"winner": "", "fired": {"west": 100, "east": 0}, "lost": {"west": [setup["west"][0], setup["west"][1]], "east": ["guard:0"]}})
+	t.check(war.men_in(from, us) == men - 2 and float(war.town(to)["guard"]) == 1.0, "Handover: who falls there is gone from the country")
+	t.check(war.items_in(from, "ammo_rifle") == ammo - 100, "Handover: what was fired comes out of the stores")
+	t.check(not war.battles.is_empty(), "Handover: a battle the player leaves goes on without him")
+	var fled := war.men_in(to, them)
+	FightHandover.conclude(war, to, {"winner": "west", "fired": {"west": 0, "east": 0}, "lost": {"west": [], "east": []}})
+	t.check(war.town(to)["faction"] == us and war.battles.is_empty() and war.men_in(to, them) == 0, "Handover: a town won there is won in the country (%d got away or were taken)" % fled)
+	director.campaign_active = false
+	director.country = null
+	director.set_process(true)
+
+
+func _test_screen(t: SceneTree) -> void:
+	var gs: Node = t.root.get_node("GameState")
+	var clock: float = gs.sim_seconds
+	var modes: Dictionary = {}
+	for name_of in ["SectorSim", "AIDirector", "AudioAcoustics"]:
+		modes[name_of] = t.root.get_node(name_of).process_mode
+	var menu: MainMenu = load("res://scenes/menu.tscn").instantiate()
+	t.root.add_child(menu)
+	menu.show_page("soldier")
+	t.check(menu._page.find_children("*", "Button", true, false).size() <= 9, "Soldier: the page before the fight is short")
+	menu.free()
+	FightScreen.next = FightScreen.invent({"seed": 12, "side": "east", "attacking": false, "kit": "medic"})
+	var screen: FightScreen = load(FightScreen.SCENE).instantiate()
+	t.root.add_child(screen)
+	t.check(screen.driver.man != null and screen.driver.man.side == "east" and screen.driver.man.kit == "medic", "Soldier: you are one of the men you asked for")
+	t.check(gs.time_speed == 1.0, "Soldier: time runs at its own speed there (D4)")
+	for i in range(5):
+		screen._process(1.0 / 60.0)
+	t.check(screen.views.size() == screen.fight.men.size(), "Soldier: everybody there can be seen")
+	var was := screen.driver.man
+	was.blood = 0.4
+	for i in range(4):
+		screen._process(1.0)
+	t.check(was.dead and screen._prompt.text.contains("[Space]"), "Soldier: when he dies the screen offers another man")
+	screen._become(screen.fight.take_over("east", was.pos))
+	t.check(screen.driver.man != was and screen.driver.man.fit() and screen.driver.man.player and not was.player, "Soldier: and you go on as him")
+	t.check(not t.root.get_node("WarDirector").is_processing(), "Soldier: the country waits meanwhile")
+	for page in ["orders", "pause", "keys"]:
+		screen._show(page)
+		t.check(screen._middle.visible, "Soldier: the page for %s opens" % page)
+		screen._close()
+	screen.free()
+	FightScreen.next = {}
+	t.check(gs.sim_seconds == clock, "Soldier: the campaign's clock is as it was")
+	for name_of in modes:
+		t.root.get_node(name_of).process_mode = modes[name_of]

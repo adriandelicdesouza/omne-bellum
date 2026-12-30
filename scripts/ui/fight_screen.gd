@@ -6,6 +6,7 @@ extends Node3D
 
 const SCENE: String = "res://scenes/firefight.tscn"
 const MENU: String = "res://scenes/menu.tscn"
+const COUNTRY: String = "res://scenes/war_world.tscn"
 const ERA: String = "cold_war"
 const ORDERS: Array = [["Follow me", "follow"], ["Go where I am looking", "go"], ["Hold here", "hold"], ["Carry on by yourselves", ""]]
 
@@ -64,6 +65,7 @@ void fragment() {
 func _ready() -> void:
 	for old in ["SectorSim", "AIDirector", "AudioAcoustics"]: # they belong to the earlier game
 		get_node("/root/" + old).process_mode = Node.PROCESS_MODE_DISABLED
+	WarDirector.set_process(false) # the country waits: this fight is the same battle seen from nearer
 	_clock_before = GameState.sim_seconds
 	_speed_before = GameState.time_speed
 	GameState.time_speed = 1.0 # a man lives at the speed of the clock (D4)
@@ -78,6 +80,7 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _exit_tree() -> void:
+	WarDirector.set_process(true)
 	EraLoader.active_era = _era_before
 	GameState.sim_seconds = _clock_before
 	GameState.time_speed = _speed_before
@@ -128,7 +131,9 @@ func begin(setup: Dictionary) -> void:
 	fight.shot.connect(func(who: Rifleman, _from: Vector3, _dir: Vector3) -> void:
 		if who.player:
 			tally["shots"] += 1)
-	fight.ended.connect(func(_r: Dictionary) -> void: _finish.call_deferred())
+	fight.ended.connect(func(r: Dictionary) -> void:
+		if not String(r["winner"]).is_empty():
+			_finish.call_deferred())
 	_become(fight.take_over(side, fight.ground.middle, setup.get("kit", "")))
 
 func _become(m: Rifleman) -> void:
@@ -254,9 +259,10 @@ func _label(layer: CanvasLayer, points: int, where: Control.LayoutPreset, off: V
 	return l
 
 func task_words() -> String:
+	var place: String = next.get("name", "the village")
 	if fight.attackers == side:
-		return "Take the village to the north. It falls when only your side is left in it."
-	return "Hold the village. The attack will come from the south."
+		return "Take %s, to the north. It falls when only your side is left in it." % place
+	return "Hold %s. The attack will come from the south." % place
 
 func say(words: String) -> void:
 	_message.text = KeyBindings.shown(words)
@@ -358,7 +364,9 @@ func _show(what: String) -> void:
 			_page.add_child(_wrapped(task_words()))
 			_choice("Go on", _close)
 			_choice("Controls", func() -> void: _show("keys"))
-			_choice("Leave the fight", _leave)
+			if next.has("handover"):
+				_page.add_child(_wrapped("If you leave, the battle goes on without you. The fallen stay fallen."))
+			_choice("Back to the country" if next.has("handover") else "Leave the fight", _leave)
 		"keys":
 			_page.add_child(WarWindow._text("CONTROLS", 28))
 			for words in ["[W][A][S][D] move    [Shift] sprint, or hold your breath while aiming", "[Mouse wheel] walk slower or faster    [Ctrl] + wheel: stand higher or lower", "[C] crouch    [Z] lie down    [Q][E] lean    [Space] jump or climb", "Left button: fire    Right button: sights    [V] single shots or bursts", "[R] reload    hold [R]: feel how full the magazine is", "[Page up][Page down] set the sights    [B] rest the weapon", "[1] main weapon    [2] pistol    hold [G] grenade    hold [H] smoke", "[5] bandage    [6] tourniquet    [7] morphine    [8] saline", "[F] help a wounded man, or take a fallen man's weapon", "[T] orders to the men near you    [K] compass    [P] third person", "[Alt] look around    [F3] what everybody is thinking"]:
@@ -407,8 +415,15 @@ func _result() -> void:
 		_choice("Fight somewhere else", func() -> void:
 			next = invent({"side": side, "attacking": attacked, "kit": next.get("kit", "rifleman")})
 			get_tree().reload_current_scene())
-	_choice("Main menu", _leave)
+	_choice("Back to the country" if next.has("handover") else "Main menu", _leave)
 
 func _leave() -> void:
 	get_tree().paused = false
-	get_tree().change_scene_to_file(MENU)
+	var back := MENU
+	if next.has("handover"):
+		if fight.result.is_empty():
+			fight.finish("") # the others fight on; who has fallen so far stays fallen
+		FightHandover.conclude(WarDirector.country, next["handover"]["to"], fight.result)
+		back = COUNTRY
+	next = {}
+	get_tree().change_scene_to_file(back)
