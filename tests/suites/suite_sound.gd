@@ -88,6 +88,18 @@ func _test_foley(t: SceneTree, sound: FightSound, me: Rifleman) -> void:
 	sound._handle(me, 0.016)
 	await t.process_frame
 	t.check(not heard.call("weapon_up") and not heard.call("weapon_rattle"), "Sound: a weapon held still is silent")
+	# Raised and lowered over many frames, as in play: one sound each way, not one a frame
+	var moves: Array = []
+	for step in range(1, 21) + range(19, -1, -1):
+		sound._handle(me, 0.016)
+		me.aim = step / 20.0
+		quiet.call()
+		sound._handle(me, 0.016)
+		for name in ["weapon_up", "weapon_down"]:
+			if heard.call(name):
+				moves.append(name)
+	t.check(moves == ["weapon_up", "weapon_down"], "Sound: aiming down the sights and back is heard once each way (%d sounds)" % moves.size())
+	quiet.call()
 	me.aim = 0.5
 	sound._handle(me, 0.016)
 	await t.process_frame

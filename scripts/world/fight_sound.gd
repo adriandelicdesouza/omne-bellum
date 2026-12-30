@@ -325,7 +325,15 @@ func _handle(m: Rifleman, delta: float) -> void:
 	if m == null or not m.fit():
 		_was = {}
 		return
-	var now := {"id": m.id, "up": m.aim > (0.6 if _was.get("up", false) else 0.05), "rested": m.rested, "low": roundi(m.stance * 2.0), "hasty": m.hasty(), "yaw": m.yaw}
+	# Up while the sights are on their way in, down from the moment they leave. Judged by which way they go: two
+	# levels to cross had every frame between them count as both, a crackle of dozens of sounds for one raise
+	var up: bool = _was.get("up", m.aim > 0.05)
+	var was_aim: float = _was.get("aim", m.aim)
+	if m.aim > maxf(was_aim, 0.05):
+		up = true
+	elif m.aim < was_aim or m.aim <= 0.0:
+		up = false
+	var now := {"id": m.id, "aim": m.aim, "up": up, "rested": m.rested, "low": roundi(m.stance * 2.0), "hasty": m.hasty(), "yaw": m.yaw}
 	_rattled -= delta
 	if _was.get("id", -1) == m.id:
 		if now["up"] != _was["up"]:
