@@ -59,6 +59,10 @@ var daylight: float = 1.0: ## Smoke has no light of its own to go by, so it is t
 		_smoke_mat.albedo_color = Color(tone, tone, tone * lerpf(1.2, 1.0, v))
 var _smoke_mat := StandardMaterial3D.new()
 var _land_mat: ShaderMaterial
+var unbuilt: Dictionary = {} ## coord -> how many things there are marked out and not finished
+var _plan_paint: StandardMaterial3D
+var _plan_time: float = 0.0
+var _line_ghosts: Array[MeshInstance3D] = []
 var _ghost: Node3D
 var _ghost_sig: String = ""
 var _arrows: MeshInstance3D
@@ -843,6 +847,9 @@ func _process(delta: float) -> void:
 	if _slow <= 0.0:
 		_slow = 0.4
 		refresh()
+	_plan_time += delta
+	if _plan_paint != null: # what waits to be built glows, slowly brighter and darker
+		_plan_paint.albedo_color.a = 0.5 + 0.16 * sin(_plan_time * 3.0)
 	_move_things()
 	_flash -= delta
 	if _flash <= 0.0 and not _smoke.is_empty() and GameState.time_speed > 0.0:
@@ -868,8 +875,11 @@ func side_of(faction: String) -> int:
 
 func _sync_buildings() -> void:
 	var seen: Dictionary = {}
+	unbuilt.clear()
 	for coord in war.towns_of(viewer, true):
 		for s in war.buildings(coord, "", false):
+			if s["state"] == "blueprint":
+				unbuilt[coord] = int(unbuilt.get(coord, 0)) + 1
 			var sig: String = "%s|%d|%d|%d" % [s["state"], int(s["tier"]), int(float(s["build_progress"]) * 8.0), int(_hurt(s) * 3.0)]
 			seen[s["id"]] = true
 			if _base_nodes.has(s["id"]) and _base_nodes[s["id"]][0] == sig:
@@ -890,7 +900,32 @@ func _stand(s: Dictionary, progress: float) -> Node3D:
 	node.scale = Vector3.ONE * SCALE
 	add_child(node)
 	_pose(node, s["def_id"], s["hex_coord"], s["pos"], float(s["yaw_rad"]), s["end_pos"])
+	if s["state"] == "blueprint":
+		_mark_plan(node, s)
 	return node
+
+
+## Shows what a plan will be, glowing, in a bright frame on the ground, so it is found from far above.
+func _mark_plan(node: Node3D, s: Dictionary) -> void:
+	if _plan_paint == null:
+		_plan_paint = StandardMaterial3D.new()
+		_plan_paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_plan_paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_plan_paint.albedo_color = Color(1.0, 0.76, 0.28, 0.5)
+		_plan_paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var foot: Vector2 = BaseCatalog.peek(s["def_id"])["footprint_m"]
+	var long: float = _length(s["def_id"], s["pos"], s["end_pos"])
+	var k := PaintKit.new()
+	var half := Vector2(foot.x * 0.5 + 0.9, (long if BaseCatalog.is_linear(s["def_id"]) else foot.y) * 0.5 + 0.5)
+	for q in [-1.0, 1.0]:
+		k.box(q * half.x, 0.25, 0.0, 0.5, 0.35, half.y * 2.0 + 0.5, Color.WHITE)
+		k.box(0.0, 0.25, q * half.y, half.x * 2.0, 0.35, 0.5, Color.WHITE)
+	for shape in [k.mesh(), CountryModels.building(s["def_id"], 1, "built", 1.0, long)]:
+		var glow := MeshInstance3D.new()
+		glow.mesh = shape
+		glow.material_override = _plan_paint
+		glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(glow)
 
 
 ## How badly a finished building is shot up, 0 to 1.
@@ -914,7 +949,11 @@ func _pose(node: Node3D, def_id: String, coord: Vector2i, at: Vector3, yaw: floa
 			b = a + way
 		var mid: Vector3 = (a + b) * 0.5
 		var right: Vector3 = (b - a).cross(Vector3.UP)
-		node.look_at_from_position(mid, b if right.dot(mid - Vector3(c.x, mid.y, c.y)) >= 0.0 else a)
+		var out: Vector3 = mid - Vector3(c.x, mid.y, c.y)
+		if CountryTrenches.LINES.has(def_id) and end != Vector3.ZERO:
+			var side: Vector2 = CountryTrenches.front({"def_id": def_id, "pos": at, "end_pos": end, "yaw_rad": yaw})
+			out = Vector3(side.x, 0.0, side.y)
+		node.look_at_from_position(mid, b if right.dot(out) >= 0.0 else a)
 		node.scale = Vector3.ONE * SCALE
 	else:
 		node.position = _on_ground(c, at)
@@ -948,7 +987,32 @@ func show_ghost(def_id: String, coord: Vector2i, at: Vector3, yaw: float, end: V
 	_pose(_ghost, def_id, coord, at, yaw, end)
 
 
+## Whether a place at a base is above water.
+func is_dry(at: Vector2, coord: Vector2i) -> bool:
+	var c: Vector2 = HexMath.to_world_2d(coord, HEX_R) + at * SCALE
+	return ground(c.x, c.y) >= 0.3
+
+
+## Shows a whole line the way it would be dug, the pieces with no room in red.
+func show_line(def_id: String, coord: Vector2i, pieces: Array[Dictionary], yaw: float) -> void:
+	hide_ghost()
+	for i in range(pieces.size()):
+		if i == _line_ghosts.size():
+			_line_ghosts.append(MeshInstance3D.new())
+			_line_ghosts[i].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(_line_ghosts[i])
+		var g: MeshInstance3D = _line_ghosts[i]
+		var p: Dictionary = pieces[i]
+		g.mesh = CountryModels.building(def_id, 1, "built", 1.0, (p["from"] as Vector3).distance_to(p["to"]))
+		g.material_override = PBRMaterials.get_mat("blueprint_ghost_valid" if p["ok"] else "blueprint_ghost_invalid")
+		g.scale = Vector3.ONE * SCALE
+		_pose(g, def_id, coord, p["from"], yaw, p["to"])
+		g.visible = true
+
+
 func hide_ghost() -> void:
+	for g in _line_ghosts:
+		g.visible = false
 	if _ghost != null:
 		_ghost.queue_free()
 	_ghost = null
@@ -975,7 +1039,7 @@ func _sync_known() -> void:
 func _trench_spots(coord: Vector2i) -> Array[Vector3]:
 	var out: Array[Vector3] = []
 	var c: Vector2 = HexMath.to_world_2d(coord, HEX_R)
-	var pieces: Array[Dictionary] = war.buildings(coord, "trench")
+	var pieces: Array[Dictionary] = war.buildings(coord).filter(func(s: Dictionary) -> bool: return s["def_id"] == "trench")
 	var middle: Callable = func(s: Dictionary) -> float:
 		var e: Array[Vector2] = CountryTrenches.ends(s)
 		return ((e[0] + e[1]) * 0.5).length()

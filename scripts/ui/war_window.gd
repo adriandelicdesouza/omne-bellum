@@ -20,7 +20,9 @@ const TILE: float = 52.0
 const REASONS: Dictionary = {
 	"town_hall": "The heart of the town", "fob": "Holds this ground", "refinery": "Turns what is gathered into materials",
 	"factory": "Makes rifles, ammunition and kit", "vehicle_garage": "Builds trucks, tanks and guns", "resource_mine": "Gathers from a field three times as fast",
-	"barracks": "Trains twenty men at a time instead of ten", "field_hospital": "With bandages, saves two in five wounded", "watchtower": "Sees one hexagon further", "storage_depot": "Lets this base keep far more, and trucks here haul half as much again", "trench": "Hides men from fire that comes across it, not along it. Lead it to the base, and give it bends against shells", "sandbag_wall": "Quick cover. Draw it from point to point",
+	"barracks": "Trains twenty men at a time instead of ten", "field_hospital": "With bandages, saves two in five wounded", "watchtower": "Sees one hexagon further", "storage_depot": "Lets this base keep far more, and trucks here haul half as much again", "trench": "Hides men from fire that comes across it, not along it. Lead it to the base, and give it bends against shells. Every shape, and saps, pits and dugouts, are in the strip below",
+	"trench_connector": "Leads up to the others under cover. Quick to dig, with room for few", "sap": "Dug towards the enemy. The closer a joined one gets, the fewer men are lost attacking that way",
+	"rifle_pit": "A hole for three men", "dugout": "Ten men sit out shelling in it, when it opens into a trench", "sandbag_wall": "Quick cover. Draw it from point to point",
 	"barbed_wire": "Slows men down under fire. Draw it from point to point", "tank_traps": "Stops tanks. Draw it from point to point",
 	"minefield": "Hurts whatever crosses it", "rifle_pillbox": "A small post for a rifle. A trench to the base gives it two men of its own", "mg_pillbox": "A small post for a machine gun",
 	"at_pillbox": "A small post against tanks", "rifle_garrison": "A bunker for riflemen", "mg_garrison": "A bunker for a machine gun",
@@ -129,6 +131,11 @@ func _rebuild() -> void:
 					if CountryWar.DEFENCE_WORTH.has(s["def_id"]):
 						_strength(s)
 						_line(_reached.bind(s))
+	if war.can_take_back(faction, coord, structure_id):
+		var id: String = structure_id
+		_box.add_child(_button("Drop this plan" if s["state"] == "blueprint" else "Fill it in", func() -> void:
+			war.take_back(faction, coord, [id])
+			close_wanted.emit()))
 	_into_battle()
 	_said = _text("", 13, BAD)
 	_said.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -237,7 +244,7 @@ func _base() -> void:
 		"Build": _catalogue(CountryWar.BUILDABLE)
 		"Defences":
 			_line(_trenches)
-			_catalogue(CountryWar.DEFENCE_WORTH.keys())
+			_catalogue(CountryWar.DEFENCE_WORTH.keys().filter(func(id: String) -> bool: return id == "trench" or not CountryTrenches.DUG.has(id)))
 		_: _keeps()
 
 
@@ -261,7 +268,7 @@ func _reached(s: Dictionary) -> String:
 	if CountryTrenches.is_trench(s):
 		if not CountryTrenches.is_open(s):
 			return "Shells have caved it in. The men dig it out again when nothing else is being built."
-		return "Room for %d men. %s" % [int(CountryTrenches.length(s) / CountryTrenches.M_A_MAN), "Joined to the base." if CountryTrenches.joined(war.buildings(coord)).has(s["id"]) else "Not joined to the base, so men reach it over open ground."]
+		return "Room for %d men. %s" % [CountryTrenches.room([s]), "Joined to the base." if CountryTrenches.joined(war.buildings(coord)).has(s["id"]) else "Not joined to the base, so men reach it over open ground."]
 	if CountryTrenches.POSTS.has(s["def_id"]):
 		return "An outpost: a trench joins it to the base, and it has two men of its own." if CountryTrenches.joined(war.buildings(coord)).has(s["id"]) else "No trench leads here from the base."
 	return ""
@@ -367,7 +374,7 @@ func _catalogue(ids: Array) -> void:
 			elif not right:
 				place_wanted.emit(coord, id))
 		_live.append(func() -> void:
-			var here: int = war.buildings(coord, id, false).size()
+			var here: int = war.buildings(coord, id, false).size() if id != "trench" else war.buildings(coord, "", false).filter(func(s: Dictionary) -> bool: return CountryTrenches.DUG.has(s["def_id"])).size()
 			var check: Dictionary = war.can_build(faction, coord, id)
 			tile["button"].modulate = Color.WHITE if check["ok"] else Color(1.0, 1.0, 1.0, 0.35)
 			tile["count"].text = str(here) if here > 0 else "")

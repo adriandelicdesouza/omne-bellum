@@ -29,6 +29,11 @@ var _turn: float = 0.0
 var _tilt: float = 0.95 ## radians above the ground
 var _spin: bool = false
 var _placing: String = "" ## what the pointer is about to put down
+var bar: TrenchBar
+var _hand := PackedVector2Array() ## the line being drawn by hand, in metres from the middle of the base
+var _drawing: bool = false
+var _strokes: Array[Array] = [] ## what each stroke put down, for undo
+var _seen: String = "" ## the stroke the pointer last showed
 var _place_tip: String = "" ## what a trench in hand would be good for
 var _place_in: Vector2i
 var _place_yaw: float = 0.0
@@ -149,6 +154,15 @@ func _build_screen(war: CountryWar, me: String) -> void:
 	tech = TechWindow.new()
 	layer.add_child(tech)
 	tech.setup(war, me)
+	bar = TrenchBar.new()
+	bar.visible = false
+	layer.add_child(bar)
+	bar.kind_picked.connect(func(id: String) -> void:
+		_placing = id
+		_line_from = null
+		_drawing = false
+		view.hide_ghost())
+	bar.undo_wanted.connect(_undo)
 	_menu = PanelContainer.new()
 	_menu.visible = false
 	_menu.add_theme_stylebox_override("panel", WarWindow._flat(WarWindow.PANEL, 18.0))
@@ -171,6 +185,8 @@ func _process(delta: float) -> void:
 		window.refresh()
 		tech.refresh()
 	_place_window()
+	if bar.visible:
+		_place_bar()
 	_move_ghost()
 	for n in _notes:
 		n["left"] = float(n["left"]) - delta
@@ -246,6 +262,9 @@ func _draw_overlay() -> void:
 			color = Color("b9d3f0")
 			var men: int = war.men_in(coord, me)
 			under = ("ruin" if t.get("ruin", false) else "building") if t["site"] else ("%d men" % men if men > 0 else "")
+			var plans: int = view.unbuilt.get(coord, 0)
+			if plans > 0 and not t["site"]:
+				under += "%s%d to build" % [", " if not under.is_empty() else "", plans]
 		else:
 			var known: Dictionary = war.world.get_intel_for(me, coord)
 			if known["spotted"] and known["owner"] == war.enemy_of(me):
@@ -277,7 +296,7 @@ func _draw_overlay() -> void:
 		if tip.is_empty():
 			tip = ("Click where it ends" if _line_from != null else "Click where it starts") if BaseCatalog.is_linear(_placing) else "Click to place, R to turn"
 		_words(font, _overlay.get_local_mouse_position() + Vector2(0.0, 40.0), tip, 14, Color(0.93, 0.92, 0.87) if _place_why.is_empty() else Color(0.98, 0.62, 0.48))
-	var y: float = room.y - 22.0
+	var y: float = (bar.position.y if bar.visible else room.y) - 22.0
 	for i in range(_notes.size() - 1, -1, -1):
 		var n: Dictionary = _notes[i]
 		var fade: float = clampf(float(n["left"]) / 2.0, 0.0, 1.0)
@@ -315,6 +334,8 @@ func _note(text: String, priority: String) -> void:
 # ------------------------------------------------------------------ mouse and keys
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _by_hand() and not _menu.visible and _draw_by_hand(event):
+		return
 	if event is InputEventMouseButton:
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP: _zoom_to = clampf(_zoom_to * 0.88, ZOOM_NEAR, _far)
@@ -350,7 +371,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_H: _focus = view.centre_of(WarDirector.country.home_of(WarDirector.player_faction))
 			KEY_F5: _save()
 			KEY_T: show_tech()
-			KEY_R: _place_yaw += PI / 12.0 * (-1.0 if event.shift_pressed else 1.0)
+			KEY_Z:
+				if event.ctrl_pressed and bar.visible:
+					_undo()
+			KEY_R:
+				if bar.visible:
+					bar.turn_facing(-1 if event.shift_pressed else 1)
+				_place_yaw += PI / 12.0 * (-1.0 if event.shift_pressed else 1.0)
 
 
 func _set_speed(speed: float) -> void:
@@ -377,9 +404,18 @@ func _yaw_at(at: Vector3) -> float:
 func start_placing(coord: Vector2i, def_id: String) -> void:
 	_place_yaw = 0.0
 	_placing = def_id
+	if _place_in != coord:
+		_strokes.clear()
 	_place_in = coord
 	_line_from = null
+	_drawing = false
 	window.visible = false
+	bar.visible = CountryTrenches.DUG.has(def_id)
+	if bar.visible:
+		bar.pick(def_id)
+		bar.can_undo = not _strokes.is_empty()
+		bar.refresh()
+		_place_bar()
 
 
 func stop_placing() -> void:
@@ -387,17 +423,21 @@ func stop_placing() -> void:
 	_line_from = null
 	_place_why = ""
 	_place_tip = ""
+	_drawing = false
+	bar.visible = false
 	view.hide_ghost()
 
 
 ## Where the thing in hand would go: [start, end] in metres from the middle of the base, or nothing.
-func _place_spot(at: Vector2) -> Array:
+func _place_spot(at: Vector2, catch: bool = true) -> Array:
 	var p: Vector3 = view.pick(camera.project_ray_origin(at), camera.project_ray_normal(at))
 	if p == Vector3.INF:
 		return []
 	var here: Vector3 = view.base_metres(p, _place_in)
-	if _placing == "trench":
-		here = CountryTrenches.snap(WarDirector.country.buildings(_place_in, "", false), here)
+	if CountryTrenches.LINES.has(_placing):
+		if catch:
+			here = CountryTrenches.snap(WarDirector.country.buildings(_place_in, "", false), here)
+		return [here, Vector3.ZERO, p]
 	if not BaseCatalog.is_linear(_placing) or _line_from == null:
 		return [here, Vector3.ZERO, p]
 	var from: Vector3 = _line_from
@@ -406,15 +446,145 @@ func _place_spot(at: Vector2) -> Array:
 	return [from, here, p]
 
 
+## The strip sits in the middle of the bottom edge.
+func _place_bar() -> void:
+	var room: Vector2 = get_viewport().get_visible_rect().size
+	bar.reset_size()
+	bar.position = Vector2((room.x - bar.size.x) * 0.5, room.y - bar.size.y - 14.0).round()
+	if not is_equal_approx(bar.view_turn, _turn):
+		bar.view_turn = _turn
+		bar.refresh()
+
+
+func _by_hand() -> bool:
+	return bar.visible and bar.is_line() and bar.shape == "drawn"
+
+
+## Left button held down draws. Returns whether the event was used up.
+func _draw_by_hand(event: InputEvent) -> bool:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			var spot: Array = _place_spot(event.position)
+			_drawing = not spot.is_empty()
+			if _drawing:
+				_hand = PackedVector2Array([Vector2(spot[0].x, spot[0].z)])
+		elif _drawing:
+			_drawing = false
+			_put_line(_corners(event.position))
+		return true
+	if event is InputEventMouseMotion and _drawing:
+		var spot: Array = _place_spot(event.position, false)
+		if not spot.is_empty():
+			var p := Vector2(spot[0].x, spot[0].z)
+			if p.distance_to(_hand[_hand.size() - 1]) >= 0.8:
+				_hand.append(p)
+		return true
+	return false
+
+
+## The corners of the stroke in hand if it ended here, or nothing before it has begun.
+func _corners(at: Vector2) -> PackedVector2Array:
+	var spot: Array = _place_spot(at)
+	if spot.is_empty():
+		return PackedVector2Array()
+	var here := Vector2(spot[0].x, spot[0].z)
+	if _by_hand():
+		var path: PackedVector2Array = _hand.duplicate()
+		path.append(here)
+		return TrenchShapes.by_hand(path)
+	if _line_from == null:
+		return PackedVector2Array()
+	var from := Vector2(_line_from.x, _line_from.z)
+	if from.distance_to(here) < BaseBuilder.MIN_LINEAR_LENGTH_M and bar.shape != "ring":
+		return PackedVector2Array()
+	var front: Vector2 = Vector2(sin(bar.yaw()), cos(bar.yaw())) if bar.turn >= 0 else (from + here) * 0.5
+	return TrenchShapes.lay(bar.shape, from, here, front)
+
+
+func _put_line(line: PackedVector2Array) -> bool:
+	if line.size() < 2:
+		return false
+	var dry := PackedVector2Array()
+	var done: Array = []
+	var why: String = "That is water."
+	for i in range(line.size()): # a stroke across water is dug on both banks
+		if view.is_dry(line[i], _place_in):
+			dry.append(line[i])
+			if i < line.size() - 1:
+				continue
+		if dry.size() >= 2:
+			var res: Dictionary = WarDirector.country.place_line(WarDirector.player_faction, _place_in, _placing, dry, bar.yaw())
+			done.append_array(res["ids"])
+			why = res["reason"]
+		dry.clear()
+	if done.is_empty():
+		_note(why, "normal")
+		return false
+	_strokes.append(done)
+	bar.can_undo = true
+	bar.refresh()
+	view.refresh()
+	return true
+
+
+func _undo() -> void:
+	if _line_from != null or _drawing:
+		_line_from = null # first the stroke that has only been begun
+		_drawing = false
+		view.hide_ghost()
+		return
+	while not _strokes.is_empty():
+		if WarDirector.country.take_back(WarDirector.player_faction, _place_in, _strokes.pop_back()) > 0:
+			break
+	bar.can_undo = not _strokes.is_empty()
+	bar.refresh()
+	view.refresh()
+
+
+func _move_line() -> void:
+	var war: CountryWar = WarDirector.country
+	var line := PackedVector2Array()
+	if _drawing or _line_from != null:
+		line = _corners(_overlay.get_local_mouse_position())
+	if line.size() < 2:
+		view.hide_ghost()
+		_seen = ""
+		_place_why = ""
+		_place_tip = "Hold the left button and draw" if _by_hand() else ("Click how wide it gets" if bar.shape == "ring" else "Click where it ends") if _line_from != null else ("Click the middle" if bar.shape == "ring" else "Click where it starts")
+		return
+	var now: String = "%s|%s|%d|%d" % [_placing, line, bar.turn, war.builder.structures.size()]
+	if now == _seen:
+		return
+	_seen = now
+	var pieces: Array[Dictionary] = war.check_line(WarDirector.player_faction, _place_in, _placing, line)
+	for i in range(pieces.size()):
+		if not (view.is_dry(line[i], _place_in) and view.is_dry(line[i + 1], _place_in)):
+			pieces[i]["ok"] = false
+			pieces[i]["reason"] = "That is water."
+	view.show_line(_placing, _place_in, pieces, bar.yaw())
+	var bad: Array = pieces.filter(func(p: Dictionary) -> bool: return not p["ok"])
+	_place_why = bad[0]["reason"] if bad.size() == pieces.size() else ""
+	_place_tip = _trench_words(CountryTrenches.outlook_line(war, WarDirector.player_faction, _place_in, _placing, line))
+	if not bad.is_empty():
+		_place_tip += ". The red parts have no room"
+
+
 func _move_ghost() -> void:
 	if _placing.is_empty():
+		return
+	if bar.visible and bar.is_line():
+		_move_line()
 		return
 	var spot: Array = _place_spot(_overlay.get_local_mouse_position())
 	if spot.is_empty():
 		return
 	var check: Dictionary = _place_check(spot)
 	_place_why = "" if check["ok"] else check["reason"]
-	_place_tip = _trench_words(CountryTrenches.outlook(WarDirector.country, WarDirector.player_faction, _place_in, spot[0], spot[1])) if _placing == "trench" and _line_from != null and check["ok"] else ""
+	_place_tip = ""
+	if _placing == "dugout":
+		var dug: Array = CountryTrenches.dugout_spot(WarDirector.country.buildings(_place_in, "", false), spot[0])
+		view.show_ghost(_placing, _place_in, dug[0], dug[1], Vector3.ZERO, check["ok"])
+		return
 	view.show_ghost(_placing, _place_in, spot[0], _yaw_at(spot[0]), spot[1], check["ok"])
 
 
@@ -428,6 +598,9 @@ func _place_check(spot: Array) -> Dictionary:
 		return {"ok": false, "reason": "That is water."}
 	if BaseCatalog.is_linear(_placing) and _line_from == null and Vector2(spot[0].x, spot[0].z).length() <= CountryWar.REACH_M:
 		return WarDirector.country.can_build(WarDirector.player_faction, _place_in, _placing) # a line may start on another one
+	if _placing == "dugout":
+		var dug: Array = CountryTrenches.dugout_spot(WarDirector.country.buildings(_place_in, "", false), spot[0])
+		return WarDirector.country.can_place(WarDirector.player_faction, _place_in, _placing, dug[0], dug[1])
 	return WarDirector.country.can_place(WarDirector.player_faction, _place_in, _placing, spot[0], _yaw_at(spot[0]), spot[1])
 
 
@@ -440,7 +613,23 @@ func _put_down(at: Vector2) -> void:
 		if _place_check(spot)["reason"] != "That is water.":
 			_line_from = spot[0]
 		return
+	if bar.visible and bar.is_line():
+		var line: PackedVector2Array = _corners(at)
+		if _put_line(line):
+			var end: Vector2 = line[line.size() - 1]
+			_line_from = null
+			if bar.shape != "ring":
+				_line_from = Vector3(end.x, 0.0, end.y)
+		return
 	if not _place_check(spot)["ok"]:
+		return
+	if bar.visible:
+		var where: Array = CountryTrenches.dugout_spot(WarDirector.country.buildings(_place_in, "", false), spot[0]) if _placing == "dugout" else [spot[0], _yaw_at(spot[0])]
+		WarDirector.country.place(WarDirector.player_faction, _place_in, _placing, where[0], where[1])
+		_strokes.append([WarDirector.country.builder.structures.keys().back()])
+		bar.can_undo = true
+		bar.refresh()
+		view.refresh()
 		return
 	WarDirector.country.place(WarDirector.player_faction, _place_in, _placing, spot[0], _yaw_at(spot[0]), spot[1])
 	view.refresh()

@@ -555,9 +555,58 @@ static func _register_all() -> void:
 		true, 60, false, false, 0,
 		false, false, false, false
 	))
+	_register_dug()
+
+
+## What a crew digs with spades alone. These are kept out of the lists of modular pieces above.
+static func _register_dug() -> void:
+	# assumption: every size, cost and strength here is a first tuning value, not a sourced one
+	_defs["sap"] = _make(
+		"sap", "Sap", CATEGORY_BUNKER,
+		Vector2(1.8, 8.0), 1.2, 1,
+		{"shovel_work": 60}, {}, {},
+		60.0, [600.0],
+		0.0, 0.0,
+		0.0, 0.0, 0.0, 0.0,
+		0.0, 1.0, "trench",
+		false, 0, false, false, 0,
+		true, false, true, false
+	)
+	_defs["rifle_pit"] = _make(
+		"rifle_pit", "Rifle Pit", CATEGORY_DEFENSE,
+		Vector2(2.6, 2.6), 1.2, 1,
+		{"shovel_work": 35}, {}, {},
+		35.0, [400.0],
+		0.0, 0.0,
+		0.0, 0.0, 0.0, 0.0,
+		0.0, 1.0, "pit",
+		false, 0, false, false, 0,
+		false, false, false, false
+	)
+	_defs["dugout"] = _make(
+		"dugout", "Dugout", CATEGORY_BUNKER,
+		Vector2(4.0, 4.0), 1.4, 1,
+		{"bmats": 40}, {}, {},
+		120.0, [1500.0],
+		0.0, 0.0,
+		0.0, 0.0, 0.0, 0.0,
+		0.5, 1.0, "bunker_room",
+		false, 0, false, false, 0,
+		true, false, false, false
+	)
 
 
 # ------------------------------------------------------------------ public helpers
+
+## The definition itself, for reading only. Checking many places a frame cannot afford a copy of each.
+static func peek(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _defs.get(id, {})
+
+
+## Whether something is a trench of any kind.
+static func is_dug_line(id: String) -> bool:
+	return peek(id).get("voxel_carve", "") == "trench"
 
 ## Returns a deep copy of the structure definition dictionary, or {} if unknown.
 static func get_def(id: String) -> Dictionary:

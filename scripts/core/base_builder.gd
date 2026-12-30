@@ -30,6 +30,10 @@ const DECAY_FRAC_PER_HOUR: float = 0.04
 const REPAIR_WORK_RATIO: float = 0.50
 const UNPOWERED_GARRISON_MULT: float = 0.65
 
+## Whether trenches count as pieces of a bunker, which weakens it with every piece. The country war draws a trench
+## as many short pieces and works out for itself what they join (CountryTrenches), so it turns this off.
+var link_trenches: bool = true
+var placing_many: bool = false ## Whoever places a whole row sets this, and calls recompute_networks() once at the end.
 var structures: Dictionary = {}
 var networks: Dictionary = {}
 var faction_tech_tier: Dictionary = {}
@@ -155,6 +159,7 @@ func validate_placement(
 
 	var cand_obb: Dictionary = _build_obb_2d(def, pos, yaw_rad, end_pos)
 	var cand_bunker: bool = bool(def["is_bunker_module"])
+	var around: Vector3 = _around(def, pos, end_pos)
 
 	for existing_id in structures:
 		var other: Dictionary = structures[existing_id]
@@ -162,8 +167,11 @@ func validate_placement(
 			continue
 		if Vector2i(other["hex_coord"]) != hex_coord:
 			continue
-		var other_def: Dictionary = BaseCatalog.get_def(String(other["def_id"]))
+		var other_def: Dictionary = BaseCatalog.peek(String(other["def_id"]))
 		if other_def.is_empty():
+			continue
+		var there: Vector3 = _around(other_def, other["pos"], other["end_pos"])
+		if Vector2(around.x - there.x, around.y - there.y).length() > around.z + there.z:
 			continue
 		var other_obb: Dictionary = _build_obb_2d(
 			other_def,
@@ -171,7 +179,7 @@ func validate_placement(
 			float(other["yaw_rad"]),
 			other["end_pos"] as Vector3
 		)
-		if def_id == "trench" and String(other["def_id"]) == "trench" and String(other["faction"]) == faction:
+		if BaseCatalog.is_dug_line(def_id) and BaseCatalog.is_dug_line(String(other["def_id"])) and String(other["faction"]) == faction:
 			if absf((cand_obb["uz"] as Vector2).cross(other_obb["uz"] as Vector2)) >= TRENCH_CROSS_SIN:
 				continue # trenches may bend, branch and cross
 		var eps: float = SNAP_CONTACT_EPS_M
@@ -190,6 +198,14 @@ func validate_placement(
 			}
 
 	return {"ok": true, "reason": ""}
+
+
+## A circle that surely holds a whole structure, as (x, z, radius), to skip whatever is far away.
+static func _around(def: Dictionary, pos: Vector3, end_pos: Vector3) -> Vector3:
+	var a := Vector2(pos.x, pos.z)
+	var b: Vector2 = Vector2(end_pos.x, end_pos.z) if end_pos != Vector3.ZERO else a
+	var mid: Vector2 = (a + b) * 0.5
+	return Vector3(mid.x, mid.y, a.distance_to(b) * 0.5 + (def["footprint_m"] as Vector2).length() + 1.0)
 
 
 func place_blueprint(
@@ -242,7 +258,8 @@ func place_blueprint(
 		"voxel_carved": false,
 	}
 
-	recompute_networks()
+	if not placing_many:
+		recompute_networks()
 	structure_placed.emit(id)
 	return {"ok": true, "id": id, "reason": ""}
 
@@ -580,6 +597,14 @@ func repair_structure(struct_id: String, work_points: float, available_materials
 	}
 
 
+## Takes something down again, whatever state it is in. Returns the materials that went into it.
+func take_down(struct_id: String) -> Dictionary:
+	var spent: Dictionary = (structures.get(struct_id, {}) as Dictionary).get("materials_spent", {})
+	if structures.erase(struct_id):
+		recompute_networks()
+	return spent
+
+
 ## Removes a ruined structure record so the footprint can be reused cleanly.
 func remove_ruined(struct_id: String) -> bool:
 	if not structures.has(struct_id):
@@ -610,7 +635,11 @@ func recompute_networks() -> void:
 		var s: Dictionary = structures[id]
 		if String(s["state"]) == "ruined":
 			continue
-		if BaseCatalog.is_bunker_module(String(s["def_id"])):
+		if BaseCatalog.is_dug_line(String(s["def_id"])) and not link_trenches:
+			var whole: float = BaseCatalog.max_hp(String(s["def_id"]), int(s["tier"]))
+			s["hp"] = whole * clampf(float(s["hp"]) / maxf(1.0, float(s["max_hp"])), 0.0, 1.0)
+			s["max_hp"] = whole
+		elif BaseCatalog.is_bunker_module(String(s["def_id"])):
 			bunker_ids.append(id)
 
 	var visited: Dictionary = {}

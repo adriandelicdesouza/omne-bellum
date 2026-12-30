@@ -7,7 +7,7 @@ extends RefCounted
 const TEAM := Color.WHITE
 const HOUSE_WALLS: Array = [["a39a85", PaintKit.STONE], ["8f8674", PaintKit.STONE], ["b3a78c", PaintKit.PLAIN], ["8d6150", PaintKit.BRICK], ["a8a294", PaintKit.PLAIN]]
 const HOUSE_ROOFS: Array[String] = ["7b4a38", "57585b", "6b4334", "64605a"]
-const LINE_STEP: Dictionary = {"trench": 3.2, "sandbag_wall": 3.0, "barbed_wire": 4.2, "tank_traps": 2.7}
+const LINE_STEP: Dictionary = {"trench": 3.2, "trench_connector": 2.8, "sap": 2.6, "sandbag_wall": 3.0, "barbed_wire": 4.2, "tank_traps": 2.7}
 
 static var _kept: Dictionary = {}
 
@@ -61,6 +61,8 @@ static func _build(k: PaintKit, id: String, tier: int, done: float, length: floa
 		"field_hospital": hospital(k)
 		"watchtower": tower(k)
 		"minefield": mines(k)
+		"rifle_pit": pit(k)
+		"dugout": dugout(k)
 		"rifle_pillbox", "mg_pillbox", "at_pillbox": post(k, id, bad)
 		"howitzer_garrison": casemate(k, tier, bad)
 		_: bunker(k, id, tier, bad)
@@ -340,6 +342,28 @@ static func mines(k: PaintKit) -> void:
 		k.cyl(-1.8 + (i % 3) * 1.8, -0.03, -1.8 + (i / 3) * 1.8 + (i % 2) * 0.4, 0.3, 0.12, Color("3a3a2c"), PaintKit.RUST, {"n": 7})
 
 
+## A hole for three men with the earth thrown up in front.
+static func pit(k: PaintKit) -> void:
+	k.cyl(0.0, -0.02, 0.0, 1.15, 0.1, Color("1d170f"), PaintKit.EARTH, {"n": 9, "end": true})
+	for i in range(7):
+		var a: float = -1.5 + i * 0.5
+		k.lump(cos(a) * 1.45, -0.3, -sin(a) * 1.45, 0.6, 0.75 if absf(a) < 1.2 else 0.5, 0.6, Color("4a3d2a"), PaintKit.EARTH, i, 6)
+	bags(k, 1.3, 0.0, 1.5, PI / 2.0, 2, 0.35)
+
+
+## A roofed hole: logs under earth, and a dark door with steps towards the trench in front of it.
+static func dugout(k: PaintKit) -> void:
+	k.lump(-0.3, -0.4, 0.0, 2.1, 1.5, 2.1, Color("4a3d2a"), PaintKit.EARTH, 2, 9)
+	for i in range(5):
+		k.cyl(-0.2 + i * 0.36, 1.0 - i * 0.04, -1.3, 0.17, 2.6, Color("5d4a2e"), PaintKit.PLANKS, {"n": 5, "rx": PI / 2.0, "end": true})
+	k.box(1.45, 0.0, 0.0, 0.5, 0.95, 1.1, Color("0f0c08"), PaintKit.EARTH)
+	for q in [-1.0, 1.0]:
+		k.box(1.7, 0.0, q * 0.65, 0.2, 1.1, 0.2, Color("6b5535"), PaintKit.PLANKS)
+	k.box(1.7, 1.05, 0.0, 0.24, 0.18, 1.7, Color("6b5535"), PaintKit.PLANKS)
+	bags(k, 1.5, -1.4, 1.1, PI / 2.0, 2)
+	bags(k, 1.5, 1.4, 1.1, PI / 2.0, 2)
+
+
 static func _ring(k: PaintKit, r: float, half: float, n: int, rows: int, bad: float) -> void:
 	for i in range(n):
 		var b: float = -half + i * 2.0 * half / (n - 1)
@@ -503,6 +527,16 @@ static func _line(k: PaintKit, id: String, tier: int, done: float, length: float
 				var side: Array = [[Color("6b5535"), PaintKit.PLANKS], [Color("8f8876"), PaintKit.STONE], [Color("8a8676"), PaintKit.CONCRETE]][clampi(tier, 1, 3) - 1]
 				k.box(o + 0.72, 0.0, 0.0, 0.1 * tier, 0.55 + 0.1 * tier, g, side[0], side[1])
 				k.box(o - 0.9, 0.0, 0.0, 0.1 * tier, 0.5, g, side[0], side[1])
+			"trench_connector": # narrow, with earth on both sides and nothing to fire over
+				var o: float = 0.2 if i % 4 < 2 else -0.2
+				k.box(o, 0.02, 0.0, 1.15, 0.1, g + 0.3, Color("1d170f"), PaintKit.EARTH)
+				for q in [-1.0, 1.0]:
+					k.lump(o + q * 1.2, -0.35, 0.0, 0.65, 0.4 if broken else 0.68, g * 0.64, Color("42372a"), PaintKit.EARTH, i + q, 6)
+					k.box(o + q * 0.6, 0.0, 0.0, 0.08 * tier, 0.4, g, Color("6b5535") if tier == 1 else Color("8a8676"), PaintKit.PLANKS if tier == 1 else PaintKit.STONE)
+			"sap": # a raw furrow with the spoil thrown to the front
+				k.box(0.0, 0.02, 0.0, 0.95, 0.09, g + 0.3, Color("241c12"), PaintKit.EARTH)
+				k.lump(0.95, -0.3, 0.0, 0.6, 0.3 if broken else 0.62, g * 0.62, Color("4f412c"), PaintKit.EARTH, i, 6)
+				k.lump(-0.85, -0.3, 0.0, 0.4, 0.42, g * 0.55, Color("463a28"), PaintKit.EARTH, i + 2, 6)
 			"sandbag_wall": bags(k, 0.0, 0.0, g + 0.25, PI / 2.0, 1 if broken else 3)
 			"barbed_wire":
 				_wire(k, -0.8, 0.0, g)

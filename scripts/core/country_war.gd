@@ -70,7 +70,7 @@ const WEARY_EVERY_SEC: float = 4320.0 ## one less every day.
 
 ## What each piece of defence is worth, standing between the base and the attack. Lines count by length, per 8 m.
 const DEFENCE_WORTH: Dictionary = {
-	"trench": 0.5, "sandbag_wall": 0.25, "barbed_wire": 0.25, "tank_traps": 0.1, "minefield": 0.4,
+	"trench": 0.5, "trench_connector": 0.15, "sap": 0.1, "rifle_pit": 0.2, "dugout": 0.2, "sandbag_wall": 0.25, "barbed_wire": 0.25, "tank_traps": 0.1, "minefield": 0.4,
 	"rifle_pillbox": 0.6, "mg_pillbox": 1.0, "at_pillbox": 0.4, "rifle_garrison": 1.0, "mg_garrison": 1.5,
 	"at_garrison": 0.6, "howitzer_garrison": 0.4, "observation_bunker": 0.4, "bunker_square": 0.5, "bunker_corner": 0.5,
 }
@@ -98,6 +98,8 @@ const BATCH_SLOWER: float = 1.5 ## assumption: Foxhole's factory for it is ten t
 const COVER_MOST: float = 1.4 ## What endless digging would add to a base's cover.
 const COVER_HALFWAY: float = 5.0
 const DEFENCES_MAX: int = 80
+const PIECE_LEAST: float = 0.25 ## assumption: the shortest piece still takes this part of a full one's work.
+const TRENCH_COUNTS_M: float = 24.0 ## assumption: this much trench counts as one of them.
 const REACH_M: float = 200.0 ## How far from its middle a base can build.
 ## What can be built from the country level.
 const BUILDABLE: Array[String] = ["refinery", "factory", "vehicle_garage", "resource_mine", "storage_depot", "barracks", "field_hospital", "watchtower"]
@@ -142,6 +144,7 @@ func bind(p_world: HexWorld, p_economy: LogisticsEconomy, p_builder: BaseBuilder
 	world = p_world
 	economy = p_economy
 	builder = p_builder
+	builder.link_trenches = false
 	deployment = p_deployment
 	vehicles = p_vehicles
 	world.victory_garrison = VICTORY_GARRISON
@@ -306,7 +309,7 @@ func new_sites(faction: String) -> int:
 ## What needs maintenance supplies: everything the army put up itself. Town halls and industry do not, and a
 ## trench that is only earth is kept up by digging.
 func upkept_in(coord: Vector2i) -> Array[Dictionary]:
-	return buildings(coord, "", false).filter(func(s: Dictionary) -> bool: return s["state"] != "blueprint" and not (CountryTrenches.is_trench(s) and int(s["tier"]) == 1) and (DEFENCE_WORTH.has(s["def_id"]) or s["def_id"] in ["fob", "watchtower"]))
+	return buildings(coord, "", false).filter(func(s: Dictionary) -> bool: return s["state"] != "blueprint" and not ((CountryTrenches.is_trench(s) or s["def_id"] == "rifle_pit") and int(s["tier"]) == 1) and (DEFENCE_WORTH.has(s["def_id"]) or s["def_id"] in ["fob", "watchtower"]))
 
 
 ## Hours until the first structure here starts to fall apart, or -1 when they are looked after.
@@ -357,8 +360,16 @@ func _needs_step(faction: String, id: String) -> Dictionary:
 	return _no("That needs %s from technology." % String(TechTree.STEPS[TechTree.step_for(id)]["name"]).to_lower())
 
 
+## How many defences a base looks after. Trenches count by length, however many pieces they are drawn in.
 func works_in(coord: Vector2i) -> int:
-	return buildings(coord).filter(func(s: Dictionary) -> bool: return DEFENCE_WORTH.has(s["def_id"])).size()
+	var n: int = 0
+	var dug: float = 0.0
+	for s in buildings(coord):
+		if CountryTrenches.is_trench(s):
+			dug += CountryTrenches.length(s)
+		elif DEFENCE_WORTH.has(s["def_id"]):
+			n += 1
+	return n + ceili(dug / TRENCH_COUNTS_M)
 
 
 ## Adds up a table of worths over the defences of a base. Given where the attack comes from, a piece on that
@@ -478,6 +489,65 @@ func place(faction: String, coord: Vector2i, def_id: String, at: Vector3, yaw: f
 	_place(def_id, faction, coord, at, yaw, end)
 	country_changed.emit()
 	return {"ok": true, "reason": ""}
+
+
+## What becomes of a line drawn from corner to corner: [{from, to, ok, reason}] for each straight piece.
+func check_line(faction: String, coord: Vector2i, def_id: String, line: PackedVector2Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for i in range(line.size() - 1):
+		var a := Vector3(line[i].x, 0.0, line[i].y)
+		var b := Vector3(line[i + 1].x, 0.0, line[i + 1].y)
+		var check: Dictionary = can_place(faction, coord, def_id, a, 0.0, b)
+		out.append({"from": a, "to": b, "ok": check["ok"], "reason": check["reason"]})
+	return out
+
+
+## Marks out a line, leaving out the pieces that have no room. `yaw` is the way it faces, 0 for every side.
+## Returns {ok, reason, ids}.
+func place_line(faction: String, coord: Vector2i, def_id: String, line: PackedVector2Array, yaw: float = 0.0) -> Dictionary:
+	var ids: Array[String] = []
+	var why: String = "There is nothing to dig."
+	builder.placing_many = true
+	for i in range(line.size() - 1):
+		var a := Vector3(line[i].x, 0.0, line[i].y)
+		var b := Vector3(line[i + 1].x, 0.0, line[i + 1].y)
+		var check: Dictionary = can_place(faction, coord, def_id, a, yaw, b)
+		if check["ok"]:
+			ids.append(_place(def_id, faction, coord, a, yaw, b))
+		else:
+			why = check["reason"]
+	builder.placing_many = false
+	builder.recompute_networks()
+	if not ids.is_empty():
+		country_changed.emit()
+	return {"ok": not ids.is_empty(), "reason": "" if not ids.is_empty() else why, "ids": ids}
+
+
+## Whether something can be taken away again: a plan nobody has finished, or anything that is only earth.
+func can_take_back(faction: String, coord: Vector2i, id: String) -> bool:
+	var s: Dictionary = builder.structures.get(id, {})
+	if s.is_empty() or s["faction"] != faction or Vector2i(s["hex_coord"]) != coord or towns.get(coord, {}).get("faction", "") != faction:
+		return false
+	if s["def_id"] in ["town_hall", "fob"]:
+		return false
+	return s["state"] == "blueprint" or (s["state"] == "built" and int(s["tier"]) == 1 and CountryTrenches.DUG.has(s["def_id"]))
+
+
+## Takes plans and earthworks away and puts what went into them back in store. Returns how many.
+func take_back(faction: String, coord: Vector2i, ids: Array) -> int:
+	var n: int = 0
+	for id in ids:
+		if not can_take_back(faction, coord, id):
+			continue
+		var spent: Dictionary = builder.take_down(id)
+		for mat in spent:
+			if mat != "shovel_work":
+				stock(coord).add_material(mat, int(spent[mat]))
+		n += 1
+	_indexed = -1
+	if n > 0:
+		country_changed.emit()
+	return n
 
 
 ## Adds `count` crates (or vehicles) of one thing to a base's order list. Repeating orders start again.
@@ -804,7 +874,9 @@ func _tick_building(dt: float) -> void:
 
 ## A trench takes as long as it is: the catalogue's work digs 8 m.
 func _digging(s: Dictionary) -> float:
-	return maxf(1.0, CountryTrenches.length(s) / 8.0) if CountryTrenches.is_trench(s) else 1.0
+	if not CountryTrenches.is_trench(s):
+		return 1.0
+	return maxf(PIECE_LEAST, CountryTrenches.length(s) / 8.0) * float(CountryTrenches.QUICK.get(s["def_id"], 1.0))
 
 
 func _on_built(coord: Vector2i, s: Dictionary) -> void:
@@ -1335,7 +1407,8 @@ func _fight(to: Vector2i, attackers: Array, dt: float) -> void:
 	for i in range(attackers.size()):
 		var b: Dictionary = attackers[i]
 		var share: float = forces[i] / total if total > 0.0 else 1.0 / float(attackers.size())
-		_lose(b["from"], b["faction"], defence * KILL_RATE * share * dt)
+		var way: Vector2 = (HexMath.to_world_2d(to, 1.0) - HexMath.to_world_2d(b["from"], 1.0)).normalized()
+		_lose(b["from"], b["faction"], defence * KILL_RATE * share * dt * (1.0 - CountryTrenches.sapped(_structures(b["from"]), way)))
 		_hurt_tanks(b["from"], b["faction"], defence * share, dt)
 	if men_in(to, holder) == 0 and float(towns[to]["guard"]) <= 0.0:
 		_capture(to, attackers)
@@ -1417,7 +1490,8 @@ func _shell(from: Vector2i, faction: String, to: Vector2i, dt: float) -> void:
 func _shells_land(faction: String, to: Vector2i, shells: float) -> void:
 	if knows(faction, "ranging"):
 		shells *= 1.33 # more of them land where they should
-	_lose(to, towns[to]["faction"], shells * GUN_MEN_PER_SHELL)
+	var hidden: float = CountryTrenches.shelter(_structures(to), float(men_in(to, towns[to]["faction"])) + float(towns[to]["guard"]))
+	_lose(to, towns[to]["faction"], shells * GUN_MEN_PER_SHELL * (1.0 - hidden * CountryTrenches.DUGOUT_SAVES))
 	towns[to]["wreck"] = minf(1.0, float(towns[to].get("wreck", 0.0)) + shells * WRECK_PER_SHELL)
 	var targets: Array[Dictionary] = buildings(to, "", false).filter(func(s: Dictionary) -> bool: return s["state"] != "blueprint" and DEFENCE_WORTH.has(s["def_id"]))
 	if not targets.is_empty():
