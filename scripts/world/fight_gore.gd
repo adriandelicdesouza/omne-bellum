@@ -31,6 +31,9 @@ var _loose: Array[Dictionary] = []
 var _lump: int = 0
 
 func _ready() -> void:
+	for kind in ["splat", "pool", "stain", "drip"]: # painted now, not in the middle of the first firefight
+		for take in range(3):
+			picture(kind, take)
 	for spec in [[_splats, SPLATS, 0.35], [_pools, POOLS, 0.5], [_stains, STAINS, 0.22]]:
 		for i in range(spec[1]):
 			var d := Decal.new()
