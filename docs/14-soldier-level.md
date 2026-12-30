@@ -146,8 +146,7 @@ the ground, hits follow the material, and indoors there is a short room echo.
 
 The bullet's crack is built sample by sample for every shot (`crack_synth.gd`) from `gunshot_acoustics.gd`: an N-shaped wave whose length grows
 with the distance from the path, the ground's reflection when the geometry puts it, returns from the trees and walls around the listener, and
-small returns off the ground. A near one is squeezed and given a heavy body, is nearly as loud as your own rifle at a
-metre, and everything else drops for a moment after it. Every crack comes back a few times off the land and rings out in a wide reverb. Handguns, rifles (machine guns included), sniper rifles, autocannon and tank guns each have their own crack
+small returns off the ground. Handguns, rifles (machine guns included), sniper rifles, autocannon and tank guns each have their own crack
 (`CrackSynth.TYPES`); nothing on the soldier level fires the last two yet. It is heard only ahead of the muzzle, inside the bullet's cone, until it stops or falls below the speed of sound.
 In front of a rifle you hear crack, then blast; beside it only a boom; behind it a thin, fainter shot. A round that glances off whines away along its new path, built for it like a crack (`ricochet_synth.gd`); one that comes out of a wall or trunk
 brings chips, splinters or earth with it. A grenade sends fragments whirring and earth falling, and near it, or with another man's muzzle by
@@ -159,6 +158,7 @@ Godot dulls every quiet 3D sound by itself, so `SoundBank.OPEN_HZ` switches that
 python tools/sounds/build.py SOURCES /tmp/w
 godot --headless --path . --script res://tools/sounds/pack.gd -- /tmp/w
 ```
+A near crack is played turned up 8 dB (`CRACK_UP_DB`).
 
 ## Not there yet
 
