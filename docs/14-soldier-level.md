@@ -125,7 +125,9 @@ The bullet's crack is built sample by sample for every shot (`crack_synth.gd`) f
 with the distance from the path, the ground's reflection when the geometry puts it, returns from the trees and walls around the listener, and
 small returns off the ground. Handguns, rifles (machine guns included), sniper rifles, autocannon and tank guns each have their own crack
 (`CrackSynth.TYPES`); nothing on the soldier level fires the last two yet. It is heard only ahead of the muzzle, inside the bullet's cone, until it stops or falls below the speed of sound.
-In front of a rifle you hear crack, then blast; beside it only a boom; behind it a thin, fainter shot. The weapon in the player's hands is
+In front of a rifle you hear crack, then blast; beside it only a boom; behind it a thin, fainter shot. A round that glances off whines away along its new path, built for it like a crack (`ricochet_synth.gd`); one that comes out of a wall or trunk
+brings chips, splinters or earth with it. A grenade sends fragments whirring and earth falling, and near it, or with another man's muzzle by
+your head, the ears ring: a short tone that dies away within five seconds. The weapon in the player's hands is
 heard too: brought up, let down, rested, shaken by a quick turn or a run, its bolt, belts, pouches and the empty cases on a hard floor.
 Godot dulls every quiet 3D sound by itself, so `SoundBank.OPEN_HZ` switches that off; only distance, walls and stunned ears take high notes away. Over the map, `country_sound.gd` sounds only where there is fighting. To rebuild the files:
 
