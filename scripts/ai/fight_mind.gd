@@ -310,6 +310,8 @@ func _carry_out(mind: Mind, step_name: String, threat: Vector3, goal_at: Vector3
 				mind.shoot_at = threat + Vector3(0.0, 0.7, 0.0)
 	else:
 		mind.spot = going
+	if m.jammed:
+		m.reload()
 	if mind.target == null and mind.shoot_at == Vector3.INF and m.rounds_left() < int(m.arm()["magazine"]) * 0.45:
 		m.reload()
 
@@ -591,7 +593,7 @@ func _point(mind: Mind, dt: float) -> void:
 	var pitch := atan2(to.y, Vector2(to.x, to.z).length()) + lift
 	_turn(m, yaw + mind.error.x + wander.x, pitch + mind.error.y + wander.y - m.recoil.y * 0.5, dt, 1.0)
 	m.pull_in(-m.ride) # he holds it down, as the player does with the mouse
-	if m.rounds_left() == 0:
+	if m.rounds_left() == 0 or m.jammed:
 		m.reload()
 		return
 	if m.busy() or m.aim < 0.75:

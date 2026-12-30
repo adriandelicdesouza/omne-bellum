@@ -16,6 +16,7 @@ func run(t: SceneTree) -> void:
 	_test_air(t)
 	_test_weapon_shapes(t)
 	_test_falls(t)
+	_test_failures(t)
 	_test_fight_ends(t)
 	_test_handover(t)
 	_test_screen(t)
@@ -254,6 +255,13 @@ func _test_handling(t: SceneTree) -> void:
 		hip.yaw -= 0.03
 		hip.step(1.0 / 60.0, g)
 	t.check(hip.lag.x < -0.005, "Handling: in the shoulder it trails behind")
+	t.check(hip.askew().x > 0.008, "Handling: and the front sight runs ahead of the rear one into the turn (%.1f mrad)" % (hip.askew().x * 1000.0))
+	var rear := hip.lag.x
+	for i in range(3):
+		hip.step(1.0 / 60.0, g)
+	t.check(hip.lag.x < rear, "Handling: the rear sight gets there after it")
+	_run(hip, g, 1.2)
+	t.check(hip.askew().length() < 0.001 and hip.lag.length() < 0.002, "Handling: and the two come back into line")
 
 
 func _test_pressed(t: SceneTree) -> void:
@@ -431,6 +439,52 @@ func _test_weapon_shapes(t: SceneTree) -> void:
 
 
 ## A body falls, comes to rest on the ground, stays in one piece and close by, wherever he stood.
+## Things go wrong in a man's hands, more often hurt, spent, loaded down or under fire (issue 40).
+func _test_failures(t: SceneTree) -> void:
+	var g := _bare().ground
+	var well := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+	var hurt := Rifleman.new(2, "west", "rifleman", Vector3.ZERO)
+	hurt.hurt("arm", 0.5, -1)
+	hurt.stamina = 0.2
+	t.check(hurt.stoppage_odds() > well.stoppage_odds() * 3.0, "Failures: stoppages are likelier with a wounded arm and no breath (%.2f%% against %.2f%% a round)" % [hurt.stoppage_odds() * 100.0, well.stoppage_odds() * 100.0])
+	t.check(Rifleman.new(3, "west", "machine_gunner", Vector3.ZERO).clumsiness() > well.clumsiness(), "Failures: a heavier load tells too")
+	var fumbled := {"well": 0, "hurt": 0}
+	for who in fumbled:
+		var m := Rifleman.new(7, "west", "rifleman", Vector3.ZERO)
+		for i in range(150):
+			m.wounds.clear()
+			m.pain = 0.0
+			m.stamina = 1.0
+			if who == "hurt":
+				m.wounds.append({"part": "arm", "bleed": 0.0, "dressed": false, "tied": false})
+			m.gun()["mag"] = 5
+			m.gun()["pouches"] = [30, 30]
+			m.reload()
+			var went := false
+			for k in range(600):
+				m.step(1.0 / 60.0, g)
+				went = went or m.events.any(func(e: Array) -> bool: return e[0] in ["mag_drop", "reseat"])
+				if not m.busy():
+					break
+			fumbled[who] += 1 if went else 0
+			if m.busy() or int(m.gun()["mag"]) != 30:
+				t.check(false, "Failures: a fumbled reload still ends with a fresh magazine in")
+				return
+	t.check(fumbled["hurt"] > fumbled["well"] * 3 and fumbled["hurt"] > 20, "Failures: reloads go wrong far more with a wounded arm (%d of 150 against %d)" % [fumbled["hurt"], fumbled["well"]])
+	var m := Rifleman.new(4, "west", "rifleman", Vector3.ZERO)
+	_run(m, g, 1.0)
+	m.jammed = true
+	var had := m.rounds_left()
+	m.trigger = true
+	m.step(1.0 / 60.0, g)
+	t.check(m.events.any(func(e: Array) -> bool: return e[0] == "click_dead") and m.rounds_left() == had, "Failures: nothing fires through a stoppage")
+	m.trigger = false
+	t.check(m.reload() and m.action["kind"] == "clear", "Failures: the reload key clears it")
+	_run(m, g, 3.0)
+	m.trigger = true
+	_run(m, g, 0.3)
+	t.check(not m.jammed and m.rounds_left() < had, "Failures: and then it fires again")
+
 func _test_falls(t: SceneTree) -> void:
 	var f := Firefight.new({"seed": 5, "terrain": "hills", "works": 0.9, "attackers": "west", "west": _men(12, "w"), "east": _men(12, "e")})
 	var farthest := 0.0

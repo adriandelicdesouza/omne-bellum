@@ -231,6 +231,7 @@ func _advance(b: Dictionary, to: Vector3, v: Vector3, dt: float) -> float:
 	var end := float(meets.get("t", 1.0))
 	var whom: Rifleman = null
 	var part := ""
+	var spot := ""
 	for m in men:
 		if m.dead or m.id == b["by"] or b["through"].has(m.id):
 			continue
@@ -244,44 +245,45 @@ func _advance(b: Dictionary, to: Vector3, v: Vector3, dt: float) -> float:
 					m.press(float(press[0]) * (1.0 - miss / (float(press[1]) + 1.0)), float(press[2]))
 			if from.distance_to(close) <= length * end + 0.5:
 				passed.emit(close, b["start"], v.length(), m)
-		if miss > 2.2:
+		if miss > HitBody.REACH_M:
 			continue
 		var found := strike(m, from, to)
 		if not found.is_empty() and found[0] < end:
 			end = found[0]
 			whom = m
 			part = found[1]
+			spot = found[2]
 	b["pos"] = from.lerp(to, end)
 	b["vel"] = v
 	b["gone"] = float(b["gone"]) + length * end
 	if whom != null:
-		_wound(b, whom, part)
+		_wound(b, whom, part, spot)
 		return dt * (1.0 - end)
 	if meets.is_empty():
 		return 0.0
 	return _through(b, meets, v, dt * (1.0 - end))
 
-## Which part of a man a segment meets first: [share of its length, part], or [].
+## Which part of a man a segment meets first: [share of its length, part, what he is told], or [].
 static func strike(m: Rifleman, from: Vector3, to: Vector3) -> Array:
-	var p := m.body()
+	if m.fit():
+		return HitBody.strike(m.joints(), from, to)
+	var p := m.body() # down on the ground
 	var best: Array = []
-	for limb in [["head", p[0], p[0], 0.115], ["torso", p[1], p[2], 0.185], ["leg", p[2], p[3], 0.125], ["arm", p[1], p[1].lerp(p[2], 0.75), 0.25]]:
+	for limb in [["head", p[0], p[0], 0.135], ["torso", p[1], p[2], 0.19], ["leg", p[2], p[3], 0.13]]:
 		var pts := Geometry3D.get_closest_points_between_segments(from, to, limb[1], limb[2] + Vector3(0.0, 0.001, 0.0))
 		if pts[0].distance_to(pts[1]) > limb[3]:
 			continue
 		var t := from.distance_to(pts[0]) / maxf(0.001, from.distance_to(to))
-		if limb[0] == "arm" and not best.is_empty() and best[1] == "torso":
-			continue # the arm is the rim round the chest
 		if best.is_empty() or t < best[0] - 0.0001:
-			best = [t, limb[0]]
+			best = [t, limb[0], {"head": "head", "torso": "body", "leg": "leg"}[limb[0]]]
 	return best
 
-func _wound(b: Dictionary, m: Rifleman, part: String) -> void:
+func _wound(b: Dictionary, m: Rifleman, part: String, spot: String) -> void:
 	var speed: float = (b["vel"] as Vector3).length()
 	var hard := clampf(SmallArms.energy(b["arm"], speed) / 1500.0, 0.12, 1.5)
 	b["through"][m.id] = true
 	m.shoved(b["pos"], (b["vel"] as Vector3).normalized() * clampf(hard, 0.3, 1.5) * 2.4, false) # assumption: more than a bullet's momentum gives, as in every film
-	m.hurt(part, hard, b["by"])
+	m.hurt(part, hard, b["by"], spot)
 	hit.emit(m, part, b["by"])
 	struck.emit(b["pos"], -(b["vel"] as Vector3).normalized(), "body")
 	b["vel"] = (b["vel"] as Vector3).rotated(Vector3.UP, _rng.randfn(0.0, 0.10)) * (0.78 if part in ["arm", "leg"] else 0.5)

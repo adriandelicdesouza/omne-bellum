@@ -21,6 +21,7 @@ var held := HeldWeapon.new()
 var third: bool = false
 var locked: bool = false ## The keys do something else for now.
 var shake: float = 0.0
+var _jammed: bool = false
 var bearing_shown: float = 0.0
 var _pace: float = 1.0
 var _stance: float = Rifleman.STANDING
@@ -245,8 +246,13 @@ func after_step() -> void:
 	if man == null:
 		return
 	for e in man.events:
-		if e[0] == "shot":
-			held.fired(camera.global_basis, man) # felt in the weapon and the hands; his view keeps still
+		match e[0]:
+			"shot": held.fired(camera.global_basis, man) # felt in the weapon and the hands; his view keeps still
+			"mag_drop": said.emit("The magazine slips from your hand.")
+			"reseat": said.emit("The magazine did not seat.")
+	if man.jammed and not _jammed:
+		said.emit("Stoppage. Press R to clear it.")
+	_jammed = man.jammed
 
 ## Once for every picture. `part` is how far the picture is between two steps.
 func look(dt: float, before: Vector3, part: float) -> void:
