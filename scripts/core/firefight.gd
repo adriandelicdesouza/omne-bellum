@@ -1,0 +1,345 @@
+class_name Firefight
+extends RefCounted
+## One fight for one place, with everybody in it: the men on both sides, every bullet and grenade in the
+## air, and who holds the ground (D10). It runs without a picture. The AI steers its men from outside,
+## through the same orders the player's keys give (D21).
+
+signal shot(who: Rifleman, from: Vector3, dir: Vector3)
+signal struck(at: Vector3, normal: Vector3, material: String)
+signal hit(whom: Rifleman, part: String, by: int)
+signal fell(whom: Rifleman)
+signal burst(at: Vector3, kind: String)
+signal passed(at: Vector3, from: Vector3, speed: float, who: Rifleman) ## A bullet went close by him.
+signal did(who: Rifleman, event: Array)
+signal ended(result: Dictionary)
+
+const STEP: float = 1.0 / 60.0
+const HOLD_SEC: float = 25.0 ## The attackers must have the place to themselves for this long.
+const PLACE_R: float = 34.0
+const BREAK_OFF: float = 0.3 ## Same as CountryWar.BREAK_OFF_RATIO.
+
+var ground: FightGround
+var men: Array[Rifleman] = []
+var attackers: String = "west"
+var defenders: String = "east"
+var time: float = 0.0
+var held: float = 0.0 ## Seconds the attackers have had the place.
+var started: Dictionary = {} ## side -> men at the beginning
+var waiting: Dictionary = {} ## side -> [soldier ids] who come up when there is room
+var bullets: Array[Dictionary] = []
+var grenades: Array[Dictionary] = []
+var result: Dictionary = {}
+var fired: Dictionary = {"west": 0, "east": 0}
+var at_once: int = 22 ## Men a side has on the ground together. More of them follow as these fall.
+
+var _next_id: int = 0
+var _rng := RandomNumberGenerator.new()
+var _due: Dictionary = {}
+
+## setup: {seed, terrain, works, wreck, attackers, west: [soldier ids], east: [...]}
+func _init(setup: Dictionary) -> void:
+	_rng.seed = int(setup.get("seed", 1))
+	ground = FightGround.new(int(setup.get("seed", 1)), setup.get("terrain", "plains"), float(setup.get("works", 0.4)), float(setup.get("wreck", 0.0)))
+	attackers = setup.get("attackers", "west")
+	defenders = "east" if attackers == "west" else "west"
+	at_once = int(setup.get("at_once", at_once))
+	for side in ["west", "east"]:
+		var who: Array = (setup.get(side, []) as Array).duplicate()
+		started[side] = who.size()
+		waiting[side] = who
+		_due[side] = 0.0
+		for i in range(mini(at_once, who.size())):
+			_bring(side, true)
+
+func _bring(side: String, at_start: bool) -> Rifleman:
+	var soldier: String = String((waiting[side] as Array).pop_front())
+	var n := men.filter(func(m: Rifleman) -> bool: return m.side == side).size()
+	# One in five carries the machine gun, one in nine a scoped rifle, one in eight the dressings.
+	var kit := "rifleman"
+	if n % 5 == 1:
+		kit = "machine_gunner"
+	elif n % 9 == 3:
+		kit = "marksman"
+	elif n % 8 == 4:
+		kit = "medic"
+	var at: Vector3
+	if side == attackers:
+		at = _start_spot(n) if at_start else _start_spot(n % 6)
+	elif at_start:
+		at = _post_for(n)
+	else:
+		at = ground.on(Vector2(_rng.randf_range(-8.0, 8.0), -FightGround.HALF + 6.0))
+	var m := Rifleman.new(_next_id, side, kit, at, int(_rng.seed))
+	_next_id += 1
+	m.soldier_id = soldier
+	m.yaw = 0.0 if side == attackers else PI
+	m.team = n / 5
+	men.append(m)
+	return m
+
+func _start_spot(n: int) -> Vector3:
+	var p := Vector2((n % 5 - 2) * 4.0 + (n / 5 - 1.5) * 26.0, 150.0 + (n % 2) * 3.0)
+	for r in range(12):
+		var q := ground.on(p + Vector2(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-0.5, 0.5)) * r)
+		if ground.fits(q, 1.8):
+			return q
+	return ground.on(p)
+
+func _post_for(n: int) -> Vector3:
+	if n < ground.posts.size():
+		return ground.posts[n]["pos"]
+	for _i in range(20):
+		var q := ground.on(Vector2(_rng.randf_range(-30.0, 30.0), _rng.randf_range(-70.0, -20.0)))
+		if ground.fits(q, 1.8):
+			return q
+	return ground.middle
+
+# ------------------------------------------------------------------ who is there
+
+func enemy_of(side: String) -> String:
+	return "east" if side == "west" else "west"
+
+func fit_men(side: String) -> Array[Rifleman]:
+	return men.filter(func(m: Rifleman) -> bool: return m.side == side and m.fit())
+
+## Everybody a side still has: on their feet here, or on the way.
+func left(side: String) -> int:
+	return fit_men(side).size() + (waiting[side] as Array).size()
+
+func player() -> Rifleman:
+	for m in men:
+		if m.player:
+			return m
+	return null
+
+## Puts the player in another man's boots: the fit one of his side nearest to `near`, or the next to come up.
+func take_over(side: String, near: Vector3, kit: String = "") -> Rifleman:
+	var best: Rifleman = null
+	var least := INF
+	for m in fit_men(side):
+		if m.player:
+			continue
+		var d := m.pos.distance_to(near) + (0.0 if kit.is_empty() or m.kit == kit else 500.0)
+		if d < least:
+			least = d
+			best = m
+	if best == null and not (waiting[side] as Array).is_empty():
+		best = _bring(side, false)
+	if best != null:
+		for m in men:
+			m.player = false
+		best.player = true
+		best.trigger = false
+	return best
+
+func in_place(side: String) -> int:
+	var n := 0
+	for m in men:
+		if m.side == side and m.fit() and Vector2(m.pos.x - ground.middle.x, m.pos.z - ground.middle.z).length() < PLACE_R:
+			n += 1
+	return n
+
+# ------------------------------------------------------------------ time
+
+func step(dt: float) -> void:
+	if not result.is_empty():
+		return
+	time += dt
+	ground.step(dt)
+	for m in men:
+		if m.dead:
+			continue
+		var was_fit := m.fit()
+		m.step(dt, ground)
+		for e in m.events:
+			match e[0]:
+				"shot": _loose(m, e[1], e[2])
+				"grenade": grenades.append({"kind": e[1], "pos": e[2], "vel": e[3], "left": float(SmallArms.grenade(e[1])["fuse"]), "by": m.id})
+			did.emit(m, e)
+		if was_fit and not m.fit():
+			fell.emit(m)
+	_fly(dt)
+	_roll(dt)
+	_relieve(dt)
+	_decide(dt)
+
+func _loose(m: Rifleman, from: Vector3, dir: Vector3) -> void:
+	var id: String = m.gun()["id"]
+	fired[m.side] = int(fired[m.side]) + 1
+	bullets.append({"pos": from, "vel": dir * float(SmallArms.arm(id)["speed"]) + m.vel, "arm": id, "by": m.id, "side": m.side, "g7": float(SmallArms.cartridge(id)["g7"]), "start": from, "gone": 0.0, "near": {}, "through": {}})
+	shot.emit(m, from, dir)
+
+func _fly(dt: float) -> void:
+	var keep: Array[Dictionary] = []
+	for b in bullets:
+		var time_left := dt
+		for _turn in range(5): # it may go through several things in one step
+			var next := SmallArms.fly(b["pos"], b["vel"], b["g7"], time_left)
+			time_left = _advance(b, next[0], next[1], time_left)
+			if time_left <= 0.0:
+				break
+		if (b["vel"] as Vector3).length() > 60.0 and float(b["gone"]) < 1200.0 and (b["pos"] as Vector3).y > -40.0:
+			keep.append(b)
+	bullets = keep
+
+## Takes a bullet to `to` or to what it meets first. Returns the time it still has to fly in this step.
+func _advance(b: Dictionary, to: Vector3, v: Vector3, dt: float) -> float:
+	var from: Vector3 = b["pos"]
+	var length := from.distance_to(to)
+	var meets := ground.trace(from, to) if absf(from.x) < FightGround.HALF and absf(from.z) < FightGround.HALF else {}
+	var end := float(meets.get("t", 1.0))
+	var whom: Rifleman = null
+	var part := ""
+	for m in men:
+		if m.dead or m.id == b["by"] or b["through"].has(m.id):
+			continue
+		var close := Geometry3D.get_closest_point_to_segment(m.pos + Vector3(0.0, 0.8, 0.0), from, to)
+		var miss := close.distance_to(m.pos + Vector3(0.0, 0.8, 0.0))
+		if miss < 6.0 and float(b["gone"]) + from.distance_to(close) > 8.0 and not b["near"].has(m.id):
+			b["near"][m.id] = true
+			if m.side != b["side"] and from.distance_to(close) <= length * end + 0.5:
+				m.suppression = minf(1.0, m.suppression + 0.20 * (1.0 - miss / 7.0))
+			if from.distance_to(close) <= length * end + 0.5:
+				passed.emit(close, b["start"], v.length(), m)
+		if miss > 2.2:
+			continue
+		var found := strike(m, from, to)
+		if not found.is_empty() and found[0] < end:
+			end = found[0]
+			whom = m
+			part = found[1]
+	b["pos"] = from.lerp(to, end)
+	b["vel"] = v
+	b["gone"] = float(b["gone"]) + length * end
+	if whom != null:
+		_wound(b, whom, part)
+		return dt * (1.0 - end)
+	if meets.is_empty():
+		return 0.0
+	return _through(b, meets, v, dt * (1.0 - end))
+
+## Which part of a man a segment meets first: [share of its length, part], or [].
+static func strike(m: Rifleman, from: Vector3, to: Vector3) -> Array:
+	var p := m.body()
+	var best: Array = []
+	for limb in [["head", p[0], p[0], 0.115], ["torso", p[1], p[2], 0.185], ["leg", p[2], p[3], 0.125], ["arm", p[1], p[1].lerp(p[2], 0.75), 0.25]]:
+		var pts := Geometry3D.get_closest_points_between_segments(from, to, limb[1], limb[2] + Vector3(0.0, 0.001, 0.0))
+		if pts[0].distance_to(pts[1]) > limb[3]:
+			continue
+		var t := from.distance_to(pts[0]) / maxf(0.001, from.distance_to(to))
+		if limb[0] == "arm" and not best.is_empty() and best[1] == "torso":
+			continue # the arm is the rim round the chest
+		if best.is_empty() or t < best[0] - 0.0001:
+			best = [t, limb[0]]
+	return best
+
+func _wound(b: Dictionary, m: Rifleman, part: String) -> void:
+	var speed: float = (b["vel"] as Vector3).length()
+	var hard := clampf(SmallArms.energy(b["arm"], speed) / 1500.0, 0.12, 1.5)
+	b["through"][m.id] = true
+	m.hurt(part, hard, b["by"])
+	hit.emit(m, part, b["by"])
+	struck.emit(b["pos"], -(b["vel"] as Vector3).normalized(), "body")
+	b["vel"] = (b["vel"] as Vector3).rotated(Vector3.UP, _rng.randfn(0.0, 0.10)) * (0.78 if part in ["arm", "leg"] else 0.5)
+	b["pos"] = (b["pos"] as Vector3) + (b["vel"] as Vector3).normalized() * 0.02
+
+func _through(b: Dictionary, meets: Dictionary, v: Vector3, time_left: float) -> float:
+	var dir := v.normalized()
+	struck.emit(meets["pos"], meets["normal"], meets["mat"])
+	var square := absf(dir.dot(meets["normal"]))
+	var speed := v.length()
+	# A flat strike on earth or stone skips off
+	if square < 0.16 and meets["mat"] in ["earth", "stone"] and _rng.randf() < 0.5:
+		b["vel"] = (dir.bounce(meets["normal"]) + Vector3(_rng.randfn(0.0, 0.08), _rng.randf_range(0.0, 0.1), _rng.randfn(0.0, 0.08))).normalized() * speed * 0.45
+		b["pos"] = (meets["pos"] as Vector3) + (meets["normal"] as Vector3) * 0.03
+		return time_left
+	var after := SmallArms.after(b["arm"], speed, meets["mat"], meets["thick"])
+	if after < 60.0:
+		b["vel"] = Vector3.ZERO
+		return 0.0
+	var bent := 0.05 * (1.0 - after / speed)
+	b["vel"] = (dir + Vector3(_rng.randfn(0.0, bent), _rng.randfn(0.0, bent), _rng.randfn(0.0, bent))).normalized() * after
+	b["pos"] = (meets["pos"] as Vector3) + dir * (float(meets["thick"]) + 0.02)
+	b["gone"] = float(b["gone"]) + float(meets["thick"])
+	struck.emit(b["pos"], dir, meets["mat"])
+	return time_left
+
+func _roll(dt: float) -> void:
+	for g in grenades:
+		g["left"] = float(g["left"]) - dt
+		var v: Vector3 = g["vel"]
+		v.y -= SmallArms.G * dt
+		var to: Vector3 = g["pos"] + v * dt
+		var meets := ground.trace(g["pos"], to)
+		if meets.is_empty():
+			g["pos"] = to
+		else:
+			var n: Vector3 = meets["normal"]
+			g["pos"] = (meets["pos"] as Vector3) + n * 0.04
+			v = v.bounce(n) * (0.32 if meets["mat"] == "earth" else 0.45)
+			if v.length() < 0.6:
+				v = Vector3.ZERO
+			elif v.length() > 1.5:
+				did.emit(null, ["bounce", g["pos"]])
+		g["vel"] = v
+		if float(g["left"]) <= 0.0:
+			_go_off(g)
+	grenades = grenades.filter(func(g: Dictionary) -> bool: return float(g["left"]) > 0.0)
+
+func _go_off(g: Dictionary) -> void:
+	var spec := SmallArms.grenade(g["kind"])
+	var at: Vector3 = g["pos"] + Vector3(0.0, 0.12, 0.0)
+	if g["kind"] == "smoke":
+		ground.add_smoke(at, spec["radius"], spec["lasts"])
+		burst.emit(at, "smoke")
+		return
+	burst.emit(at, "frag")
+	for m in men:
+		if m.dead:
+			continue
+		var d := m.pos.distance_to(at)
+		if d > float(spec["reach"]) * 1.6:
+			continue
+		m.suppression = minf(1.0, m.suppression + 1.2 * (1.0 - d / (float(spec["reach"]) * 1.6)))
+		if d > float(spec["reach"]):
+			continue
+		# Fragments fly straight: count the parts of him the burst can see
+		for i in range(4):
+			var part: String = ["head", "torso", "arm", "leg"][i]
+			var p: Vector3 = [m.body()[0], m.body()[1].lerp(m.body()[2], 0.3), m.body()[1].lerp(m.body()[2], 0.7), m.body()[2].lerp(m.body()[3], 0.5)][i]
+			if not ground.trace(at, p).is_empty():
+				continue
+			var chance := clampf(1.0 - (d - float(spec["lethal"])) / (float(spec["reach"]) - float(spec["lethal"])), 0.0, 1.0)
+			if _rng.randf() < chance * chance * lerpf(0.35, 0.8, m.stance):
+				m.hurt(part, lerpf(0.35, 1.2, chance) * (1.6 if d < 1.5 else 1.0), g["by"])
+				hit.emit(m, part, g["by"])
+		if not m.fit():
+			fell.emit(m)
+
+## Men who fall are replaced from those still on the road, a few at a time.
+func _relieve(dt: float) -> void:
+	for side in ["west", "east"]:
+		_due[side] = float(_due[side]) - dt
+		if float(_due[side]) <= 0.0 and not (waiting[side] as Array).is_empty() and fit_men(side).size() < at_once:
+			_bring(side, false)
+			_due[side] = 6.0
+
+func _decide(dt: float) -> void:
+	if in_place(attackers) > 0 and in_place(defenders) == 0:
+		held += dt
+	else:
+		held = maxf(0.0, held - dt * 0.5)
+	if held >= HOLD_SEC or left(defenders) == 0:
+		finish(attackers)
+	elif left(attackers) == 0 or float(left(attackers)) < float(started[attackers]) * BREAK_OFF:
+		finish(defenders)
+
+func finish(winner: String) -> void:
+	if not result.is_empty():
+		return
+	result = {"winner": winner, "attackers": attackers, "seconds": time, "fired": fired.duplicate(), "started": started.duplicate(), "lost": {"west": [], "east": []}}
+	for m in men:
+		# A man who has fainted lives if his side has the ground and he is not bleeding away
+		if m.dead or (m.out and (m.side != winner or m.bleeding() > 0.008)):
+			result["lost"][m.side].append(m.soldier_id)
+	ended.emit(result)
