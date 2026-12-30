@@ -38,6 +38,9 @@ var _known_nodes: Dictionary = {} # coord -> Node3D for bases of the other side
 var _movers: Dictionary = {} # id -> Node3D
 var _paths: Dictionary = {} # id -> PackedVector3Array
 var _men: MultiMeshInstance3D
+var _land: Array[MeshInstance3D] = []
+var _plants: Array[MultiMeshInstance3D] = []
+var _broad: Array[Mesh] = [] ## The full tree, and a light one for weak graphics.
 var daylight: float = 1.0: ## Smoke has no light of its own to go by, so it is told.
 	set(v):
 		daylight = v
@@ -238,6 +241,7 @@ func _build_land() -> void:
 			mi.mesh = _land_piece(x0, z0, mini(piece, _w - 1 - x0), mini(piece, _h - 1 - z0))
 			mi.material_override = mat
 			add_child(mi)
+			_land.append(mi)
 
 
 func _land_piece(x0: int, z0: int, nx: int, nz: int) -> ArrayMesh:
@@ -390,7 +394,8 @@ func _build_plants() -> void:
 	found.resize(land.size())
 	var task: int = WorkerThreadPool.add_group_task(func(i: int) -> void: found[i] = _plants_in(land[i]), land.size())
 	WorkerThreadPool.wait_for_group_task_completion(task)
-	var kinds: Array[Mesh] = [_broadleaf(), _conifer()]
+	_broad = [_broadleaf(false), _broadleaf(true)]
+	var kinds: Array[Mesh] = [_broad[0], _conifer()]
 	for i in range(land.size()):
 		for k in range(2):
 			var spots: Array = found[i][k]
@@ -408,6 +413,18 @@ func _build_plants() -> void:
 			var node := MultiMeshInstance3D.new()
 			node.multimesh = mm
 			add_child(node)
+			_plants.append(node)
+
+
+## Leaves out what costs most on weak graphics: the shadows of the hills, and on low some of the trees.
+func set_detail(look: Dictionary) -> void:
+	var full: bool = look["ssao"]
+	for mi in _land:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if full else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for node in _plants:
+		if _broad.has(node.multimesh.mesh):
+			node.multimesh.mesh = _broad[0 if full else 1]
+		node.multimesh.visible_instance_count = -1 if look["grass"] >= 0.5 else node.multimesh.instance_count / 2
 
 
 func _plants_in(coord: Vector2i) -> Array:
@@ -438,12 +455,22 @@ func _plants_in(coord: Vector2i) -> Array:
 			var kind: int = 1 if y > 9.0 or rng.randf() < tint.b + 0.12 * tint.g else 0
 			var tall: float = rng.randf_range(0.75, 1.35)
 			out[kind].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(tall, tall * rng.randf_range(0.85, 1.2), tall)), Vector3(x, y - 0.1, z)))
+	for spots in out: # every other tree first, so half of them still covers the whole tile
+		var first: Array = []
+		var second: Array = []
+		for i in range(spots.size()):
+			(first if i % 2 == 0 else second).append(spots[i])
+		spots.assign(first + second)
 	return out
 
 
-func _broadleaf() -> Mesh:
+func _broadleaf(light: bool) -> Mesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if light:
+		_blob(st, Vector3(0.0, 1.4, 0.0), Vector3(1.05, 1.05, 1.05), Color(0.19, 0.29, 0.10), 5, 5, 2)
+		_blob(st, Vector3(0.5, 1.05, 0.2), Vector3(0.7, 0.65, 0.7), Color(0.17, 0.26, 0.09), 9, 5, 2)
+		return _painted(st)
 	_blob(st, Vector3(0.0, 0.45, 0.0), Vector3(0.14, 0.6, 0.14), Color(0.24, 0.18, 0.12), 1)
 	_blob(st, Vector3(0.0, 1.55, 0.0), Vector3(0.95, 0.85, 0.95), Color(0.19, 0.29, 0.10), 5)
 	_blob(st, Vector3(0.55, 1.25, 0.25), Vector3(0.62, 0.55, 0.62), Color(0.16, 0.25, 0.09), 9)
@@ -471,11 +498,11 @@ func _conifer() -> Mesh:
 	return _painted(st)
 
 
-## A lumpy ball of 80 faces.
-func _blob(st: SurfaceTool, at: Vector3, r: Vector3, color: Color, salt: int) -> void:
+## A lumpy ball.
+func _blob(st: SurfaceTool, at: Vector3, r: Vector3, color: Color, salt: int, sides: int = 7, rings: int = 4) -> void:
 	var ball := SphereMesh.new()
-	ball.radial_segments = 7
-	ball.rings = 4
+	ball.radial_segments = sides
+	ball.rings = rings
 	ball.radius = 1.0
 	ball.height = 2.0
 	var arr: Array = ball.get_mesh_arrays()

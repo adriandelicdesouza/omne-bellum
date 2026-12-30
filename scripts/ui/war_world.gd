@@ -56,6 +56,8 @@ func _ready() -> void:
 	view = ContinentView.new()
 	add_child(view)
 	view.build(war, me)
+	add_to_group("picture_detail")
+	PictureDetail.apply(get_viewport())
 	_far = view.size() * 2.1
 	camera = Camera3D.new()
 	camera.fov = 42.0
@@ -96,6 +98,13 @@ func _light() -> void:
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	_sun.shadow_blur = 1.4
 	add_child(_sun)
+
+
+## The player's Picture detail, or what suits this graphics chip.
+func set_detail(look: Dictionary) -> void:
+	_env.ssao_enabled = look["ssao"]
+	_sun.directional_shadow_mode = look["splits"]
+	view.set_detail(look)
 
 
 ## The hour shows, but night stays bright enough to work by.

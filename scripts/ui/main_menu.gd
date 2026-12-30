@@ -20,6 +20,7 @@ func _ready() -> void:
 	WarDirector.campaign_active = false
 	UserSettings.load_file()
 	UserSettings.apply()
+	PictureDetail.apply(get_viewport())
 	_backdrop()
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -201,6 +202,15 @@ func _settings() -> void:
 		UserSettings.put("fullscreen", not UserSettings.values["fullscreen"])
 		UserSettings.apply()
 		name_it.call())
+	var detail: Button = _choice("", Callable())
+	var say_detail := func() -> void:
+		var level: int = int(UserSettings.values["detail"])
+		detail.text = "Picture detail: %s" % ("chosen for this PC (%s)" % PictureDetail.NAMES[PictureDetail.suggested()] if level == 0 else PictureDetail.NAMES[level])
+	say_detail.call()
+	detail.pressed.connect(func() -> void:
+		UserSettings.put("detail", float((int(UserSettings.values["detail"]) + 1) % 4))
+		PictureDetail.apply(get_viewport())
+		say_detail.call())
 	_gap(8.0)
 	for words in ["Left mouse: pick, or drag the land", "Right mouse: turn and tilt", "Wheel: closer and further", "W A S D: move    Q E: turn    H: home", "Space: pause    1 2 3: speed    T: technology    F5: save"]:
 		_page.add_child(WarWindow._text(words, 14, WarWindow.DIM))
@@ -213,7 +223,7 @@ func _credits() -> void:
 		_page.add_child(_long(words))
 	for m in Credits.MODELS:
 		_page.add_child(WarWindow._text("%s, by %s" % [m[1], m[2]], 13, WarWindow.DIM))
-	_page.add_child(_long("Voxel ground by Zylann's godot_voxel, under the MIT licence. Made with the Godot Engine, under the MIT licence."))
+	_page.add_child(_long("Made with the Godot Engine, under the MIT licence."))
 	_choice("Back", func() -> void: show_page("home"))
 
 
