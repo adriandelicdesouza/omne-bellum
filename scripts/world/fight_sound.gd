@@ -23,7 +23,9 @@ const BACKS: int = 14 ## The strongest of them, for a crack.
 const HITS_HEARD_M: float = 70.0
 const TURN_SHARE: float = 0.7 ## assumption: how much of the real difference between front and rear is played, since distance is shown shortened too.
 const CRACK_M: float = 3.0 ## The distance from the path at which a 5.56 mm crack is as loud as LOUD_CRACK.
-const LOUD_CRACK: float = 1.0 ## assumption: it should cut through everything but your own rifle
+const LOUD_CRACK: float = 2.3 ## assumption: a near one should be as startling as your own rifle; the limiter holds the peaks
+const MOST_CRACK: float = 2.8
+const STARTLE: float = 0.45 ## assumption: how much everything else drops for a moment after a near one, for contrast
 const BOOM: float = 1.25 ## assumption: set by measurement against your own rifle
 const CRACKS_A_FRAME: int = 2 ## Building one takes a few milliseconds; past this the last one is heard again.
 const CRACK_LEAST: float = 0.05 ## Fainter ones are left out.
@@ -37,6 +39,7 @@ const HERE: Array[String] = ["cloth", "dig", "smoke", "weapon_up", "weapon_down"
 
 var fight: Firefight
 var ear := Vector3.ZERO
+var startled: float = 0.0 ## 1 as a near crack lands, gone within half a second.
 var deafened: float = 0.0 ## Falls back to 0 by itself after a close blast.
 var indoors: bool = false ## A roof over the listener.
 var _coming: Array[Dictionary] = []
@@ -78,6 +81,7 @@ func watch(p_fight: Firefight) -> void:
 
 func _process(delta: float) -> void:
 	deafened = maxf(0.0, deafened - delta * 0.28)
+	startled = maxf(0.0, startled - delta * 2.5)
 	ringing *= exp(-delta / 1.3) # as the recording itself does
 	_look_up -= delta
 	if _look_up <= 0.0 and fight != null:
@@ -121,10 +125,18 @@ func _play_at(s: Dictionary) -> void:
 		if (s["who"] as Rifleman).player:
 			play_local(s["kind"], s["db"], s["pitch"], _here())
 			return
-	var gain: float = s["gain"] * (1.0 - 0.6 * minf(1.0, deafened))
+	var crack: bool = s["kind"] == "crack"
+	var gain: float = s["gain"] * (1.0 - 0.6 * minf(1.0, deafened)) * (1.0 if crack else 1.0 - STARTLE * startled)
 	if gain < 0.004:
 		return
 	var v := _play_world(s["kind"], s["at"], gain, float(s["hz"]) * (1.0 - 0.7 * minf(1.0, deafened)), s["pitch"], s.get("made"))
+	if crack and v != null: # louder than anything else out there may be
+		v.max_db = 12.0
+		if v.bus == &"Master": # not through a wall or stunned ears
+			v.bus = &"Field"
+		v.volume_db = linear_to_db(gain)
+		if gain > 1.2:
+			startled = 1.0
 	if int(s.get("echo_of", -1)) >= 0 and v != null:
 		_new_echo(s["echo_of"], v)
 
@@ -258,7 +270,7 @@ func _crack(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 	if c.is_empty():
 		return
 	# assumption: half of the real fall-off in decibels, as with the blast
-	var loud := minf(1.4, LOUD_CRACK * sqrt(float(c["pascal"]) / _usual_crack()))
+	var loud := minf(MOST_CRACK, LOUD_CRACK * sqrt(float(c["pascal"]) / _usual_crack()))
 	loud *= float(CrackSynth.TYPES[CrackSynth.type_of(who.arm()["kind"])]["level"])
 	if loud > CRACK_LEAST:
 		if _built_in != Engine.get_process_frames():

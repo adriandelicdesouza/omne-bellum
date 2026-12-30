@@ -82,6 +82,16 @@ static func make_buses() -> void:
 	walls.wet = 0.30
 	walls.dry = 0.85
 	_bus("Room", walls)
+	var open := AudioEffectReverb.new() # assumption: open country with hedges and woods some way off
+	open.room_size = 0.82
+	open.damping = 0.62
+	open.spread = 1.0
+	open.predelay_msec = 45.0
+	open.predelay_feedback = 0.2
+	open.hipass = 0.18
+	open.wet = 0.22
+	open.dry = 1.0
+	_bus("Field", open)
 
 static func _bus(called: String, effect: AudioEffect) -> void:
 	var n := AudioServer.bus_count
@@ -192,6 +202,7 @@ func _play_world(kind: String, at: Vector3, gain: float, cutoff: float, pitch: f
 	if cam == null or (made == null and not _streams.has(kind)):
 		return null
 	var v := _free_voice()
+	v.max_db = 3.0
 	var off := at - cam.global_position
 	v.global_position = cam.global_position + (off.normalized() * 5.0 if off.length() > 1.5 else Vector3.ZERO)
 	v.stream = _streams[kind] if made == null else made
