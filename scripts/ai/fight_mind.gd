@@ -8,11 +8,15 @@ const THINK_SEC: float = 0.35
 const CALL_SEC: float = 1.8 ## assumption: until a sighting has gone round by voice
 const FORGET_SEC: float = 25.0
 const SEE_M: float = 150.0 ## assumption: a standing man in the open is noticed in about a second at this range
+const HEAD_M: float = 0.25
 const TURN_RAD: float = 4.2
 const BOUND_SEC: float = 8.0
 const ERROR_START: float = 0.030 ## assumption: how far off, in radians, a hurried first aim is,
 const ERROR_LEAST: float = 0.0034 ## and how good a frightened man's aim gets.
 const SETTLE_SEC: float = 1.3
+const GUESS_M: float = 1.1 ## assumption: how far beside a man he aims who can hardly make him out,
+const GUESS_SEC: float = 1.4 ## and how long he sticks to that before he looks again.
+const RANGE_OFF: float = 0.12 ## assumption: a trained man's guess of a distance is mostly within an eighth
 
 class Mind:
 	var spent: bool = false ## Out of breath: he does not run until he has some again.
@@ -24,6 +28,12 @@ class Mind:
 	var aware: Dictionary = {} ## foe id -> 0..1
 	var seen: Dictionary = {} ## foe id -> {pos, time}: what he saw himself
 	var target: Rifleman = null
+	var clarity: float = 1.0 ## how well he makes his target out, 0..1
+	var guess := Vector2.ZERO ## metres he believes the target to be beside where it is
+	var next_guess := Vector2.ZERO
+	var guess_left: float = 0.0
+	var eye_for_range: float = 0.0 ## his way of judging distances, as a share of them
+	var eye_for_wind: float = 1.0 ## the share of the wind he allows for
 	var shoot_at := Vector3.INF
 	var error := Vector2.ZERO
 	var spot := Vector3.INF ## where he is going
@@ -61,6 +71,8 @@ func mind_of(m: Rifleman) -> Mind:
 		var mind := Mind.new()
 		mind.man = m
 		mind.next_think = _rng.randf() * THINK_SEC
+		mind.eye_for_range = _rng.randfn(0.0, RANGE_OFF)
+		mind.eye_for_wind = _rng.randf_range(0.3, 1.1)
 		minds[m.id] = mind
 		if m.side == fight.defenders:
 			_give_post(mind)
@@ -103,8 +115,9 @@ func _look(mind: Mind, dt: float) -> void:
 			clear = fight.ground.sight(from, foe.head_at())
 			if clear < 0.5 and d < 120.0:
 				clear = maxf(clear, fight.ground.sight(from, foe.body()[1].lerp(foe.body()[2], 0.4)))
-		if clear > 0.0:
-			var stands_out := SEE_M * lerpf(0.42, 1.0, foe.stance) * clear * (1.0 if m.suppression < 0.5 else 0.7)
+		var stands_out_by := fight.ground.air.contrast(from, foe.head_at(), clear) if clear > 0.0 else 0.0
+		if stands_out_by > 0.0:
+			var stands_out := SEE_M * lerpf(0.42, 1.0, foe.stance) * stands_out_by * (1.0 if m.suppression < 0.5 else 0.7)
 			if Vector2(foe.vel.x, foe.vel.z).length() > 1.0:
 				stands_out *= 1.5
 			if foe.last_shot < 1.5:
@@ -113,7 +126,7 @@ func _look(mind: Mind, dt: float) -> void:
 		else:
 			was -= dt * 0.8
 		mind.aware[foe.id] = clampf(was, 0.0, 1.5)
-		if was >= 1.0 and clear > 0.08:
+		if was >= 1.0 and stands_out_by > maxf(FightAir.LEAST_CONTRAST, 0.08 * minf(clear, 1.0)):
 			mind.seen[foe.id] = {"pos": foe.pos, "time": fight.time}
 			_call_out(m.side, foe.id, foe.pos)
 			if d < nearest:
@@ -509,10 +522,14 @@ func _point(mind: Mind, dt: float) -> void:
 	var at := Vector3.INF
 	if mind.target != null and mind.target.fit():
 		at = mind.target.body()[1].lerp(mind.target.body()[2], 0.35)
-		if fight.ground.sight(m.eye(), at) <= 0.0:
+		var clear := fight.ground.sight(m.eye(), at)
+		var shows := FightAir.MAN_M * lerpf(0.25, 1.0, mind.target.stance)
+		if clear <= 0.0:
 			at = mind.target.head_at()
-		var d := at.distance_to(m.eye())
-		at += mind.target.vel * (d / 750.0)
+			clear = fight.ground.sight(m.eye(), at)
+			shows = HEAD_M
+		mind.clarity = clarity(m, at, clear, shows)
+		at = _where_he_thinks(mind, at, dt)
 	elif mind.shoot_at != Vector3.INF:
 		at = mind.shoot_at
 	mind.pause -= dt
@@ -532,11 +549,11 @@ func _point(mind: Mind, dt: float) -> void:
 	m.take_in_hand(0)
 	var to := at - m.eye()
 	var far := to.length()
-	mind.error *= exp(-dt / (SETTLE_SEC * (1.0 + m.suppression * 1.5 + m.pain)))
-	var least := ERROR_LEAST * (1.0 + 2.0 * m.suppression + m.pain)
+	mind.error *= exp(-dt / (SETTLE_SEC * (1.0 + 0.8 * m.nerves()) * lerpf(2.2, 1.0, mind.clarity)))
+	var least := ERROR_LEAST * (1.0 + m.nerves())
 	var wander := Vector2(sin(fight.time * 1.7 + m.id), sin(fight.time * 2.3 + m.id * 1.7)) * least
 	var g := m.gun()
-	var lift := SmallArms.zero_angle(g["id"], snappedf(clampf(far, 20.0, 600.0), 10.0)) - SmallArms.zero_angle(g["id"], g["zero"])
+	var lift := SmallArms.zero_angle(g["id"], snappedf(clampf(far * (1.0 + mind.eye_for_range * lerpf(2.0, 1.0, mind.clarity)), 20.0, 600.0), 10.0)) - SmallArms.zero_angle(g["id"], g["zero"])
 	var yaw := atan2(-to.x, -to.z)
 	var pitch := atan2(to.y, Vector2(to.x, to.z).length()) + lift
 	_turn(m, yaw + mind.error.x + wander.x, pitch + mind.error.y + wander.y - m.recoil.y * 0.5, dt, 1.0)
@@ -564,8 +581,30 @@ func _point(mind: Mind, dt: float) -> void:
 	var auto: bool = modes[g["mode"]] == "auto"
 	mind.pull_left = (_rng.randf_range(0.35, 0.8) if m.kit == "machine_gunner" else _rng.randf_range(0.2, 0.4)) if auto else 0.03
 	mind.pause = _rng.randf_range(0.7, 1.5) if auto else _rng.randf_range(0.35, 0.8) + far * 0.004
-	if mind.target == null:
-		mind.pause *= 2.2
+	mind.pause *= 2.2 if mind.target == null else lerpf(1.8, 1.0, mind.clarity)
+
+## How well this man makes out what he aims at. The enemy is bound by the same leaves, smoke, dust, haze,
+## light and distance as the player's own eyes, and keeps his head down under fire (D12).
+func clarity(m: Rifleman, at: Vector3, clear: float, shows: float) -> float:
+	var air := fight.ground.air
+	var zoom: float = m.arm().get("zoom", 1.0) if m.aim > 0.5 else 1.0
+	return FightAir.made_out(air.contrast(m.eye(), at, clear), shows, m.eye().distance_to(at), zoom) * (1.0 - 0.5 * m.suppression)
+
+## Where he aims: beside a man he can hardly see, ahead of one who runs, and into the wind.
+func _where_he_thinks(mind: Mind, at: Vector3, dt: float) -> Vector3:
+	var m := mind.man
+	mind.guess_left -= dt
+	if mind.guess_left <= 0.0:
+		mind.guess_left = GUESS_SEC * _rng.randf_range(0.6, 1.4)
+		mind.next_guess = Vector2(_rng.randfn(0.0, 1.0), _rng.randfn(0.0, 0.5)) * GUESS_M
+	var dim := 1.0 - mind.clarity
+	mind.guess = mind.guess.lerp(mind.next_guess * dim * dim, minf(1.0, dt * 3.0))
+	var to := at - m.eye()
+	var far := to.length()
+	var side := Vector3(-to.z, 0.0, to.x).normalized()
+	at += side * mind.guess.x + Vector3.UP * mind.guess.y
+	at += mind.target.vel * SmallArms.flight_sec(m.gun()["id"], far) * lerpf(0.5, 1.0, mind.clarity)
+	return at - side * fight.ground.air.wind.dot(side) * SmallArms.off_by_wind(m.gun()["id"], far) * mind.eye_for_wind
 
 func _turn(m: Rifleman, yaw: float, pitch: float, dt: float, haste: float) -> void:
 	var step_rad := TURN_RAD * haste * dt
@@ -610,4 +649,4 @@ func describe(m: Rifleman) -> String:
 	if not minds.has(m.id):
 		return "%d no thoughts yet" % m.id
 	var mind: Mind = minds[m.id]
-	return "%d %s %s | Goal: %s | Plan: %s | Blocked: %s | supp %.2f blood %.2f rounds %d" % [m.id, m.side, m.kit, mind.goal, " -> ".join(mind.plan) if not mind.plan.is_empty() else "none", ", ".join(mind.blocked) if not mind.blocked.is_empty() else "none", m.suppression, m.blood, m.rounds_left()]
+	return "%d %s %s | Goal: %s | Plan: %s | Blocked: %s | makes out %d%% supp %.2f blood %.2f rounds %d" % [m.id, m.side, m.kit, mind.goal, " -> ".join(mind.plan) if not mind.plan.is_empty() else "none", ", ".join(mind.blocked) if not mind.blocked.is_empty() else "none", roundi(mind.clarity * 100.0) if mind.target != null else 0, m.suppression, m.blood, m.rounds_left()]
