@@ -14,7 +14,7 @@ static func defaults() -> Dictionary:
 		"vary": {"pitch_st": 0.4, "gain_db": 1.0, "time_ms": 2.0},
 		"master": {"low_db": 0.0, "mid_hz": 900.0, "mid_db": 0.0, "mid_q": 1.0, "high_db": 0.0, "drive": 0.6, "squash": 0.35, "gain": 0.8, "ceiling_db": -0.5}}
 	var parts := {
-		"transient": {"gain": 0.6, "hp_hz": 2000.0, "lp_hz": 6000.0, "length_ms": 14.0, "noise": 0.0},
+		"transient": {"gain": 0.6, "hp_hz": 2000.0, "lp_hz": 6000.0, "length_ms": 14.0, "noise": 0.0, "blast_ms": 0.25, "ground_ms": 7.2, "ground": 0.5},
 		"body": {"gain": 1.0, "length_ms": 420.0},
 		"sub": {"gain": 0.35, "from_hz": 170.0, "to_hz": 55.0, "length_ms": 140.0},
 		"mech": {"gain": 0.25, "offset_ms": -12.0, "hp_hz": 700.0, "length_ms": 180.0},
@@ -107,6 +107,20 @@ static func saturate(x: PackedFloat32Array, drive: float) -> void:
 	for i in range(x.size()):
 		x[i] = tanh(x[i] / top * (1.0 + drive)) / tanh(1.0 + drive) * top
 
+## A muzzle blast as a Friedlander wave, (1 - t/T) e^(-t/T), with T the positive phase, and the same again off
+## the ground. With T 0.25 ms its spectrum peaks near 650 Hz, as measured 90 degrees off an M16A4 (Rasband et
+## al., "Impulse noise measurements of M16 rifles at Quantico Marine Base"). 7.2 ms is the ground's path for a
+## muzzle and an ear 1.5 m up and 0.6 m apart; Routh and Maher (2016) measured 7 to 8 ms in one of their set-ups.
+static func blast(length: int, phase_ms: float, ground_ms: float, ground: float) -> PackedFloat32Array:
+	var x := PackedFloat32Array()
+	x.resize(length)
+	var span := phase_ms * 0.001 * rate()
+	for late in [[0, 1.0], [int(ground_ms * 0.001 * rate()), ground]]:
+		for i in range(late[0], length):
+			var t: float = (i - late[0]) / span
+			x[i] += (1.0 - t) * exp(-t) * float(late[1])
+	return x
+
 ## One part before its gain and place in time.
 static func part(design: Dictionary, name_of: String, rng: RandomNumberGenerator, bend: float = 1.0) -> PackedFloat32Array:
 	var how: Dictionary = design[name_of]
@@ -121,6 +135,8 @@ static func part(design: Dictionary, name_of: String, rng: RandomNumberGenerator
 			var t := i / float(length)
 			phase += TAU * float(how["from_hz"]) * pow(float(how["to_hz"]) / float(how["from_hz"]), t) * pitch / rate()
 			x[i] = 0.8 * sin(phase) * exp(-t * 4.0) * minf(1.0, i / (0.002 * rate()))
+	elif name_of == "transient" and how["noise"] >= 1.5:
+		x = blast(length, float(how["blast_ms"]) / pitch, how["ground_ms"], how["ground"])
 	elif name_of in ["transient", "tail"] and how.get("noise", 0.0) >= 0.5:
 		x.resize(length)
 		var fall := 5.0 if name_of == "transient" else 4.0

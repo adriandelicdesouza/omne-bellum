@@ -6,7 +6,8 @@ const Curve2: GDScript = preload("res://scripts/ui/sound_lab_curve.gd")
 const Plot: GDScript = preload("res://scripts/ui/sound_lab_plot.gd")
 const COMMON: Array = [["gain", "Volume", 0.0, 3.0, 0.05], ["offset_ms", "Starts at (ms)", -80.0, 300.0, 1.0], ["pitch", "Pitch", 0.4, 2.0, 0.01],
 	["hp_hz", "Cut lows below (Hz)", 20.0, 8000.0, 10.0], ["lp_hz", "Cut highs above (Hz)", 100.0, 20000.0, 50.0], ["drive", "Saturation", 0.0, 10.0, 0.1], ["length_ms", "Length (ms)", 3.0, 2000.0, 1.0]]
-const OWN: Dictionary = {"transient": [["noise", "Synth click (1) or recording (0)", 0.0, 1.0, 1.0]], "body": [], "mech": [],
+const OWN: Dictionary = {"transient": [["noise", "Recording (0), click (1), blast wave (2)", 0.0, 2.0, 1.0], ["blast_ms", "Blast positive phase (ms)", 0.1, 3.0, 0.05],
+	["ground_ms", "Ground bounce after (ms)", 0.0, 20.0, 0.2], ["ground", "Ground bounce strength", 0.0, 1.0, 0.05]], "body": [], "mech": [],
 	"sub": [["from_hz", "Sub starts at (Hz)", 40.0, 300.0, 1.0], ["to_hz", "Sub falls to (Hz)", 20.0, 200.0, 1.0]],
 	"tail": [["fade_in_ms", "Fade in (ms)", 0.0, 300.0, 1.0], ["noise", "Synth tail (1) or recording (0)", 0.0, 1.0, 1.0]]}
 const MASTER: Array = [["master:low_db", "EQ lows, 150 Hz (dB)", -12.0, 12.0, 0.5], ["master:mid_hz", "EQ middle at (Hz)", 100.0, 5000.0, 10.0], ["master:mid_db", "EQ middle (dB)", -12.0, 12.0, 0.5],
