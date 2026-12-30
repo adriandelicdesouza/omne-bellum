@@ -2,7 +2,7 @@ class_name CountryStones
 extends RefCounted
 ## What lies and grows on rough ground: boulders, slabs of rock on cliffs, and reeds along water.
 
-const SEEN: float = 380.0 ## Further off they are not drawn.
+const SEEN: float = 720.0 ## Further off they are not drawn.
 
 static var _kept: Dictionary = {}
 

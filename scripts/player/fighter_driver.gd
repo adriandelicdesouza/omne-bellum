@@ -29,8 +29,9 @@ var _r_held: float = -1.0
 var _throw: String = ""
 var _throw_held: float = 0.0
 var _look_off := Vector2.ZERO
+var falling := Transform3D.IDENTITY ## His head as he goes down, from his body's view.
+var _down: float = 0.0
 var _was := Vector3.ZERO
-var _tilt := Vector3.ZERO
 var _behind: float = 2.2
 
 func _ready() -> void:
@@ -66,8 +67,9 @@ func turn(by: Vector2) -> void:
 	if Input.is_action_pressed("freelook"):
 		_look_off = Vector2(clampf(_look_off.x - by.x * k, -1.9, 1.9), clampf(_look_off.y - up * k, -0.9, 0.9))
 		return
-	man.yaw = wrapf(man.yaw - by.x * k, -PI, PI)
-	man.pitch = clampf(man.pitch - up * k, -1.35, 1.35)
+	var rest := man.pull_in(Vector2(by.x, -up) * k) # pulling down first brings down a weapon that has ridden up
+	man.yaw = wrapf(man.yaw - rest.x, -PI, PI)
+	man.pitch = clampf(man.pitch + rest.y, -1.35, 1.35)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if man == null or locked:
@@ -202,6 +204,7 @@ func prompt() -> String:
 func order(dt: float) -> void:
 	if man == null:
 		return
+	held.remember(man)
 	if locked or not man.fit():
 		man.go = Vector2.ZERO
 		man.trigger = false
@@ -217,7 +220,7 @@ func order(dt: float) -> void:
 	man.hold_breath = shift and man.want_aim
 	man.sprint = shift and not man.want_aim and keys.y < -0.5
 	if man.sprint and _stance < 0.9 and keys.y < -0.5:
-		_stance = Rifleman.STANDING
+		_stance = Rifleman.STANDING if _stance < 0.4 else _stance
 	man.pace = _pace
 	man.want_stance = _stance
 	man.want_lean = Input.get_axis("lean_left", "lean_right")
@@ -241,14 +244,9 @@ func order(dt: float) -> void:
 func after_step() -> void:
 	if man == null:
 		return
-	man.yaw = wrapf(man.yaw - man.climb.x, -PI, PI)
-	man.pitch = clampf(man.pitch + man.climb.y, -1.35, 1.35)
-	man.climb = Vector2.ZERO
 	for e in man.events:
 		if e[0] == "shot":
-			held.fired(camera.global_basis, man)
-			_tilt.z += randf_range(-0.004, 0.004)
-			_tilt.x += 0.0025
+			held.fired(camera.global_basis, man) # felt in the weapon and the hands; his view keeps still
 
 ## Once for every picture. `part` is how far the picture is between two steps.
 func look(dt: float, before: Vector3, part: float) -> void:
@@ -258,20 +256,24 @@ func look(dt: float, before: Vector3, part: float) -> void:
 	if not Input.is_action_pressed("freelook"):
 		_look_off *= exp(-dt * 12.0)
 	shake = maxf(0.0, shake - dt * 1.6)
-	_tilt *= exp(-dt * 9.0)
 	var eye := before.lerp(man.eye(), part)
-	if man.out or man.dead:
-		eye = man.pos + Vector3(0.0, 0.28, 0.0) + man.ahead() * 0.7
 	var wobble := Vector3.ZERO
 	if UserSettings.values["shake"]:
 		var t := Time.get_ticks_msec() * 0.001
 		wobble = Vector3(sin(t * 47.0), sin(t * 39.0 + 1.0), sin(t * 53.0 + 2.0)) * shake * shake * 0.035
-	var turn_to := Basis.from_euler(Vector3(man.pitch + _look_off.y, man.yaw + _look_off.x, -man.lean * 0.10) + _tilt + wobble)
-	if not man.fit():
-		turn_to = turn_to * Basis(Vector3.BACK, 0.9)
+	var turn_to := Basis.from_euler(Vector3(man.pitch + _look_off.y, man.yaw + _look_off.x, -man.lean * 0.10) + wobble)
+	# A man who falls sees it from his own head, a little steadier than the head itself
+	if not man.fit() and falling.origin != Vector3.ZERO:
+		_down = minf(1.0, _down + dt * 4.0)
+		eye = eye.lerp(falling.origin + falling.basis * Vector3(0.0, 0.03, -0.06), _down)
+		eye.y = maxf(eye.y, fight.ground.height(eye.x, eye.z) + 0.10)
+		turn_to = camera.global_basis.orthonormalized().slerp(falling.basis.orthonormalized(), 1.0 - exp(-dt * 7.0))
+	else:
+		_down = 0.0
+		falling = Transform3D.IDENTITY
 	var narrow := 1.0
 	if man.aim > 0.0 and not third:
-		narrow = lerpf(1.0, 0.92 if held.scoped() else 0.72, smoothstep(0.0, 1.0, man.aim))
+		narrow = lerpf(1.0, 0.92 if held.scoped() else 0.72, smoothstep(0.0, 1.0, man.aim)) * lerpf(1.0, 0.94 if held.scoped() else 0.78, smoothstep(0.0, 1.0, man.focus))
 	elif third:
 		narrow = lerpf(1.0, 0.75, man.aim)
 	camera.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(fov() * 0.5)) * narrow))
@@ -285,4 +287,4 @@ func look(dt: float, before: Vector3, part: float) -> void:
 	camera.global_transform = Transform3D(turn_to.orthonormalized(), eye)
 	held.visible = not third and man.fit()
 	if held.visible:
-		held.tick(dt, man, fight.ground, camera, locked and false)
+		held.tick(dt, man, fight.ground, camera, false, part)

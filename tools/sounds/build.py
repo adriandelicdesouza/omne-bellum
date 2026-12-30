@@ -64,9 +64,24 @@ def band(x: np.ndarray, low: float = 0.0, high: float = 0.0, order: int = 2, rat
     return x
 
 
+def bright(x: np.ndarray, db: float, above: float = 3000.0) -> np.ndarray:
+    """Lifts the sharp, airy part of a bang that the squeezing dulls. The tail is left alone: only hiss is there."""
+    t = np.arange(len(x)) / HI
+    much = (10.0 ** (db / 20.0) - 1.0) * (1.0 - 0.75 * np.clip((t - 0.15) / 0.6, 0.0, 1.0))
+    return x + band(x, above, 20000.0, 1) * (much[:, None] if x.ndim == 2 else much)
+
+
 def slow(x: np.ndarray, times: float) -> np.ndarray:
     """Plays it `times` as slowly, so everything in it is that much lower and longer."""
     return resample_poly(x, int(round(times * 20)), 20, axis=0)
+
+
+def thump(x: np.ndarray, times: float = 3.0, seconds: float = 0.16) -> np.ndarray:
+    """The push in the chest: the blast itself, slowed until it lies at 45 to 150 Hz. Microphones near a muzzle
+    hardly catch it. Driven hard, so that its overtones carry it on speakers too small for the note itself."""
+    low = band(slow(band(mono(x), 40.0, 900.0)[:int(0.09 * HI)], times), 42.0, 150.0)[:int(seconds * HI)]
+    low = band(np.tanh(low / np.abs(low).max() * 2.5), 40.0, 330.0)
+    return fade(low / np.abs(low).max(), 0.0005, len(low) / HI * 0.7)
 
 
 def fade(x: np.ndarray, head: float, tail: float, rate: int = HI) -> np.ndarray:
@@ -193,20 +208,31 @@ def small_arms() -> None:
         for b, m in zip(shots(folder, behind, seconds), shots(folder, beside, seconds)):
             dry = 4.0 if "pistol" in name else 0.0  # a small charge wakes less of the land
             x = shape(band(b, 30.0), [(t, db - dry * min(1.0, t / 0.04)) for t, db in AT_EAR])
-            punch = squeeze(band(mono(m), 45.0, 9000.0), 0.75, 10.0)
+            punch = squeeze(band(mono(m), 45.0, 18000.0), 0.75, 10.0)
             weight = squeeze(band(slow(band(mono(m), 40.0, 1200.0)[:int(0.1 * HI)], 2.2), 40.0, 500.0), 0.7, 10.0)
             x[:len(weight)] += fade(weight, 0.0005, 0.12)[:, None] * 0.5
-            x = drive(x + 0.4 * punch[:, None], 6.0)
+            x = bright(x + 0.4 * punch[:, None], 9.0)
+            x = x / np.abs(x).max()
+            low = thump(m, 2.6 if "pistol" in name else 3.2)
+            x[:len(low)] += low[:, None] * (0.7 if "pistol" in name else 0.62)
+            x = drive(x, 5.0)
             bang, echo = split(x)
             own.append(bang)
             own_echo.append(echo)
         for f in shots(folder, front, seconds):
             x = band(mono(f), 35.0)
-            bang, echo = split(drive(shape(x, AT_FIELD), 5.0))
+            low = thump(x, 3.0)
+            z = bright(shape(x, AT_FIELD), 9.0)
+            z = z / np.abs(z).max()
+            z[:len(low)] += low * (0.35 if "pistol" in name else 0.42)
+            bang, echo = split(drive(z, 4.0))
             near.append(bang)
             near_echo.append(echo)
             # Far off, the blast has spread out and the land's answer is nearly as loud
-            y = band(shape(x, AT_FAR), 60.0, 3200.0, 1)
+            y = bright(shape(x, AT_FAR), 7.0)
+            low = thump(x, 3.6, 0.3)
+            y[:len(low)] += low * 0.42 * np.abs(y).max()
+            y = band(y, 40.0, 8000.0, 1)
             far.append(fade(y, 0.004, 0.9))
         scale = max(np.abs(x).max() for x in own)
         save(f"{name}_own", own)
@@ -254,19 +280,21 @@ def blast(kind: str, take: int, times: float, seconds: float, earth: float, echo
     wave = slow(charge, times)[:len(x)]
     add(x, drive(squeeze(wave, 0.62, 16.0), 9.0), 0.0)
     crisp = mono(shots(folder, beside, 0.4)[(take + 1) % 3])  # the first instant is as sharp as any shot
-    add(x, squeeze(band(slow(crisp, 1.0 + times * 0.12), 400.0), 0.7, 12.0), 0.0, 0.35)
+    add(x, bright(squeeze(band(slow(crisp, 1.0 + times * 0.05), 400.0), 0.7, 12.0), 6.0), 0.0, 0.7)
     ground = slow(mono(shots(folder, front, 2.3)[take % 2]), min(2.6, 1.0 + times * 0.17))
-    ground = squeeze(band(ground, 28.0, 2600.0 / (times / 4.5) ** 0.5), 0.45, 26.0)
+    ground = squeeze(band(ground, 28.0, 6000.0 / (times / 4.5) ** 0.5, 1), 0.45, 26.0)
     add(x, fade(ground, 0.05, 0.3), 0.012, echo)
     big = (times / 4.4) ** 0.6
     x = shape(x, [(0.0, -3.0), (0.03 * big, -7.0), (0.12 * big, -12.0), (0.35 * big, -18.0), (0.9 * big, -26.0), (2.0 * big, -40.0), (3.4 * big, -62.0)], 30.0)
-    x = drive(x, 3.0)
+    low = thump(charge, times * 0.8, 0.12 * times)
+    add(x, low, 0.0, 0.9)
+    x = drive(x, 4.0)
     if earth > 0.0:  # what it threw up comes down again
         for _ in range(int(34 * earth)):
             at = 0.10 + rng.gamma(2.2, 0.20 * (times / 4.5) ** 0.35)
-            clod = band(mono(cut(MUD % rng.choice([2, 4, 5, 7, 9, 16, 19]), 0.03, 0.4)), 150.0, rng.uniform(1800.0, 6000.0))
+            clod = band(mono(cut(MUD % rng.choice([2, 4, 5, 7, 9, 16, 19]), 0.03, 0.4)), 150.0, rng.uniform(4000.0, 14000.0))
             clod = slow(clod / np.abs(clod).max(), rng.uniform(0.8, 1.5))
-            add(x, fade(clod, 0.002, 0.1), at, earth * rng.uniform(0.02, 0.13) * np.exp(-at * 0.9))
+            add(x, fade(clod, 0.002, 0.1), at, earth * rng.uniform(0.03, 0.17) * np.exp(-at * 0.9))
     return fade(band(x, 24.0), 0.0002, seconds * 0.4)
 
 
@@ -281,7 +309,7 @@ def blasts() -> None:
     far = []
     for i in range(4):
         x = blast("guns far off", i, 11.0, 5.0, 0.0, 1.5)
-        far.append(fade(band(squeeze(x, 0.6, 14.0), 26.0, 210.0, 2), 0.09, 2.2))
+        far.append(fade(band(squeeze(x, 0.6, 14.0), 26.0, 260.0, 1), 0.09, 2.2))
     save("distant_artillery", far, 0.9)
     # A whole fight some way off: real shots and bursts, none of them close
     fights = []
@@ -292,8 +320,10 @@ def blasts() -> None:
         t = 0.05
         while t < 3.6:
             shot = bursts[rng.integers(len(bursts))] if rng.random() < 0.45 else single[rng.integers(len(single))]
-            y = squeeze(band(mono(shot), 70.0, 1500.0, 1), 0.45, 26.0)
-            add(x, fade(slow(y, rng.uniform(0.95, 1.12)), 0.004, 0.8), t, rng.uniform(0.15, 0.7))
+            y = squeeze(band(bright(mono(shot), 4.0), 40.0, 4500.0, 1), 0.45, 26.0)
+            loud = rng.uniform(0.15, 0.7)
+            add(x, fade(slow(y, rng.uniform(0.95, 1.12)), 0.004, 0.8), t, loud)
+            add(x, thump(mono(shot), 3.6, 0.3), t, loud * 0.5)
             t += rng.gamma(1.6, 0.32)
         fights.append(fade(x, 0.01, 1.6))
     save("distant_battle", fights, 0.85)
@@ -319,13 +349,14 @@ def mixed(*layers) -> np.ndarray:
 
 def impacts() -> None:
     thud = [pick(CLINK % n, 0.4, 0.0, 1500.0) for n in ("thud2", "thud3")]
+    thud = [x + np.pad(thump(x, 1.6, 0.12), (0, len(x)))[:len(x)] * 0.7 for x in thud]
     mud = [pick(MUD % n, 0.6, 120.0) for n in (2, 4, 5, 7, 9, 19)]
     stone, rock = pick(HIT % "Stone", 0.4), pick("z-9/breaking-rock/rock_break_0.ogg", 0.4, 200.0)
     save("hit_earth", [drive(mixed([slow(thud[i % 2], 0.7), 0.0, 0.9], [slow(mud[i], 0.75), 0.004, 0.7], [slow(mud[(i + 2) % 6], 0.9), 0.11, 0.16]), 5.0) for i in range(6)])
     save("hit_stone", [drive(mixed([slow(stone, v), 0.0, 1.0], [slow(rock, 0.6 * v), 0.003, 0.55], [pick(CLINK % "clink2", 0.2, 2500.0, 0.0, 0.0, 0.5 * v), 0.05 + 0.05 * v, 0.07], [slow(rock, 0.45 * v), 0.16 * v, 0.10]), 5.0) for v in (0.55, 0.65, 0.75, 0.85, 1.0)])
     wood = pick(HIT % "Wood", 0.4)
     save("hit_wood", [drive(mixed([slow(wood, v), 0.0, 1.0], [slow(pick(WOOD % n, 0.5, 300.0), 0.8), 0.004, 0.5]), 4.0) for v, n in ((0.6, "crack06"), (0.72, "crack07"), (0.85, "crack09"), (1.0, "crack06"))])
-    save("hit_body", [drive(mixed([pick(HIT % n, 0.25, 0.0, 2600.0, 0.0, v), 0.0, 0.8], [slow(thud[i % 2], 0.8), 0.0, 0.8]), 4.0) for i, (n, v) in enumerate((("Meat01", 0.8), ("Meat02", 0.8), ("Meat01", 1.0), ("Meat02", 1.05)))])
+    save("hit_body", [drive(mixed([pick(HIT % n, 0.25, 0.0, 6000.0, 0.0, v), 0.0, 0.8], [slow(thud[i % 2], 0.8), 0.0, 0.8]), 4.0) for i, (n, v) in enumerate((("Meat01", 0.8), ("Meat02", 0.8), ("Meat01", 1.0), ("Meat02", 1.05)))])
     save("hit_steel", [pick(CLINK % n, 0.3, 200.0, 0.0, 0.0, v) for n, v in (("clink1_0", 0.8), ("clink2", 0.8), ("clink3", 0.8))])
 
 
@@ -344,13 +375,13 @@ def boots() -> None:
     """A boot, the ground under it and now and then a strap."""
     heel = [band(mono(cut(CLOTH % n, 0.0, 0.25)), 60.0) for n in ("lth1", "lth2", "lth4", "cloth1", "cloth2", "cloth3")]
     heel = [fade(x / np.abs(x).max(), 0.001, 0.05) for x in heel]
-    sand = [pick(WALK % n, 0.45, 90.0, 7000.0) for n in ("SandL1", "SandR1", "SandL2", "SandR2", "SandL3", "SandR3")]
+    sand = [pick(WALK % n, 0.45, 90.0, 15000.0) for n in ("SandL1", "SandR1", "SandL2", "SandR2", "SandL3", "SandR3")]
     stone = [pick(WALK % n, 0.4, 70.0) for n in ("StoneL1", "StoneR1", "StoneL2", "StoneR2", "StoneL3", "StoneR3")]
-    wet = [pick(MUD % n, 0.5, 80.0, 6000.0) for n in (2, 4, 5, 7, 14, 16)]
+    wet = [pick(MUD % n, 0.5, 80.0, 13000.0) for n in (2, 4, 5, 7, 14, 16)]
     save("step_field", even([mixed([squeeze(sand[i], 0.8, 8.0), 0.004, 1.0], [heel[i], 0.0, 0.45]) for i in range(6)], 0.35), 0.0)
     save("step_road", even([mixed([squeeze(stone[i], 0.8, 8.0), 0.0, 1.0], [heel[i], 0.0, 0.4]) for i in range(6)], 0.35), 0.0)
     save("step_mud", even([mixed([squeeze(wet[i], 0.8, 8.0), 0.0, 1.0], [heel[i], 0.0, 0.35]) for i in range(6)], 0.35), 0.0)
-    save("cloth", [mixed([slow(heel[a], 1.5), 0.0, 1.0], [slow(heel[b], 1.3), 0.16, 0.8], [slow(heel[c], 1.7), 0.33, 0.55]) for a, b, c in ((3, 4, 5), (4, 0, 3), (5, 3, 1))], 0.6)
+    save("cloth", [bright(mixed([slow(heel[a], 1.5), 0.0, 1.0], [slow(heel[b], 1.3), 0.16, 0.8], [slow(heel[c], 1.7), 0.33, 0.55]), 6.0, 2000.0) for a, b, c in ((3, 4, 5), (4, 0, 3), (5, 3, 1))], 0.6)
 
 
 # ---------------------------------------------------------------- working parts
@@ -374,6 +405,36 @@ def handling() -> None:
     save("pistol_west_in", [part("Walther PPQ/X_4", .82, .30), part("Walther PPQ/X_4", 2.95, .32)], 0.75)
     save("pistol_west_bolt", [part("Walther PPQ/X_21", .62, .42), part("Walther PPQ/X_21", 2.56, .42)], 0.75)
     save("pistol_west_empty", [part("Walther PPQ/X_19", .82, .25), part("Walther PPQ/X_19", 2.90, .25)], 0.5)
+    # What the weapon does by itself when it fires, heard with a cheek on the stock
+    def works(track: str, at: float, seconds: float = 0.20) -> np.ndarray:
+        x = pick(f"{GUNS}{track}.wav", seconds, 300.0, 0.0, at)
+        return bright(x, 3.0)
+    save("rifle_west_action", [works("AR-15/D_12", .29), works("AR-15/D_13", .33), works("AR-15/D_13", 1.18), works("AR-15/D_11", .39)], 0.8)
+    save("rifle_east_action", [works("AK-47/C_13", .13), works("AK-47/C_1", .26), works("AK-47/C_1", .87)], 0.8)
+    save("pistol_west_action", [works("Walther PPQ/X_16", .89), works("Walther PPQ/X_17", 1.14)], 0.8)
+    save("belt", [mixed(*[[pick(f"{GUNS}AK-47/{n}.wav", .22, 500.0, 0.0, at), 0.10 * i + 0.02 * rng.random(), rng.uniform(0.4, 1.0)] for i, (n, at) in enumerate(order)])
+                  for order in ([("C_15", .50), ("C_16", 1.06), ("C_15", 1.87), ("C_16", 2.55), ("C_15", 1.14)], [("C_16", .48), ("C_15", 3.02), ("C_16", 1.89), ("C_15", 1.14), ("C_16", 3.39)])], 0.7)
+
+
+def foley() -> None:
+    """The weapon and its sling against hands, sleeves and webbing."""
+    wear = [bright(band(mono(cut(CLOTH % n, 0.0, 0.3)), 350.0, 0.0, 1), 8.0, 1800.0) for n in ("cloth1", "cloth2", "cloth3", "lth1", "lth2", "lth4")]
+    wear = [fade(x / np.abs(x).max(), 0.004, 0.10) for x in wear]
+    # The sliding stock and the selector: small loose metal
+    loose = [pick(f"{GUNS}AR-15/{n}.wav", 0.22, 700.0, 0.0, at) for n, at in (("D_17", .60), ("D_17", 2.25), ("D_17", 3.61), ("D_18", 1.81), ("D_18", 3.46), ("D_19", .29))]
+    hand = [pick(CLINK % n, 0.25, 120.0, 6000.0, 0.0, v) for n, v in (("thud2", 0.6), ("thud3", 0.55), ("thud2", 0.75))]
+    save("weapon_up", even([mixed([slow(wear[i], 1.1), 0.0, 1.0], [loose[i], 0.09, 0.45], [hand[i], 0.17, 0.45], [wear[(i + 1) % 3], 0.19, 0.5], [loose[i + 2], 0.22, 0.16]) for i in range(3)], 0.4), 0.0)
+    save("weapon_down", even([mixed([slow(wear[(i + 1) % 3], 1.3), 0.0, 1.0], [loose[i + 1], 0.12, 0.4], [hand[(i + 1) % 3], 0.21, 0.3]) for i in range(3)], 0.4), 0.0)
+    save("weapon_rattle", even([mixed([loose[i], 0.0, 0.8], [wear[i % 3], 0.0, 0.7], [loose[(i + 2) % 6], 0.05 + 0.01 * i, 0.35]) for i in range(6)], 0.4), 0.0)
+    save("weapon_rest", even([mixed([hand[i], 0.0, 1.0], [loose[i], 0.012, 0.5], [wear[i], 0.03, 0.4], [loose[i + 3], 0.10, 0.25]) for i in range(3)], 0.4), 0.0)
+    save("pouch", even([mixed([slow(wear[3 + i], 1.2), 0.0, 1.0], [wear[i], 0.12, 0.8], [loose[i + 1], 0.20, 0.3], [slow(wear[(i + 1) % 3], 1.2), 0.24, 0.6]) for i in range(3)], 0.4), 0.0)
+    save("get_down", even([mixed([slow(wear[i], 1.5), 0.0, 1.0], [slow(wear[3 + i], 1.3), 0.14, 0.9], [hand[i], 0.26, 0.8], [loose[i + 2], 0.29, 0.3], [wear[(i + 1) % 3], 0.36, 0.6]) for i in range(3)], 0.4), 0.0)
+    # An empty case on a hard floor: it rings high, bounces and rolls
+    case = [pick(CLINK % n, 0.2, 1800.0, 0.0, 0.0, v) for n, v in (("clink1_0", 0.42), ("clink2", 0.40), ("clink3", 0.45), ("clink2", 0.33))]
+    save("brass", [mixed([case[i], 0.0, 1.0], [case[(i + 1) % 4], 0.13 + 0.02 * i, 0.5], [case[i], 0.22 + 0.02 * i, 0.3], [case[(i + 2) % 4], 0.28 + 0.03 * i, 0.16]) for i in range(4)], 0.7)
+
+
+def older_rifle() -> None:
     # The older game's bolt rifle
     save("bolt", [part("Mosin Nagant/M_13", .48, 1.25), part("Mosin Nagant/M_13", 3.30, 1.25)], 0.7)
     save("reload", [mixed([part("Mosin Nagant/M_2", .64, .36), .10, .8], [part("Mosin Nagant/M_3", .58, .40), .42, .9], [part("Mosin Nagant/M_1", 3.10, 1.05), 1.0, .8],
@@ -385,7 +446,7 @@ def handling() -> None:
 def odds_and_ends() -> None:
     save("paper", [pick(PAPER % n, 0.7, 150.0) for n in ("Sound - 1", "Sound - 2", "Sound - 3")], 0.5)
     spade = "z-9/shovel-sound/shovel_0.ogg"
-    save("dig", [mixed([pick(spade, 0.30, 120.0, 7000.0, 0.0, v), 0.0, 0.9], [slow(pick(MUD % n, 0.6, 120.0, 6000.0), 1.2), 0.16, 0.6]) for v, n in ((1.0, 3), (1.12, 17), (0.92, 19))], 0.7)
+    save("dig", [mixed([pick(spade, 0.30, 120.0, 14000.0, 0.0, v), 0.0, 0.9], [slow(pick(MUD % n, 0.6, 120.0, 6000.0), 1.2), 0.16, 0.6]) for v, n in ((1.0, 3), (1.12, 17), (0.92, 19))], 0.7)
     save("hammer", [mixed([pick(HIT % "Wood", 0.3, 100.0, 0.0, 0.0, v), 0.0, 1.0], [pick(HIT % "Wood", 0.3, 100.0, 0.0, 0.0, v * 1.03), 0.42, 0.85], [pick(HIT % "Wood", 0.3, 100.0, 0.0, 0.0, v * 0.97), 0.80, 0.95]) for v in (0.8, 0.95)], 0.7)
     # A smoke grenade: the fuse pops, then the filling hisses out
     hiss = band(mono(cut("z-11/rain-loopable/Rain OGG/1.ogg", 3.0, 4.0)), 1800.0, 9000.0)
@@ -405,6 +466,6 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.wav"):
         old.unlink()
-    for job in (small_arms, older_game, cracks, blasts, impacts, boots, handling, odds_and_ends):
+    for job in (small_arms, older_game, cracks, blasts, impacts, boots, handling, foley, older_rifle, odds_and_ends):
         job()
     print(len(list(OUT.glob("*.wav"))), "sounds,", sum(p.stat().st_size for p in OUT.glob("*.wav")) // 1024, "KB")
