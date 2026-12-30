@@ -207,6 +207,11 @@ func unsteadiness() -> float:
 		k *= 1.4
 	return minf(k, SWAY_MOST) * (0.22 if rested else 1.0) * lerpf(1.0, 0.35, focus)
 
+## What shakes his hand and his judgement: 0 for a calm man, about 3 at the worst. Whatever else comes
+## to weigh on him is added here, and his aim follows.
+func nerves() -> float:
+	return 2.0 * suppression + pain
+
 func holding() -> bool:
 	return hold_breath and lungs > 0.0 and aim > 0.6 and stamina > 0.02
 
