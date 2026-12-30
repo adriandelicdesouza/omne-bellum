@@ -37,11 +37,22 @@ const CALM_SEC: float = 0.6 ## Quiet needed before suppression fades, more the d
 const FAINT_BLOOD: float = 0.62 ## Share of his blood at which a man passes out,
 const DEAD_BLOOD: float = 0.45 ## and at which he dies.
 const BLEED: Dictionary = {"head": 0.007, "torso": 0.011, "arm": 0.005, "leg": 0.008}
+## assumption: a neck bleeds hard, a hand or a foot little
+const SPOT_BLEEDS: Dictionary = {"neck": 1.8, "stomach": 1.1, "thigh": 1.2, "forearm": 0.8, "hand": 0.4, "foot": 0.4}
+# assumption, all of these: how often things go wrong for a fit, rested man with a light load
+const JAM_ODDS: Dictionary = {"rifle": 0.0012, "machine_gun": 0.0022, "marksman": 0.0010, "pistol": 0.0016}
+const FUMBLE_ODDS: float = 0.02
+const LIGHT_KG: float = 20.0 ## Weight carried beyond this tells on him.
+const CLEAR_SEC: float = 1.8
 const CARE_SEC: Dictionary = {"bandage": 4.0, "tourniquet": 3.0, "morphine": 2.0, "saline": 7.0}
 const LEAN_M: float = 0.42
 # assumption: by feel. A push is spread over this long, so that nothing in his hands ever starts with a jerk
 const KICK_ONSET: float = 0.022
 const TWIST_ONSET: float = 0.070
+const FRONT_SEC: float = 0.045 ## assumption, all four: how soon the front hand follows a turn,
+const REAR_SEC: float = 0.09 ## how long after it the rear sight gets there,
+const LEAD_SHARE: float = 0.30 ## how much of a turn shows between the two,
+const LEAD_MOST: float = 0.028 ## and the most that does, in radians.
 const RIDE_PULL: float = 4.2 ## How firmly his arms bring a weapon that has ridden up back down,
 const RIDE_MOST: float = 0.10 ## and how far it can get, in radians.
 
@@ -94,19 +105,28 @@ var last_hit_by: int = -1
 var blow := Vector3.ZERO ## What last struck him: which way and how hard it pushes a limp body, in m/s,
 var blow_at := Vector3.ZERO ## where it met him,
 var blown: bool = false ## whether it was a blast,
-var last_part: String = "" ## and what part of him it was.
+var last_part: String = "" ## and what part of him it was,
+var last_spot: String = "" ## more exactly.
 
 # How the weapon sits against where he looks, in radians: x to the right, y up
 var recoil := Vector2.ZERO
 var ride := Vector2.ZERO ## How far a burst has carried it off. His look stays where it is (docs/14).
 var lag := Vector2.ZERO
+var lead := Vector2.ZERO ## How far the front sight is ahead of the rear one in a turn: his front hand goes first.
 var tilt := Vector2.ZERO ## How far the barrel is out of line with the sights. He can wait for it, not pull it down.
 var unsettled: float = 0.0 ## 0 with the weapon calm in his shoulder, 1 straight after a run.
 var focus: float = 0.0 ## How far holding his breath has steadied him.
 var last_shot: float = 99.0
+var jammed: bool = false ## A stoppage: nothing fires until it is cleared.
 var events: Array = []
 
 var _clock: float = 0.0
+var _swing := Vector2.ZERO ## Where `lead` is heading,
+var _trail := Vector2.ZERO ## and where the rear sight is.
+var _posed: bool = false
+var _crouched: float = 0.0 ## How the picture has him by now: it takes a moment to get down or up.
+var _flat: float = 0.0
+var _raised: float = 0.0
 var _cycle: float = 0.0
 var _burst: int = 0
 var _was_down: bool = false
@@ -170,27 +190,47 @@ func eye() -> Vector3:
 func head_at() -> Vector3:
 	return body()[0]
 
-## Where his parts are, for bullets: [head, neck, hips, feet].
+## Where every part of him is while he is on his feet, for bullets (HitBody).
+func joints() -> PackedVector3Array:
+	if not _posed:
+		var at := HitBody.posture(self, action.get("kind", "") == "care")
+		return HitBody.joints(self, at.x, at.y, _weapon_up(at.y))
+	return HitBody.joints(self, _crouched, _flat, _raised)
+
+func _weapon_up(prone: float) -> float:
+	var aiming := aim > 0.3 or suppression > 0.2 and go == Vector2.ZERO or last_shot < 3.0
+	return 1.0 if aiming else 0.55 * prone
+
+## Follows the picture down and up (SoldierView eases at the same rates).
+func _pose(dt: float) -> void:
+	var at := HitBody.posture(self, action.get("kind", "") == "care")
+	var up := _weapon_up(at.y)
+	if not _posed:
+		_crouched = at.x
+		_flat = at.y
+		_raised = up
+		_posed = true
+	_crouched = lerpf(_crouched, at.x, 1.0 - exp(-7.0 * dt))
+	_flat = lerpf(_flat, at.y, 1.0 - exp(-7.0 * dt))
+	_raised = lerpf(_raised, up, 1.0 - exp(-9.0 * dt))
+
+## Where his parts are, roughly: [head, neck, hips, feet].
 func body() -> Array[Vector3]:
 	var f := ahead()
 	if not fit():
 		return [pos + f * 0.75 + Vector3(0, 0.14, 0), pos + f * 0.5 + Vector3(0, 0.15, 0), pos + Vector3(0, 0.14, 0), pos - f * 0.85 + Vector3(0, 0.1, 0)]
-	var side_way := right() * lean * LEAN_M * smoothstep(0.1, 0.5, stance)
-	var stand: Array[Vector3] = [Vector3(0, 1.64, 0) + f * 0.05, Vector3(0, 1.45, 0), Vector3(0, 0.95, 0), Vector3(0, 0.08, 0)]
-	var knee: Array[Vector3] = [Vector3(0, 1.10, 0) + f * 0.10, Vector3(0, 0.93, 0) + f * 0.05, Vector3(0, 0.45, 0), Vector3(0, 0.1, 0) - f * 0.25]
-	var lie: Array[Vector3] = [Vector3(0, 0.29, 0) + f * 0.12, Vector3(0, 0.22, 0) - f * 0.12, Vector3(0, 0.14, 0) - f * 0.65, Vector3(0, 0.08, 0) - f * 1.55]
-	var parts: Array[Vector3] = []
-	for i in range(4):
-		var p := lie[i].lerp(knee[i], stance * 2.0) if stance < 0.5 else knee[i].lerp(stand[i], stance * 2.0 - 1.0)
-		parts.append(pos + p + side_way * [1.0, 0.85, 0.2, 0.0][i])
-	return parts
+	var at := joints()
+	return [at[HitBody.HEAD], at[HitBody.NECK], at[HitBody.HIPS], at[HitBody.L_FOOT].lerp(at[HitBody.R_FOOT], 0.5)]
 
 ## Where the barrel points: where he looks, moved by breath, haste and recoil. The round goes there.
 func sight_line() -> Vector3:
-	var off := off_line() + tilt
+	var off := off_line() + askew()
 	return Basis.from_euler(Vector3(pitch + off.y, yaw - off.x, 0.0)) * Vector3.FORWARD
 
-## Where the rear sight has got to. The front sight is off by `tilt` from there.
+## Where the rear sight has got to. The front sight is off by `askew` from there.
+func askew() -> Vector2:
+	return tilt + lead
+
 func off_line() -> Vector2:
 	return lag + recoil + ride + sway()
 
@@ -232,6 +272,9 @@ func load_kg() -> float:
 func reload() -> bool:
 	var g := gun()
 	var a := arm()
+	if jammed and not busy(): # the same key clears a stoppage
+		begin("clear", CLEAR_SEC * (1.35 if _limb("arm") else 1.0) * lerpf(1.3, 1.0, stamina))
+		return true
 	if busy() or (g["pouches"] as Array).is_empty() or int(g["mag"]) >= int(a["magazine"]):
 		return false
 	begin("reload", float(a["reload"] if g["chamber"] else a["reload_empty"]) * (1.35 if _limb("arm") else 1.0))
@@ -305,7 +348,7 @@ func can_rest(ground: FightGround) -> bool:
 func begin(kind: String, seconds: float, more: Dictionary = {}) -> void:
 	action = {"kind": kind, "left": seconds, "total": seconds}
 	action.merge(more)
-	rested = rested and kind == "reload"
+	rested = rested and kind in ["reload", "clear"]
 	events.append([kind])
 
 func stop_action() -> void:
@@ -333,6 +376,7 @@ func step(dt: float, ground: FightGround) -> void:
 	_walk(dt, ground)
 	_handle(dt)
 	_shoot(dt)
+	_pose(dt)
 
 func _act(dt: float, ground: FightGround) -> void:
 	if action.is_empty():
@@ -353,7 +397,8 @@ func _act(dt: float, ground: FightGround) -> void:
 	var a := action
 	action = {}
 	match a["kind"]:
-		"reload": _change_magazine()
+		"reload": _finish_reload(a)
+		"clear": jammed = false
 		"draw": hand = a["to"]
 		"care": _finish_care(a["what"], a["whom"])
 		"throw":
@@ -364,6 +409,24 @@ func _act(dt: float, ground: FightGround) -> void:
 				from = eye()
 			events.append(["grenade", a["what"], from, dir * lerpf(5.0, 19.0, a["power"]) * lerpf(0.65, 1.0, smoothstep(0.0, 0.5, stance)) + vel * 0.6])
 		"climb": pos = a["to"]
+
+## What wounds, pain, tiredness, weight and fire add to the odds that something goes wrong in his hands.
+func clumsiness() -> float:
+	return (1.0 if _limb("arm") else 0.0) + 0.4 * pain + 0.35 * (1.0 - stamina) + 0.35 * suppression + maxf(0.0, load_kg() - LIGHT_KG) * 0.02
+
+## A magazine can slip from his fingers, or not seat and have to go in again. Once a reload at most.
+func _finish_reload(a: Dictionary) -> void:
+	if not a.has("again") and _rng.randf() < minf(0.6, FUMBLE_ODDS + 0.25 * clumsiness()):
+		var dropped := _rng.randf() < 0.5
+		var share := 0.6 if dropped else 0.35
+		var total := float(a["total"])
+		action = {"kind": "reload", "left": total * share, "total": total, "again": true} # the picture goes back that far
+		events.append(["mag_drop" if dropped else "reseat"])
+		return
+	_change_magazine()
+
+func stoppage_odds() -> float:
+	return float(JAM_ODDS[arm()["kind"]]) * (1.0 + 3.0 * clumsiness())
 
 func _change_magazine() -> void:
 	var g := gun()
@@ -380,7 +443,7 @@ func _change_magazine() -> void:
 func _walk(dt: float, ground: FightGround) -> void:
 	if action.get("kind", "") == "climb":
 		return
-	var slow: bool = action.get("kind", "") in ["care", "reload"]
+	var slow: bool = action.get("kind", "") in ["care", "reload", "clear"]
 	var running := sprint and stance > 0.4 and go.length() > 0.5 and not slow and not _limb("leg")
 	want_stance = clampf(want_stance, 0.0, 1.0)
 	# Up from the ground takes longer than a crouch
@@ -496,8 +559,13 @@ func _handle(dt: float) -> void:
 	_old_pitch = pitch
 	var heavy := clampf(float(a["mass"]) * float(a["length"]) / 4.0, 0.2, 2.6)
 	var shouldered := smoothstep(0.2, 0.8, aim)
-	lag = (lag + turned * lerpf(0.42, -minf(0.45, 0.18 * heavy), shouldered)).limit_length(lerpf(FREE_RAD, 0.05, shouldered))
-	lag *= exp(-dt * lerpf(1.6, 9.0 / sqrt(heavy), shouldered))
+	# The look turns first, then his front hand with the muzzle, and the shoulder last, as in the game Bodycam:
+	# the front sight runs ahead of the rear one, and the two come back into line when the turn ends.
+	_trail = (_trail + turned * lerpf(0.42, -minf(0.45, 0.18 * heavy), shouldered)).limit_length(lerpf(FREE_RAD, 0.05, shouldered))
+	_trail *= exp(-dt * lerpf(1.6, 9.0 / sqrt(heavy), shouldered))
+	lag = lag.lerp(_trail, 1.0 - exp(-dt / lerpf(0.01, REAR_SEC * sqrt(heavy), shouldered)))
+	_swing = (_swing + turned * LEAD_SHARE * sqrt(heavy)).limit_length(LEAD_MOST) * exp(-dt * 7.0)
+	lead = lead.lerp(_swing, 1.0 - exp(-dt / FRONT_SEC))
 	unsettled = minf(1.0, unsettled + turned.length() * 0.35)
 	# Recoil is a spring: the shot sets it moving, his shoulder brings it back without a jerk
 	var pull := 15.0 if rested or stance < 0.25 else 12.0
@@ -536,16 +604,26 @@ func _shoot(dt: float) -> void:
 	if _burst <= 0 or busy() or falling > 0.0 or hasty():
 		_cycle = maxf(_cycle, 0.0)
 		return
+	if jammed:
+		if pressed:
+			events.append(["click_dead"])
+		_burst = 0
+		_cycle = maxf(_cycle, 0.0)
+		return
 	if not g["chamber"]:
 		if pressed:
 			events.append(["empty"])
 		_burst = 0
 		_cycle = maxf(_cycle, 0.0)
 		return
-	while _cycle <= 0.0 and _burst > 0 and g["chamber"]:
+	while _cycle <= 0.0 and _burst > 0 and g["chamber"] and not jammed:
 		_cycle += 60.0 / float(arm()["rpm"])
 		_burst -= 1
 		_fire()
+		if g["chamber"] and _rng.randf() < stoppage_odds():
+			jammed = true
+			_burst = 0
+			events.append(["click_dead"])
 	_cycle = maxf(_cycle, 0.0) if _burst <= 0 else _cycle
 
 func _fire() -> void:
@@ -606,18 +684,19 @@ func bleeding() -> float:
 	return sum
 
 ## `hard` is 1 for a rifle bullet at close range that stays in the body.
-func hurt(part: String, hard: float, by: int) -> void:
+func hurt(part: String, hard: float, by: int, spot: String = "") -> void:
 	if dead or unhurt:
 		return
 	if by >= 0:
 		last_hit_by = by
 	last_part = part
+	last_spot = spot if not spot.is_empty() else {"head": "head", "torso": "body", "arm": "arm", "leg": "leg"}[part]
 	var luck := _rng.randf()
 	# assumption: a rifle bullet kills at once in 85 head hits of 100 and 28 chest hits of 100
 	if (part == "head" and luck < 0.85 * clampf(hard * 1.4, 0.0, 1.0)) or (part == "torso" and luck < 0.28 * hard) or hard > 2.5:
 		_die()
 		return
-	wounds.append({"part": part, "bleed": float(BLEED[part]) * clampf(hard, 0.15, 2.0) * _rng.randf_range(0.7, 1.3), "dressed": false, "tied": false})
+	wounds.append({"part": part, "bleed": float(BLEED[part]) * float(SPOT_BLEEDS.get(spot, 1.0)) * clampf(hard, 0.15, 2.0) * _rng.randf_range(0.7, 1.3), "dressed": false, "tied": false})
 	pain = minf(1.0, pain + 0.4 * hard)
 	shock += {"head": 0.9, "torso": 0.55, "arm": 0.22, "leg": 0.32}[part] * hard
 	press(1.0, 1.0)

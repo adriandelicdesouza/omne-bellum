@@ -70,6 +70,7 @@ var _shove_due := Vector3.ZERO
 var _roll: float = 0.0
 var _off_was := Vector2.ZERO ## How it pointed one step of the simulation ago; the picture is between the two.
 var _tilt_was := Vector2.ZERO
+var _clearing: bool = false
 var _walk: float = 0.0
 var _at := HIP
 var _turn := Vector3.ZERO
@@ -173,7 +174,7 @@ func muzzle() -> Vector3:
 ## Called before each step of the simulation.
 func remember(m: Rifleman) -> void:
 	_off_was = m.off_line()
-	_tilt_was = m.tilt
+	_tilt_was = m.askew()
 
 func _recoil(dt: float) -> void:
 	for _i in range(2): # small steps keep the spring the same at any frame rate
@@ -214,6 +215,10 @@ func tick(dt: float, m: Rifleman, ground: FightGround, cam: Camera3D, lowered: b
 		if kind in ["care", "throw", "draw", "climb"]:
 			want.y -= 0.30 * sin(PI * clampf(done, 0.0, 1.0)) + 0.06
 	_spare.visible = false
+	if kind == "clear": # tipped in to look and work the action
+		var in_hand := smoothstep(0.0, 0.2, done) * (1.0 - smoothstep(0.8, 1.0, done))
+		want = want.lerp(Vector3(0.09, -0.135, -0.36), in_hand * 0.8)
+		turn = turn.lerp(Vector3(0.20, 0.25, -0.70), in_hand)
 	if kind == "reload":
 		var in_hand := smoothstep(0.0, 0.14, done) * (1.0 - smoothstep(0.88, 1.0, done))
 		want = want.lerp(Vector3(0.09, -0.135, -0.36), in_hand)
@@ -238,7 +243,7 @@ func tick(dt: float, m: Rifleman, ground: FightGround, cam: Camera3D, lowered: b
 	_at = _at.lerp(want, ease)
 	_turn = _turn.lerp(turn, ease)
 	var off := _off_was.lerp(m.off_line(), part)
-	var tilt := _tilt_was.lerp(m.tilt, part)
+	var tilt := _tilt_was.lerp(m.askew(), part)
 	var swing := Basis.from_euler(Vector3(off.y, -off.x, m.lean * -0.06 * (1.0 - aim) + _roll))
 	var kicked := _shove * Vector3(1.0 - 0.7 * aim, 1.0 - 0.7 * aim, 1.0) * (0.6 if pistol else 1.0)
 	# Out of line: the weapon turns about its rear sight, so the front sight leaves the middle of it
@@ -264,6 +269,10 @@ func _work_parts(dt: float, m: Rifleman, kind: String, done: float) -> void:
 	var back := clampf(_kick * 1.6 - 0.35, 0.0, 1.0)
 	if empty and _form["holds"]:
 		back = 1.0
+	if m.jammed:
+		back = maxf(back, 0.55) # caught half open
+	if kind == "clear": # pulled right back and let go
+		back = 1.0 if done > 0.3 and done < 0.7 else back
 	if kind == "reload" and empty: # pulled back and let go once the magazine is in
 		back = maxf(back if done < 0.80 else 0.0, sin(clampf((done - 0.74) / 0.18, 0.0, 1.0) * PI))
 	_moving["bolt"].position.z = float(_form["travel"]) * back
@@ -289,6 +298,10 @@ func _work_parts(dt: float, m: Rifleman, kind: String, done: float) -> void:
 				reach = reach.lerp(to_bolt, smoothstep(0.68, 0.78, done) * (1.0 - smoothstep(0.90, 1.0, done)))
 	else:
 		_racking = false
+		if kind == "clear" or _clearing:
+			_clearing = kind == "clear"
+			var to_bolt: Vector3 = (_form["port"] as Vector3) + Vector3(-0.02, 0.05, float(_form["travel"]) * back) - ArmMeshes.support(m.arm()["model"])
+			reach = to_bolt * smoothstep(0.0, 0.3, done) * (1.0 - smoothstep(0.75, 1.0, done))
 	_left.transform = _model.transform * Transform3D(Basis.IDENTITY, reach - Vector3(0.0, 0.0, _shove.z * 0.15)) * _flex(ArmMeshes.support(m.arm()["model"]), 1.4)
 	_moving["belt"].visible = _moving["mag"].visible and m.rounds_left() > 0
 	if _moving["bipod"].mesh != null:
@@ -311,7 +324,7 @@ func _look_through(m: Rifleman, aim: float, cam: Camera3D, off: Vector2) -> void
 	var line := Basis.from_euler(Vector3(m.pitch + off.y, m.yaw - off.x, 0.0)) * Vector3.FORWARD
 	_scope_eye.global_transform = Transform3D(Basis.looking_at(line, Vector3.UP), cam.global_position)
 	# The dark ring slides in when the eye is not behind the glass
-	_glass.set_shader_parameter("shift", (m.lag + m.recoil * 0.5 + m.ride * 0.15 + m.tilt * 1.5) * Vector2(9.0, -9.0) + Vector2(_at.x * 14.0, 0.0))
+	_glass.set_shader_parameter("shift", (m.lag + m.recoil * 0.5 + m.ride * 0.15 + m.askew() * 1.5) * Vector2(9.0, -9.0) + Vector2(_at.x * 14.0, 0.0))
 
 func _drop_brass(dt: float, ground: FightGround) -> void:
 	var n := 0
