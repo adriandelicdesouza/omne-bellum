@@ -118,7 +118,11 @@ godot --headless --path . --script res://tools/weapons/pack.gd -- /tmp/w
 the recording of a weapon and `sound` its playback speed. A shot is a bang and an echo, apart, so that a burst has many bangs and one
 echo. Your own shot, one near you and one across the fields are different recordings; between 70 and 220 m the last two are mixed. The
 magazine goes out, in, and the bolt closes at the moments the hands show it. Steps follow the ground, hits follow the
-material, and indoors there is a short room echo. The weapon in the player's hands is
+material, and indoors there is a short room echo. Where the weapon points decides what is
+heard (`gunshot_acoustics.gd`, with its sources). The blast is loudest ahead of the muzzle and weakest behind, where the low notes lose most, and
+front, side and rear have their own recordings. The bullet cracks only for those ahead of it, inside its cone, until it stops or falls below the
+speed of sound. Near its path it is a snap, far from it a lower clap. In front of a rifle you hear crack, then blast; beside it only a boom; behind it a
+thin, fainter shot. The weapon in the player's hands is
 heard too: brought up, let down, rested, shaken by a quick turn or a run, its bolt, belts, pouches and the empty cases on a hard floor.
 Godot dulls every quiet 3D sound by itself, so `SoundBank.OPEN_HZ` switches that off; only distance, walls and stunned ears take high notes away. Over the map, `country_sound.gd` sounds only where there is fighting. To rebuild the files:
 
