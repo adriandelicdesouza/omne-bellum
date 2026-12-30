@@ -322,6 +322,8 @@ func _test_credits(t: SceneTree) -> void:
 	t.check(rows == Credits.MODELS.size(), "every model in the notices is on the credits page")
 	for m in Credits.MODELS:
 		t.check(notices.contains("| `%s` | %s | %s |" % m), "the credits page and the notices agree on %s" % m[0])
+	for r in Credits.SOUNDS:
+		t.check(notices.contains("| %s | %s | http" % r), "the credits page and the notices agree on %s" % r[0])
 
 func _test_held_sound(t: SceneTree) -> void:
 	_start()
