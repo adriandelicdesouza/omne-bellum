@@ -12,7 +12,21 @@ var _camera: Camera3D
 var _view: ContinentView
 var _where: String = "home"
 var _angle: float = 0.6
-var _wish: Dictionary = {"attacking": true, "side": "west", "kit": "rifleman"}
+static var _wish: Dictionary = {} ## The fight the player last set up, kept while the game runs.
+
+## What can be chosen before a fight: key, what it is called, then [value, words]. The first is what
+## you get without touching it. "", -1 and 0 leave it to chance.
+const FIGHT_CHOICES: Array = [
+	["attacking", "You", [[true, "Take the village"], [false, "Hold the village"]]],
+	["side", "Side", [["west", "West"], ["east", "East"]]],
+	["kit", "Job", [["rifleman", "Rifleman"], ["machine_gunner", "Machine gunner"], ["marksman", "Marksman"], ["medic", "Medic"]]],
+	["terrain", "Country", [["", "Any"], ["plains", "Plains"], ["coast", "Coast"], ["forest", "Forest"], ["hills", "Hills"], ["marsh", "Marsh"], ["pass", "Mountain pass"], ["mountain", "Mountains"]]],
+	["hour", "Time and weather", [["", "Any"], ["early", "Early morning"], ["noon", "Noon"], ["afternoon", "Afternoon"], ["overcast", "Overcast"], ["evening", "Evening"], ["dusk", "Dusk"], ["fog", "Fog"]]],
+	["works", "Defences", [[-1.0, "Any"], [0.0, "None"], [0.25, "A few trenches"], [0.6, "Dug in"], [1.0, "Heavily dug in"]]],
+	["wreck", "Village", [[-1.0, "Any"], [0.0, "Untouched"], [0.35, "Shelled"], [0.8, "In ruins"]]],
+	["men", "Your men", [[0, "Not said"], [1, "Only you"], [4, "4"], [8, "8"], [16, "16"], [32, "32"], [64, "64"]]],
+	["enemy", "Their men", [[0, "Not said"], [1, "1"], [4, "4"], [8, "8"], [16, "16"], [32, "32"], [64, "64"]]],
+]
 
 
 func _ready() -> void:
@@ -123,24 +137,43 @@ func _home() -> void:
 	_choice("Quit", func() -> void: get_tree().quit())
 
 
-## One fight away from any campaign. How many men there are on either side is not said.
+## One fight away from any campaign. How many men there are is not said unless the player says it.
 func _soldier() -> void:
 	_page.add_child(WarWindow._text("FIGHT AS A SOLDIER", 28))
 	_page.add_child(_long("One village, two sides, and you are one of the men. When he falls you go on as another."))
-	_gap(6.0)
-	for row in [["attacking", {true: "Take the village", false: "Hold the village"}], ["side", {"west": "Side: west", "east": "Side: east"}], ["kit", {"rifleman": "Rifleman", "machine_gunner": "Machine gunner", "marksman": "Marksman", "medic": "Medic"}]]:
-		var key: String = row[0]
-		var words: Dictionary = row[1]
-		var b: Button = _choice(words[_wish[key]], Callable())
-		b.pressed.connect(func() -> void:
-			var all: Array = words.keys()
-			_wish[key] = all[(all.find(_wish[key]) + 1) % all.size()]
-			b.text = words[_wish[key]])
-	_gap(6.0)
+	_gap(2.0)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 5)
+	_page.add_child(grid)
+	for row in FIGHT_CHOICES:
+		grid.add_child(WarWindow._text(row[1], 15, WarWindow.DIM))
+		grid.add_child(_pick(row[0], row[2]))
+	_gap(4.0)
 	_choice("Go", func() -> void:
 		FightScreen.next = FightScreen.invent(_wish)
 		get_tree().change_scene_to_file(FightScreen.SCENE))
 	_choice("Back", func() -> void: show_page("home"))
+
+
+## A list to pick one value of `_wish` from.
+func _pick(key: String, choices: Array) -> OptionButton:
+	var list := OptionButton.new()
+	list.focus_mode = Control.FOCUS_NONE
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_font_size_override("font_size", 15)
+	list.add_theme_color_override("font_color", WarWindow.INK)
+	list.add_theme_stylebox_override("normal", WarWindow._flat(Color(0.16, 0.17, 0.165, 0.55), 5.0))
+	list.add_theme_stylebox_override("hover", WarWindow._flat(Color(0.32, 0.32, 0.28, 0.85), 5.0))
+	list.add_theme_stylebox_override("pressed", WarWindow._flat(Color(0.1, 0.1, 0.1, 0.9), 5.0))
+	for i in range(choices.size()):
+		list.add_item(choices[i][1])
+		if _wish.has(key) and _wish[key] == choices[i][0]:
+			list.select(i)
+	_wish[key] = choices[list.selected][0]
+	list.item_selected.connect(func(i: int) -> void: _wish[key] = choices[i][0])
+	return list
 
 
 func _new_campaign() -> void:

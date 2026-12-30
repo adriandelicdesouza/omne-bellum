@@ -147,10 +147,14 @@ var _rng := RandomNumberGenerator.new()
 func _init(p_id: int, p_side: String, p_kit: String, at: Vector3, seed_value: int = 0) -> void:
 	id = p_id
 	side = p_side
-	kit = p_kit
 	pos = at
 	_rng.seed = seed_value * 7919 + p_id
 	_clock = _rng.randf() * 60.0
+	equip(p_kit)
+
+## Gives him the weapons and stores of a job, all full.
+func equip(p_kit: String) -> void:
+	kit = p_kit
 	var k := SmallArms.kit(kit)
 	guns = [_issue("%s_%s" % [k["arm"], side]), _issue("pistol_" + side)]
 	for what in ["frag", "smoke", "bandage", "tourniquet", "morphine", "saline"]:
