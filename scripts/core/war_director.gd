@@ -507,8 +507,13 @@ func get_possessed_record() -> Dictionary:
 	return {"kind": "commander", "faction": player_faction, "pos": _commander_pos}
 
 
+## The day of the campaign. It turns at midnight; the war opens at 07:30 on day 1.
+func campaign_day() -> int:
+	return int((sim_clock_sec / REAL_SEC_PER_GAME_HOUR + 7.5) / 24.0) + 1
+
+
 func get_formatted_clock() -> String:
-	var day: int = int(floor(sim_clock_sec / (REAL_SEC_PER_GAME_HOUR * 24.0))) + 1
+	var day: int = campaign_day()
 	var hour_i: int = int(floor(day_time_hours)) % 24
 	var minute_i: int = int(floor((day_time_hours - floor(day_time_hours)) * 60.0)) % 60
 	return "Day %d  %02d:%02d" % [day, hour_i, minute_i]
@@ -1155,7 +1160,7 @@ func save_campaign(slot_name: String) -> bool:
 		["schema_version", str(SAVE_SCHEMA_VERSION)],
 		["slot_name", clean_slot],
 		["name", String(config.get("campaign_name", ""))],
-		["day", str(int(sim_clock_sec / (REAL_SEC_PER_GAME_HOUR * 24.0)) + 1)],
+		["day", str(campaign_day())],
 		["hex_count", str(hex_world.ordered_coords.size())],
 		["saved_utc", str(now_utc)],
 		["seed", str(hex_world.world_seed)],
@@ -1911,7 +1916,10 @@ func _spawn_completed_garage_vehicles() -> void:
 		var vid: String = vehicles.spawn_vehicle(bp_id, fac, hc, spawn_pos, 0.0, 0.0)
 		if not vid.is_empty() and fac == player_faction:
 			var bp_name: String = String(ItemCatalog.get_vehicle(bp_id).get("name", bp_id))
-			push_radio("Vehicle Garage", "Completed assembly of %s (%s). Ready for fueling." % [bp_name, vid], "normal", hc)
+			if country != null:
+				push_radio("Vehicle Garage", "A new %s has left the garage at %s." % [bp_name.to_lower(), hex_world.get_region(hc)["name"]], "normal", hc)
+			else:
+				push_radio("Vehicle Garage", "Completed assembly of %s (%s). Ready for fueling." % [bp_name, vid], "normal", hc)
 
 
 func _align_active_hex_vehicles_to_terrain() -> void:

@@ -8,7 +8,8 @@ const THINK_SEC: float = 20.0
 const ODDS: Dictionary = {"methodical": 1.7, "aggressive": 1.3, "fortress": 2.2, "maneuver": 1.5}
 const HOME_CHAIN: Array[String] = ["refinery", "factory", "vehicle_garage", "resource_mine", "barracks"]
 const STORE: Dictionary = {"soldier_supplies": 8, "bolt_rifle": 8, "ammo_rifle": 24, "lmg": 2, "rpg_launcher": 2, "shell_tank_75": 6} ## Crates.
-const MEN_PER_BASE: int = 90
+const LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire"]
+const FORTRESS_LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire", "at_pillbox", "mg_garrison", "tank_traps", "tank_traps", "minefield", "trench", "mg_pillbox"]
 const PATIENCE_SEC: float = 9000.0 ## Seconds of quiet that lower the odds it asks for by 1.
 
 var faction: String
@@ -50,10 +51,11 @@ func _plan_building(war: CountryWar, own: Array[Vector2i]) -> void:
 			continue
 		if war.buildings(centre, "vehicle_garage").is_empty():
 			continue
-		if not enemy_next_to(war, coord).is_empty():
-			var works: int = 4 if doctrine == "fortress" else 2
-			if war.works_in(coord) < works:
-				war.build(faction, coord, "mg_garrison" if war.works_in(coord) % 2 == 0 else "rifle_garrison")
+		var facing: Array[Dictionary] = enemy_next_to(war, coord)
+		if not facing.is_empty():
+			var line: Array = FORTRESS_LINE if doctrine == "fortress" else LINE
+			if war.works_in(coord) < line.size():
+				war.build(faction, coord, line[war.works_in(coord)], facing[0]["coord"])
 				continue
 		var fields: Array = war.world.get_region(coord)["resource_fields"]
 		if fields.any(func(f: Dictionary) -> bool: return f["type"] in ["salvage", "coal", "components"]):
@@ -114,41 +116,25 @@ func _plan_claims(war: CountryWar, own: Array[Vector2i]) -> void:
 		war.claim(faction, best)
 
 
+## Marks what it wants taken; its staff does the rest, as the player's does.
 func _plan_army(war: CountryWar, own: Array[Vector2i]) -> void:
-	# A long lull makes it accept worse odds, down to an even fight.
-	var odds: float = maxf(1.0, float(ODDS[doctrine]) - (war.clock_sec - _last_attack_sec) / PATIENCE_SEC)
-	var targets: Dictionary = {} # enemy base -> {men needed, own bases next to it}
-	for coord in own:
-		var facing: Array[Dictionary] = enemy_next_to(war, coord)
-		if facing.is_empty():
-			var holds: bool = coord == war.home_of(faction) or war.world.get_region(coord)["is_victory_town"]
-			war.set_men_wanted(faction, coord, CountryWar.VICTORY_GARRISON if holds else 0)
-			war.set_priority(faction, coord, 1)
-			continue
-		var most: int = 0
-		var least: int = 1 << 30
-		for known in facing:
-			var cover: float = CountryWar.DEFENDER_COVER * float(CountryWar.TERRAIN_COVER.get(war.world.get_region(known["coord"])["terrain"], 1.0))
-			var needed: int = ceili((float(known["force_estimate"]) + CountryWar.GUARD_MAX) * odds * sqrt(cover)) + 4
-			least = mini(least, needed)
-			most = maxi(most, int(known["force_estimate"]))
-			var goal: Dictionary = targets.get_or_add(known["coord"], {"needed": needed, "from": []})
-			goal["from"].append(coord)
-		war.set_men_wanted(faction, coord, clampi(maxi(least, most), 12, MEN_PER_BASE))
-		war.set_priority(faction, coord, 2)
-	for to in targets:
-		var men: int = 0
-		var ready: Array[Vector2i] = []
-		for from in targets[to]["from"]:
-			var here: int = war.men_in(from, faction)
-			if war.attack_from(from).is_empty() and here >= 8 and war.items_in(from, "ammo_rifle") >= here * 2:
-				ready.append(from)
-				men += here
-		if men < int(targets[to]["needed"]):
-			continue
-		for from in ready:
-			war.attack(faction, from, to)
+	# A long lull makes it accept worse odds.
+	var boldness: float = float(ODDS[doctrine]) - (war.clock_sec - _last_attack_sec) / PATIENCE_SEC
+	if not war.battles.values().filter(func(b: Dictionary) -> bool: return b["faction"] == faction).is_empty():
 		_last_attack_sec = war.clock_sec
+	var weakest: Vector2i = own[0]
+	var least: float = INF
+	for coord in own:
+		for known in enemy_next_to(war, coord):
+			var men: float = float(known["force_estimate"]) - (15.0 if war.world.get_region(known["coord"])["is_victory_town"] else 0.0)
+			if men < least:
+				least = men
+				weakest = known["coord"]
+	var marks: Dictionary = war.objectives.get(faction, {})
+	if least == INF or marks.size() >= 2 or marks.has(weakest):
+		return
+	if float(war.men_needed(faction, weakest)) * boldness / CountryWar.ATTACK_ODDS <= float(war.deployment.living_count(faction)):
+		war.set_objective(faction, weakest)
 
 
 ## Enemy bases it has been told about next to this one.

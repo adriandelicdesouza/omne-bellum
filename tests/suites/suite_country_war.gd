@@ -18,6 +18,9 @@ func run(t: SceneTree) -> void:
 	_test_orders_are_checked(t)
 	_test_enemy_is_known_only_by_report(t)
 	_test_supplied_men_beat_unsupplied(t)
+	_test_defences_count_where_they_stand(t)
+	_test_men_follow_the_mark(t)
+	_test_soldiers_live_on_supply(t)
 	_test_victory_towns_need_a_garrison(t)
 	_test_speed_does_not_change_the_war(t)
 	_test_war_grows_and_survives_saving(t)
@@ -136,6 +139,54 @@ func _test_supplied_men_beat_unsupplied(t: SceneTree) -> void:
 	t.check(not taken[1], "CountryWar: the same 60 without ammunition do not")
 
 
+func _test_defences_count_where_they_stand(t: SceneTree) -> void:
+	var war: CountryWar = _start()
+	var home: Vector2i = war.home_of("west")
+	var east_of: Vector2i = HexMath.neighbor(home, 0) # +X
+	var west_of: Vector2i = HexMath.neighbor(home, 3) # -X
+	var bare: float = war.cover_of(home, east_of)
+	t.check(war.place("west", home, "trench", Vector3(70.0, 0.0, -12.0), 0.0, Vector3(70.0, 0.0, 12.0))["ok"], "CountryWar: a trench can be drawn from one point to another")
+	t.check(not war.place("west", home, "mg_garrison", Vector3(70.0, 0.0, 0.0), 0.0)["ok"], "CountryWar: nothing can stand on top of it")
+	t.check(war.place("west", home, "mg_garrison", Vector3(60.0, 0.0, 0.0), 0.0)["ok"], "CountryWar: a gun can stand behind it")
+	t.check(not war.place("west", home, "mg_garrison", Vector3(900.0, 0.0, 0.0), 0.0)["ok"], "CountryWar: nothing can be built out of reach")
+	t.check(is_equal_approx(war.cover_of(home, east_of), bare), "CountryWar: a plan protects nobody")
+	for _i in range(100):
+		_wd.step_simulation(5.0)
+	# Worth: a 24 m trench 3 x 0.5 and a machine gun 1.5, all of it to the east, so 3 from there and 0.75 from behind.
+	t.check(is_equal_approx(war.cover_of(home, east_of) / bare, 1.0 + 1.4 * (1.0 - exp(-3.0 / 5.0))), "CountryWar: finished defences cover the side they stand on")
+	t.check(is_equal_approx(war.cover_of(home, west_of) / bare, 1.0 + 1.4 * (1.0 - exp(-0.75 / 5.0))), "CountryWar: and count for a quarter from behind")
+
+
+func _test_men_follow_the_mark(t: SceneTree) -> void:
+	var war: CountryWar = _start()
+	var spot: Vector2i = _free_next_to(war, "west")
+	t.check(not war.set_objective("west", spot)["ok"], "CountryWar: empty ground cannot be marked to take")
+	_hand_over(war, spot, "east", 10)
+	_hand_over(war, war.home_of("west"), "west", 10, 60)
+	war._refresh_intel(true)
+	t.check(war.set_objective("west", spot)["ok"], "CountryWar: a sighted enemy base can")
+	_wd.step_simulation(5.0)
+	t.check(war.attack_from(war.home_of("west")).is_empty(), "CountryWar: ten men do not go in against ten and the townspeople")
+	for _i in range(500):
+		_wd.step_simulation(5.0)
+	t.check(war.town(spot)["faction"] == "west", "CountryWar: recruits gather for the mark, go in and take it")
+	t.check(war.objective_at("west", spot).is_empty(), "CountryWar: the mark goes once it is ours")
+
+
+func _test_soldiers_live_on_supply(t: SceneTree) -> void:
+	var war: CountryWar = _start()
+	var home: Vector2i = war.home_of("west")
+	_hand_over(war, home, "west", 100)
+	var sp: Stockpile = war.stock(home)
+	var before: int = sp.get_material("bmats")
+	war._tick_rations("west")
+	t.check(before - sp.get_material("bmats") == 6, "CountryWar: a hundred men use up 6 materials in ten seconds")
+	sp.materials.clear()
+	for _i in range(20):
+		war._tick_rations("west")
+	t.check(war.town(home)["hungry"] and war.men_in(home, "west") < 100, "CountryWar: men without supply go home")
+
+
 func _test_victory_towns_need_a_garrison(t: SceneTree) -> void:
 	var war: CountryWar = _start()
 	for vt in war.world.victory_towns:
@@ -198,4 +249,4 @@ func _test_war_grows_and_survives_saving(t: SceneTree) -> void:
 	_play(300.0, 5.0, [])
 	t.check(_shape() == later, "CountryWar: it goes on exactly as it would have")
 	var listed: Array = _wd.list_saves()
-	t.check(listed.size() == 1 and listed[0]["day"] == 1 and listed[0]["hex_count"] == 19, "CountryWar: the save list says what is in it")
+	t.check(listed.size() == 1 and listed[0]["day"] == 2 and listed[0]["hex_count"] == 19, "CountryWar: the save list says what is in it")

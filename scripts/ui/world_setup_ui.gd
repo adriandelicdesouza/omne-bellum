@@ -1006,6 +1006,7 @@ func _build_left_controls_column() -> Control:
 	density_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	density_top.add_child(density_lbl)
 	_density_value_label = _make_label("1.00x (Standard)", 12, COLOR_BRASS, _font_mono)
+	_density_value_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	density_top.add_child(_density_value_label)
 	density_box.add_child(density_top)
 
