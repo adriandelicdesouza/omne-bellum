@@ -1,0 +1,527 @@
+class_name WarWorld
+extends Node3D
+## The country screen: you look down on the whole country and run it from there. Click a base, a building
+## or a piece of ground and its window opens beside it. Nothing else is pinned to the screen but the clock
+## and names. The other side's commander is stepped here, because the war itself may not know about AI (D21).
+
+const MENU_SCENE: String = "res://scenes/menu.tscn"
+const AUTOSAVE_SEC: float = 300.0
+const ZOOM_NEAR: float = 9.0
+const SPEEDS: Array[float] = [1.0, 2.0, 4.0]
+const NOTE_SEC: float = 14.0
+
+var view: ContinentView
+var window: WarWindow
+var tech: TechWindow
+var enemy: CountryCommander
+var camera: Camera3D
+
+var _overlay: Control
+var _menu: PanelContainer
+var _icons: ModelIcons
+var _sun: DirectionalLight3D
+var _env: Environment
+var _focus := Vector3.ZERO
+var _zoom: float = 120.0
+var _zoom_to: float = 120.0
+var _turn: float = 0.0
+var _tilt: float = 0.95 ## radians above the ground
+var _spin: bool = false
+var _placing: String = "" ## what the pointer is about to put down
+var _place_in: Vector2i
+var _place_yaw: float = 0.0
+var _line_from: Variant = null ## where a trench or wall begins
+var _place_why: String = ""
+var _far: float = 400.0
+var _drag: bool = false
+var _moved: float = 0.0
+var _anchor := Vector3.ZERO
+var _notes: Array[Dictionary] = []
+var _tick: float = 0.0
+var _autosave: float = 0.0
+var _last_speed: float = 1.0
+
+
+func _ready() -> void:
+	for old in ["SectorSim", "AIDirector"]: # they belong to the earlier game
+		get_node("/root/" + old).process_mode = Node.PROCESS_MODE_DISABLED
+	if not WarDirector.campaign_active or WarDirector.country == null:
+		WarDirector.start_new_campaign({})
+	var war: CountryWar = WarDirector.country
+	var me: String = WarDirector.player_faction
+	enemy = CountryCommander.new(war.enemy_of(me), String(WarDirector.config.get("enemy_doctrine", "methodical")))
+	GameState.set_mode(GameState.Mode.MAP_TABLE) # the only place besides the bunk where time may change pace (D4)
+	GameState.set_time_speed(1.0)
+	_light()
+	view = ContinentView.new()
+	add_child(view)
+	view.build(war, me)
+	add_to_group("picture_detail")
+	PictureDetail.apply(get_viewport())
+	_far = view.size() * 2.1
+	camera = Camera3D.new()
+	camera.fov = 42.0
+	camera.far = 4000.0
+	add_child(camera)
+	camera.make_current()
+	_focus = view.centre_of(war.home_of(me))
+	_place_camera()
+	_build_screen(war, me)
+	WarDirector.radio_message.connect(_on_message)
+	WarDirector.campaign_ended.connect(_on_ended)
+	if war.clock_sec < 1.0:
+		_note("Click your town to build. Soldiers come by themselves as rations, kits and rifles allow.", "normal")
+		_note("Click ground next to it to build a new base. Press T for technology.", "normal")
+		_note("Drag with the right mouse button to turn the view, and use the wheel to come closer.", "normal")
+	if bool(WarDirector._last_victory_status.get("decided", false)):
+		_on_ended(WarDirector._last_victory_status)
+
+
+func _light() -> void:
+	var we := WorldEnvironment.new()
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.ssao_enabled = true
+	_env.ssao_radius = 2.5
+	_env.ssao_intensity = 1.6
+	_env.fog_enabled = true
+	_env.fog_sky_affect = 0.0
+	_env.adjustment_enabled = true
+	_env.adjustment_saturation = 0.82
+	_env.adjustment_contrast = 1.06
+	we.environment = _env
+	add_child(we)
+	_sun = DirectionalLight3D.new()
+	_sun.shadow_enabled = true
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	_sun.shadow_blur = 1.4
+	add_child(_sun)
+
+
+## The player's Picture detail, or what suits this graphics chip.
+func set_detail(look: Dictionary) -> void:
+	_env.ssao_enabled = look["ssao"]
+	_sun.directional_shadow_mode = look["splits"]
+	view.set_detail(look)
+
+
+## The hour shows, but night stays bright enough to work by.
+func _daylight() -> void:
+	var hour: float = WarDirector.day_time_hours
+	var day: float = smoothstep(4.5, 8.0, hour) * (1.0 - smoothstep(18.5, 21.5, hour))
+	var low: float = 1.0 - clampf(1.0 - absf(hour - 13.0) / 7.0, 0.0, 1.0)
+	_sun.rotation = Vector3(-lerpf(0.95, 0.42, low), lerpf(-1.2, 1.2, clampf((hour - 5.0) / 16.0, 0.0, 1.0)), 0.0)
+	_sun.light_color = Color(0.55, 0.65, 0.9).lerp(Color(1.0, 0.94, 0.84).lerp(Color(1.0, 0.72, 0.46), low * low), day)
+	_sun.light_energy = lerpf(0.75, 1.35, day) * (1.0 - 0.35 * WarDirector.weather_rain)
+	_env.ambient_light_color = Color(0.36, 0.43, 0.6).lerp(Color(0.62, 0.68, 0.76), day)
+	_env.ambient_light_energy = lerpf(0.95, 0.55, day)
+	var haze: Color = Color(0.05, 0.07, 0.11).lerp(Color(0.5, 0.56, 0.6), day)
+	_env.background_color = haze
+	_env.fog_light_color = haze
+	_env.fog_density = 0.00016 + 0.0005 * WarDirector.weather_fog
+	view.daylight = day
+	_sun.directional_shadow_max_distance = clampf(_zoom * 3.0, 120.0, 900.0)
+
+
+func _build_screen(war: CountryWar, me: String) -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_icons = ModelIcons.new()
+	add_child(_icons)
+	_overlay = Control.new()
+	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.draw.connect(_draw_overlay)
+	layer.add_child(_overlay)
+	window = WarWindow.new()
+	layer.add_child(window)
+	window.setup(war, me, _icons)
+	for id in ["bmats", "rmats", "emats", "salvage", "coal", "components"] + CountryWar.FACTORY_ITEMS + CountryWar.BUILDABLE + CountryWar.DEFENCE_WORTH.keys():
+		_icons.of(id) # photographed before the first window opens
+	window.close_wanted.connect(func() -> void: window.visible = false)
+	window.place_wanted.connect(start_placing)
+	window.tech_wanted.connect(show_tech)
+	tech = TechWindow.new()
+	layer.add_child(tech)
+	tech.setup(war, me)
+	_menu = PanelContainer.new()
+	_menu.visible = false
+	_menu.add_theme_stylebox_override("panel", WarWindow._flat(Color(0.055, 0.06, 0.058, 0.93), 18.0))
+	layer.add_child(_menu)
+
+
+# ------------------------------------------------------------------ every frame
+
+func _process(delta: float) -> void:
+	var war: CountryWar = WarDirector.country
+	if war == null:
+		return
+	if not _menu.visible and GameState.time_speed > 0.0:
+		enemy.step(delta * GameState.time_speed, war)
+	_move_camera(delta)
+	_daylight()
+	_tick -= delta
+	if _tick <= 0.0:
+		_tick = 0.2
+		window.refresh()
+		tech.refresh()
+	_place_window()
+	_move_ghost()
+	for n in _notes:
+		n["left"] = float(n["left"]) - delta
+	_notes = _notes.filter(func(n: Dictionary) -> bool: return n["left"] > 0.0)
+	_overlay.queue_redraw()
+	_autosave += delta
+	if _autosave >= AUTOSAVE_SEC and WarDirector.campaign_active:
+		_autosave = 0.0
+		WarDirector.save_campaign("autosave")
+
+
+func _move_camera(delta: float) -> void:
+	var push := Vector2.ZERO
+	if not _menu.visible:
+		push = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		if Input.is_physical_key_pressed(KEY_Q):
+			_turn += delta * 1.4
+		if Input.is_physical_key_pressed(KEY_E):
+			_turn -= delta * 1.4
+	_focus += Vector3(push.x, 0.0, push.y).rotated(Vector3.UP, _turn) * _zoom * 0.9 * delta
+	var edge: float = view.size()
+	_focus.x = clampf(_focus.x, -edge, edge)
+	_focus.z = clampf(_focus.z, -edge, edge)
+	_zoom = lerpf(_zoom, _zoom_to, 1.0 - exp(-delta * 9.0))
+	_place_camera()
+
+
+func _place_camera() -> void:
+	_focus.y = lerpf(_focus.y, maxf(0.0, view.ground(_focus.x, _focus.z)), 0.15)
+	var back := Vector3(0.0, sin(_tilt), cos(_tilt)).rotated(Vector3.UP, _turn) * _zoom
+	var at: Vector3 = _focus + back
+	at.y = maxf(at.y, view.ground(at.x, at.z) + 1.5)
+	camera.look_at_from_position(at, _focus)
+
+
+## The window stays beside what it belongs to, and on the screen.
+func _place_window() -> void:
+	if not window.visible:
+		return
+	var room: Vector2 = get_viewport().get_visible_rect().size
+	var size: Vector2 = window.size
+	var at := Vector2.ZERO
+	if not camera.is_position_behind(_anchor):
+		at = camera.unproject_position(_anchor)
+	var spot := Vector2(at.x + 46.0, at.y - size.y * 0.35)
+	if spot.x + size.x > room.x - 12.0:
+		spot.x = at.x - 46.0 - size.x
+	window.position = spot.clamp(Vector2(12.0, 40.0), (room - size - Vector2(12.0, 12.0)).max(Vector2(12.0, 40.0)))
+
+
+# ------------------------------------------------------------------ names, clock and messages
+
+func _draw_overlay() -> void:
+	var war: CountryWar = WarDirector.country
+	var font: Font = ThemeDB.fallback_font
+	var room: Vector2 = _overlay.size
+	var me: String = WarDirector.player_faction
+	for coord in war.world.ordered_coords:
+		var reg: Dictionary = war.world.get_region(coord)
+		if reg["is_water"]:
+			continue
+		var spot: Vector3 = view.centre_of(coord) + Vector3(0.0, 5.5, 0.0)
+		if camera.is_position_behind(spot):
+			continue
+		var at: Vector2 = camera.unproject_position(spot)
+		if not Rect2(-100.0, -40.0, room.x + 200.0, room.y + 80.0).has_point(at):
+			continue
+		var color := Color(0.92, 0.91, 0.85, 0.55)
+		var under: String = ""
+		var t: Dictionary = war.town(coord)
+		if t.get("faction", "") == me:
+			color = Color(0.74, 0.86, 0.96)
+			var men: int = war.men_in(coord, me)
+			under = "building" if t["site"] else ("%d men" % men if men > 0 else "")
+		else:
+			var known: Dictionary = war.world.get_intel_for(me, coord)
+			if known["spotted"] and known["owner"] == war.enemy_of(me):
+				color = Color(0.96, 0.62, 0.52)
+				under = "about %d men" % int(known["force_estimate"]) if int(known["force_estimate"]) > 0 else ""
+		if window.visible and window.get_rect().grow(20.0).has_point(at):
+			continue
+		var mark: String = war.objective_at(me, coord)
+		if not mark.is_empty():
+			under = ("take it" if mark == "take" else "hold it") + (", " + under if not under.is_empty() else "")
+		if reg["is_victory_town"]:
+			_star(at + Vector2(0.0, -24.0), 6.0, Color(color, 0.95))
+		_words(font, at, reg["name"], 16, color)
+		if not under.is_empty():
+			_words(font, at + Vector2(0.0, 16.0), under, 13, Color(color, 0.85))
+	var day: int = WarDirector.campaign_day()
+	var hour: float = WarDirector.day_time_hours
+	var pace: String = "paused" if GameState.time_speed <= 0.0 else ("" if is_equal_approx(GameState.time_speed, 1.0) else "%d×" % int(GameState.time_speed))
+	var status: Dictionary = WarDirector._last_victory_status
+	var towns: String = ""
+	if not status.is_empty():
+		var ours: int = int(status["west_victory_towns" if me == war.world.west_faction else "east_victory_towns"])
+		towns = "    ★ %d of %d" % [ours, int(status["victory_towns_required"])]
+	_words(font, Vector2(room.x * 0.5, 26.0), "Day %d  %02d:%02d%s    %s" % [day, int(hour), int(fposmod(hour, 1.0) * 60.0), towns, pace], 16, Color(0.93, 0.92, 0.87))
+	if not _placing.is_empty():
+		var tip: String = _place_why
+		if tip.is_empty():
+			tip = ("Click where it ends" if _line_from != null else "Click where it starts") if BaseCatalog.is_linear(_placing) else "Click to place, R to turn"
+		_words(font, _overlay.get_local_mouse_position() + Vector2(0.0, 40.0), tip, 14, Color(0.93, 0.92, 0.87) if _place_why.is_empty() else Color(0.98, 0.62, 0.48))
+	var y: float = room.y - 22.0
+	for i in range(_notes.size() - 1, -1, -1):
+		var n: Dictionary = _notes[i]
+		var fade: float = clampf(float(n["left"]) / 2.0, 0.0, 1.0)
+		var tone: Color = {"critical": Color(0.98, 0.62, 0.48), "high": Color(0.97, 0.86, 0.56)}.get(n["priority"], Color(0.9, 0.89, 0.84))
+		_overlay.draw_string_outline(font, Vector2(20.0, y), n["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0.0, 0.0, 0.0, 0.65 * fade))
+		_overlay.draw_string(font, Vector2(20.0, y), n["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(tone, fade))
+		y -= 21.0
+
+
+func _words(font: Font, at: Vector2, words: String, points: int, color: Color) -> void:
+	var wide: float = font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+	var from := (at - Vector2(wide * 0.5, 0.0)).round()
+	_overlay.draw_string_outline(font, from, words, HORIZONTAL_ALIGNMENT_LEFT, -1, points, 5, Color(0.0, 0.0, 0.0, 0.6 * color.a))
+	_overlay.draw_string(font, from, words, HORIZONTAL_ALIGNMENT_LEFT, -1, points, color)
+
+
+func _star(at: Vector2, r: float, color: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in range(10):
+		var a: float = -PI / 2.0 + TAU * i / 10.0
+		pts.append(at + Vector2(cos(a), sin(a)) * (r if i % 2 == 0 else r * 0.45))
+	_overlay.draw_colored_polygon(pts, color)
+
+
+func _on_message(entry: Dictionary) -> void:
+	_note(entry["text"], entry["priority"])
+
+
+func _note(text: String, priority: String) -> void:
+	_notes.append({"text": text, "priority": priority, "left": NOTE_SEC})
+	if _notes.size() > 7:
+		_notes.pop_front()
+
+
+# ------------------------------------------------------------------ mouse and keys
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP: _zoom_to = clampf(_zoom_to * 0.88, ZOOM_NEAR, _far)
+			MOUSE_BUTTON_WHEEL_DOWN: _zoom_to = clampf(_zoom_to / 0.88, ZOOM_NEAR, _far)
+			MOUSE_BUTTON_RIGHT:
+				_spin = event.pressed
+				if event.pressed:
+					_moved = 0.0
+				elif _moved < 6.0:
+					stop_placing()
+			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE:
+				if event.pressed:
+					_drag = true
+					_moved = 0.0
+				else:
+					_drag = false
+					if _moved < 6.0 and event.button_index == MOUSE_BUTTON_LEFT and not _menu.visible:
+						click(event.position)
+	elif event is InputEventMouseMotion and _spin and not _menu.visible:
+		_moved += event.relative.length()
+		_turn -= event.relative.x * 0.006
+		_tilt = clampf(_tilt + event.relative.y * 0.005, 0.12, 1.5)
+	elif event is InputEventMouseMotion and _drag and not _menu.visible:
+		_moved += event.relative.length()
+		if _moved >= 6.0:
+			var per_pixel: float = 2.0 * _zoom * tan(deg_to_rad(camera.fov * 0.5)) / get_viewport().get_visible_rect().size.y
+			_focus -= Vector3(event.relative.x, 0.0, event.relative.y * 1.3).rotated(Vector3.UP, _turn) * per_pixel
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_ESCAPE: _on_escape()
+			KEY_SPACE: _set_speed(_last_speed if GameState.time_speed <= 0.0 else 0.0)
+			KEY_1, KEY_2, KEY_3: _set_speed(SPEEDS[event.keycode - KEY_1])
+			KEY_H: _focus = view.centre_of(WarDirector.country.home_of(WarDirector.player_faction))
+			KEY_F5: _save()
+			KEY_T: show_tech()
+			KEY_R: _place_yaw += PI / 12.0 * (-1.0 if event.shift_pressed else 1.0)
+
+
+func _set_speed(speed: float) -> void:
+	if _menu.visible:
+		return
+	if speed > 0.0:
+		_last_speed = speed
+	GameState.set_time_speed(speed)
+
+
+func show_tech() -> void:
+	window.visible = false
+	tech.visible = not tech.visible
+	tech.refresh()
+	tech.reset_size()
+	tech.position = ((get_viewport().get_visible_rect().size - tech.get_combined_minimum_size()) * 0.5).round()
+
+
+func start_placing(coord: Vector2i, def_id: String) -> void:
+	_placing = def_id
+	_place_in = coord
+	_line_from = null
+	window.visible = false
+
+
+func stop_placing() -> void:
+	_placing = ""
+	_line_from = null
+	_place_why = ""
+	view.hide_ghost()
+
+
+## Where the thing in hand would go: [start, end] in metres from the middle of the base, or nothing.
+func _place_spot(at: Vector2) -> Array:
+	var p: Vector3 = view.pick(camera.project_ray_origin(at), camera.project_ray_normal(at))
+	if p == Vector3.INF:
+		return []
+	var here: Vector3 = view.base_metres(p, _place_in)
+	if not BaseCatalog.is_linear(_placing) or _line_from == null:
+		return [here, Vector3.ZERO, p]
+	var from: Vector3 = _line_from
+	if from.distance_to(here) > BaseBuilder.MAX_LINEAR_LENGTH_M:
+		here = from + (here - from).normalized() * (BaseBuilder.MAX_LINEAR_LENGTH_M - 0.01)
+	return [from, here, p]
+
+
+func _move_ghost() -> void:
+	if _placing.is_empty():
+		return
+	var spot: Array = _place_spot(_overlay.get_local_mouse_position())
+	if spot.is_empty():
+		return
+	var check: Dictionary = _place_check(spot)
+	_place_why = "" if check["ok"] else check["reason"]
+	view.show_ghost(_placing, _place_in, spot[0], _place_yaw, spot[1], check["ok"])
+
+
+func _place_check(spot: Array) -> Dictionary:
+	if view.ground(spot[2].x, spot[2].z) < 0.3:
+		return {"ok": false, "reason": "That is water."}
+	return WarDirector.country.can_place(WarDirector.player_faction, _place_in, _placing, spot[0], _place_yaw, spot[1])
+
+
+## Puts it down. A line goes on from where it ended, until right click or Escape.
+func _put_down(at: Vector2) -> void:
+	var spot: Array = _place_spot(at)
+	if spot.is_empty():
+		return
+	if BaseCatalog.is_linear(_placing) and _line_from == null:
+		if _place_check(spot)["reason"] != "That is water.":
+			_line_from = spot[0]
+		return
+	if not _place_check(spot)["ok"]:
+		return
+	WarDirector.country.place(WarDirector.player_faction, _place_in, _placing, spot[0], _place_yaw, spot[1])
+	view.refresh()
+	if BaseCatalog.is_linear(_placing):
+		_line_from = spot[1]
+	elif CountryWar.ONE_PER_TOWN.has(_placing):
+		stop_placing()
+
+
+## Opens the window of whatever is under the pointer.
+func click(at: Vector2) -> void:
+	if not _placing.is_empty():
+		_put_down(at)
+		return
+	var p: Vector3 = view.pick(camera.project_ray_origin(at), camera.project_ray_normal(at))
+	var coord: Vector2i = view.hex_at(p) if p != Vector3.INF else Vector2i(9999, 9999)
+	if not WarDirector.country.world.has_hex(coord) or WarDirector.country.world.get_region(coord)["is_water"]:
+		window.visible = false
+		return
+	var s: Dictionary = view.structure_at(p)
+	_anchor = view.structure_pos(s) if not s.is_empty() else p
+	window.open(coord, s.get("id", ""))
+
+
+func _on_escape() -> void:
+	if _menu.visible:
+		_close_menu()
+	elif not _placing.is_empty():
+		stop_placing()
+	elif tech.visible:
+		tech.visible = false
+	elif window.visible:
+		window.visible = false
+	else:
+		_open_menu("Paused", "", ["Go on", "Save", "Main menu", "Quit"])
+
+
+func _open_menu(title: String, words: String, choices: Array) -> void:
+	for child in _menu.get_children():
+		_menu.remove_child(child)
+		child.queue_free()
+	if GameState.time_speed > 0.0:
+		_last_speed = GameState.time_speed
+	GameState.set_time_speed(0.0)
+	window.visible = false
+	tech.visible = false
+	var box := VBoxContainer.new()
+	box.custom_minimum_size.x = 300.0
+	box.add_theme_constant_override("separation", 8)
+	box.add_child(WarWindow._text(title.to_upper(), 22))
+	if not words.is_empty():
+		var l: Label = WarWindow._text(words, 15, WarWindow.DIM)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(l)
+	for choice in choices:
+		var what: String = choice
+		box.add_child(window._button(what, func() -> void: _choose(what)))
+	_menu.add_child(box)
+	_menu.visible = true
+	_menu.reset_size()
+	_menu.position = ((get_viewport().get_visible_rect().size - _menu.get_combined_minimum_size()) * 0.5).round()
+
+
+func _choose(what: String) -> void:
+	match what:
+		"Go on": _close_menu()
+		"Save":
+			_save()
+			_close_menu()
+		"Main menu":
+			_leave()
+			get_tree().change_scene_to_file(MENU_SCENE)
+		"Quit":
+			_leave()
+			get_tree().quit()
+
+
+func _close_menu() -> void:
+	_menu.visible = false
+	GameState.set_time_speed(_last_speed)
+
+
+func _save() -> void:
+	_note("Saved." if WarDirector.save_campaign(_slot()) else "It could not be saved.", "high")
+
+
+func _slot() -> String:
+	var called: String = String(WarDirector.config.get("campaign_name", ""))
+	return called if not called.is_empty() else "campaign"
+
+
+## A war is never lost by leaving it.
+func _leave() -> void:
+	if WarDirector.campaign_active:
+		WarDirector.save_campaign("autosave")
+	WarDirector.campaign_active = false
+
+
+func _on_ended(status: Dictionary) -> void:
+	var won: bool = status.get("winner", "") == WarDirector.player_faction
+	var why: String = {
+		"capital_captured": "The enemy capital has fallen." if won else "Our home town has fallen.",
+		"victory_towns": "We hold the victory towns." if won else "They hold the victory towns.",
+		"manpower_exhausted": "They have nobody left to send." if won else "We have nobody left to send.",
+		"morale_collapsed": "Their army will not fight on." if won else "Our army will not fight on.",
+	}.get(status.get("reason", ""), "")
+	_open_menu("The war is won" if won else "The war is lost", "%s It took %d days." % [why, WarDirector.campaign_day()], ["Main menu", "Quit"])

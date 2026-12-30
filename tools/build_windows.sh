@@ -23,6 +23,8 @@ run_godot() {
 
 git -C "$REPO_ROOT" archive --prefix=src/ HEAD | tar -x -C "$WORK"
 SRC="$WORK/src"
+# The voxel add-on has no files here for Linux or Windows on Arm, and nothing the player can reach uses it yet.
+rm -rf "$SRC/addons/zylann.voxel"
 run_godot --import --path "$SRC"
 run_godot --path "$SRC" --script res://tools/engine_license.gd -- "$WORK/GODOT-LICENSE.txt"
 

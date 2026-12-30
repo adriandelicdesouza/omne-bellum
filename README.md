@@ -27,6 +27,7 @@ A single-player, persistent living-war sandbox combining **Foxhole's scale and l
 - [10 — Issue Templates](docs/10-issue-templates.md)
 - [11 — Bases and Formations](docs/11-bases-and-formations.md)
 - [12 — The Generated Country](docs/12-generated-country.md)
+- [13 — Ground-Up Architecture](docs/13-ground-up-architecture.md)
 
 ## Development Conventions & CI Gates
 - [CLAUDE.md](CLAUDE.md) — Binding rules & issue workflow
@@ -58,33 +59,28 @@ Open `project.godot` in **Godot 4.8**, the version it is tested on, and press **
 On Windows the game draws with Direct3D 12, because Vulkan often shows only a black screen on Snapdragon X chips. If the picture stays black, start `OmneBellum.exe` with `--rendering-driver vulkan` or `--rendering-method mobile`. The log is in `%APPDATA%\Godot\app_userdata\Omne Bellum\logs`.
 
 ### How it plays
-On a first campaign, short notes walk you through the opening: the map table, the first beds, an order, more men, the supply runs, taking over a man in the field, the guns and the attack. They stay until the first town is won, and say how to recover from a failed attack. `O` takes out the operation order again at any time on foot, with the state of the fronts.
+You run one side of a war over a whole country, seen from above and as close as you like. Each side starts with one town and no army.
 
-The game opens on a folder of papers: continue, load, or start a new campaign and pick the era, the kind and size of the country, what your lorries bring on the first trip, how tense the front is, and how hard the guns, wounds and seasons should be. You begin with the men and stores you loaded, a lorry, a howitzer and a dugout, and no units: how many men fight, build or carry, in groups of what size and with which weapons, is up to you. Everything else you build. How many men you can keep depends on beds, food, rifles and what the country has left. The enemy loads and grows by the same rules, and nobody can tell you how many he is or where. Every war has a country of its own, with rivers, bridges, forests, towns and sometimes a coast, laid out in hexagons 4 km across: cities, towns, open fields and crossroads with supply yards, up to 725 of them over 100 by 100 km. Your headquarters stands in one of them. Get three men into the town in front of you, clear it and hold it for ten minutes on the clock, then move headquarters and go on towards the enemy's capital. The war ends when a capital falls, or when an army has no men left to send and no will to go on. The last report then gives the totals, and you can begin again.
+1. **Build your town.** A refinery turns what the land gives into materials, factories make rations, rifles, ammunition and kit, and a garage makes trucks, guns and tanks. Click the town to open its window.
+2. **Claim the land next to you.** Click a neighbouring hexagon to start a base there. Trucks bring the materials by themselves, to whoever has been short for longest.
+3. **Decide what each base keeps.** Soldiers eat rations, so the rations a base keeps decide how many can live there. They come by themselves when there are kits and rifles. The staff fills in whatever you leave alone.
+4. **Dig in where you want.** Trenches, wire, sandbags, tank traps, bunkers and gun positions go exactly where you point them.
+5. **Pick your technology.** Press `T` for 25 steps in five branches, paid for in materials at your home town.
+6. **Name the next town to take.** Your soldiers attack when they have the men and the ammunition for it. Hold enough victory towns, or outlast the other army, and the war is won.
 
-1. **Map table:** pick a squad or a platoon, pick an order, click the map. Under Build, choose a building and click where it should stand. Engineers and carriers then put it up. The mouse wheel zooms, holding it down slides the map, and a right click turns the building. Drag to draw a trench or another fieldwork. Call artillery on what has been reported. In later eras, send the watcher and the strike drones from the same sheet. The theatre map shows the other fronts, and lets you choose which one is fed with men and convoys first.
-2. **Radio desk:** answer squads that call for help, or take over a squad leader, a lorry or a howitzer.
-3. **Logistics board:** start the supply runs, set how much of each crate the front should hold, and give convoys an escort. Where bombs are buried in the road, order it swept.
-4. **Personnel desk:** run the army: how many recruits you want, new units of any size and what they carry, platoons, lorries and guns. Move men between units and name leaders. Also read and answer letters, and see the roll, the losses and past sitreps.
-5. **In the field:** shoot, dig, treat the wounded and give orders on the spot. Carry a crate by hand from the depot or a lorry to a squad, a building site or the gun. `H` brings you back to the dugout.
-6. **Bunk:** sleep and let the front fight on. The Forward Depot runs dry in about ten minutes unless crates move.
+The enemy plays by the same rules, and you only know of him what your people have seen.
 
 ### Controls
-| Key | On foot | Truck | Howitzer |
-| :--- | :--- | :--- | :--- |
-| `WASD` | Move | Drive | Traverse and range, or the sights in mils on the manual steps |
-| `Shift` / `C` / `Z` | Sprint / crouch / prone | | `Shift`: turn the sights finely |
-| `Q` / `E` | Lean | | |
-| `Alt` | Look around without turning | | |
-| `1`–`9` | | | Pick a target, or a charge |
-| Left mouse or `Space` | Fire | | Fire |
-| Right mouse | Aim | | |
-| `R` | Reload | Load or unload crates at a depot | Load a shell |
-| `F` | Use, dig, treat a casualty, take ammunition, pick up or put down a crate | | |
-| `B` / `N` / `G` | Bandage / tourniquet / throw smoke | | |
-| `Tab` | Squad orders, when you are the squad leader | | Fire-plan map (assisted step) |
-| `V` | Third person | | |
+| Key | |
+| :--- | :--- |
+| Left mouse | Pick something, or drag the land |
+| Right mouse | Turn and tilt the view |
+| Wheel | Closer and further |
+| `W` `A` `S` `D`, `Q` `E`, `H` | Move, turn, back to your home town |
+| `Space`, `1` `2` `3` | Pause and speed |
+| `T` | Technology |
+| `F5` | Save |
+| `Esc` | Close what is open, or the menu |
 
-Everywhere: `T` watch, kit and objective · `O` operation order (on foot or in the field) · `H` return to HQ · `1–9` pick from an open list · `Esc` step away, or open the folder to save and change settings · `F1` controls · `F3` AI plan inspector
-
-Keys can be changed under Settings, then Change the keys. The mouse buttons, `Esc` and the number keys stay as they are.
+### Where the rebuild stands
+Version 1.0 is the country level. Zooming into a single hexagon, taking over one soldier and the walk-in headquarters are still to come. The earlier first-person game is not in the new menu. Its code is still here: open `scenes/main.tscn` in Godot and run that scene. [13: Ground-Up Architecture](docs/13-ground-up-architecture.md) describes the rebuild. The pillars and spec pages above describe the whole game, not only what is playable today.

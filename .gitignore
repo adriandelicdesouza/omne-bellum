@@ -44,3 +44,6 @@ __pycache__/
 *.exe
 build/
 dist/
+
+# Installed GDExtension native binaries (restored via tools/install_addons.ps1)
+addons/zylann.voxel/bin/
