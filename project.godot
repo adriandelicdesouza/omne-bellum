@@ -22,6 +22,7 @@ EraLoader="*res://scripts/core/era_loader.gd"
 AudioAcoustics="*res://scripts/core/audio_acoustics.gd"
 SectorSim="*res://scripts/core/sector_sim.gd"
 AIDirector="*res://scripts/ai/ai_director.gd"
+WarDirector="*res://scripts/core/war_director.gd"
 
 [display]
 

@@ -84,6 +84,8 @@ var era_id: String = "ww2_western_front"
 var west_faction: String = "west"
 var east_faction: String = "east"
 var victory_town_ratio: float = DEFAULT_VICTORY_TOWN_RATIO
+var victory_garrison: int = 0 ## Soldiers a victory town needs before it counts. Set by CountryWar.
+var victory_relief: int = 0 ## How many fewer victory towns are needed as the war drags on. Set by CountryWar.
 
 ## Ordered spiral coordinates for 100% deterministic iteration.
 var ordered_coords: Array[Vector2i] = []
@@ -204,6 +206,7 @@ func _apply_config(world_config: Dictionary) -> void:
 		"east_faction": east_faction,
 		"victory_town_ratio": victory_town_ratio,
 		"starting_manpower": start_mp,
+		"opening": "quiet" if _safe_str(world_config.get("opening", "front"), "front") == "quiet" else "front",
 	}
 
 
@@ -675,6 +678,10 @@ func _place_capitals_and_initial_territories() -> void:
 	if east_capital != west_capital:
 		_init_capital_region(east_capital, east_faction)
 
+	# A quiet opening leaves everything but the two home towns to be settled.
+	if String(config.get("opening", "front")) == "quiet":
+		return
+
 	# Organic asymmetric starting frontline with neutral midline contest buffer.
 	var front_noise := _make_noise(606, 0.55 / maxf(1.0, float(radius)), 2, FastNoiseLite.FRACTAL_FBM)
 
@@ -972,6 +979,8 @@ func _add_resource_field(coord: Vector2i, res_type: String, rng: RandomNumberGen
 # ------------------------------------------------------------------ Stage 7: Industry Hubs
 
 func _place_industry_hubs() -> void:
+	if String(config.get("opening", "front")) == "quiet":
+		return # nothing is built yet
 	# Both capitals always house full backline industry cores.
 	for cap in [west_capital, east_capital]:
 		var creg: Dictionary = regions[cap]
@@ -1644,7 +1653,9 @@ func victory_status() -> Dictionary:
 			continue
 		valid_vt += 1
 		var own: String = String(regions[vt]["owner"])
-		if own == west_faction:
+		if own != "neutral" and int(regions[vt]["garrison_strength"]) < victory_garrison:
+			neutral_vt += 1
+		elif own == west_faction:
 			west_vt += 1
 		elif own == east_faction:
 			east_vt += 1
@@ -1653,6 +1664,7 @@ func victory_status() -> Dictionary:
 
 	var total_vt: int = valid_vt
 	var req_vt: int = clampi(int(ceil(float(total_vt) * victory_town_ratio)), (total_vt >> 1) + 1, total_vt) if total_vt > 0 else 1
+	req_vt = maxi(mini(req_vt, ceili(float(total_vt) / 3.0)), req_vt - victory_relief)
 	var west_cap_owner: String = String(regions[west_capital]["owner"]) if regions.has(west_capital) else "neutral"
 	var east_cap_owner: String = String(regions[east_capital]["owner"]) if regions.has(east_capital) else "neutral"
 	var west_mp: float = float(manpower.get(west_faction, 0.0))

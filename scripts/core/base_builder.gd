@@ -36,11 +36,22 @@ var network_tech_tier: Dictionary = {}
 
 var _next_id: int = 1
 var _voxel_world: VoxelWorldData = null
+var _voxel_hex: Variant = null ## Hexagon the bound ground belongs to, or null when there is only one.
 
 
 ## Binds an optional 3D volumetric voxel terrain core for automatic trench, bunker, pit, and pad carving.
-func bind_voxel_world(voxel_world: VoxelWorldData) -> void:
+## With a hexagon given, only buildings in that hexagon dig into it, and any put up while it was out of
+## sight are dug in now.
+func bind_voxel_world(voxel_world: VoxelWorldData, hex_coord: Variant = null) -> void:
 	_voxel_world = voxel_world
+	_voxel_hex = hex_coord
+	if voxel_world == null or hex_coord == null:
+		return
+	for s in structures_in_hex(Vector2i(hex_coord)):
+		var def: Dictionary = BaseCatalog.get_def(String(s["def_id"]))
+		if s["state"] == "built" and not bool(s["voxel_carved"]) and String(def["voxel_carve"]) != "none":
+			_apply_voxel_carve(s, def)
+			s["voxel_carved"] = true
 
 
 ## Resets all structures, networks, and counters while preserving any bound voxel world reference.
@@ -336,7 +347,7 @@ func work_structure(struct_id: String, work_points: float, available_materials: 
 		s["hp"] = new_base_hp
 		if stage_tier >= 3 or total_cost.has("concrete"):
 			s["dry_sec"] = float(def["concrete_cure_sec"])
-		if not bool(s["voxel_carved"]) and String(def["voxel_carve"]) != "none":
+		if not bool(s["voxel_carved"]) and String(def["voxel_carve"]) != "none" and _on_bound_ground(s):
 			_apply_voxel_carve(s, def)
 			s["voxel_carved"] = true
 		recompute_networks()
@@ -1059,6 +1070,11 @@ func _request_gsup(supply_provider: Callable, s: Dictionary, units_due: int) -> 
 	if res is int or res is float:
 		return float(res) >= float(units_due) - 1e-6
 	return bool(res)
+
+
+## Only the hexagon being looked at has ground in memory. Digging anywhere else waits until it is.
+func _on_bound_ground(s: Dictionary) -> bool:
+	return _voxel_hex == null or Vector2i(s["hex_coord"]) == Vector2i(_voxel_hex)
 
 
 func _apply_voxel_carve(s: Dictionary, def: Dictionary) -> void:
