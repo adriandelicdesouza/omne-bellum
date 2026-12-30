@@ -133,6 +133,7 @@ def shape(x: np.ndarray, curve: list, most_db: float = 36.0, strength: float = 0
 # assumption: how a shot dies away at the shooter's ear, at a few dozen metres and across the fields
 AT_EAR = [(0.0, -3.0), (0.012, -9.0), (0.04, -14.0), (0.12, -18.0), (0.3, -23.0), (0.7, -31.0), (1.4, -44.0), (2.3, -62.0)]
 AT_FIELD = [(0.0, -3.0), (0.012, -11.0), (0.04, -17.0), (0.12, -19.0), (0.3, -23.0), (0.7, -30.0), (1.4, -42.0), (2.3, -60.0)]
+AT_FAR = [(0.0, -6.0), (0.012, -10.0), (0.04, -14.0), (0.12, -13.0), (0.3, -16.0), (0.7, -23.0), (1.4, -35.0), (2.3, -55.0)]
 
 
 def drive(x: np.ndarray, db: float) -> np.ndarray:
@@ -202,7 +203,7 @@ def split(x: np.ndarray) -> tuple:
 
 def small_arms() -> None:
     for name, (folder, behind, beside, front) in ARMS.items():
-        own, own_echo, bangs, near_echo = [], [], [], []
+        own, own_echo, bangs, near_echo, far = [], [], [], [], []
         seconds = LONG
         for b, m in zip(shots(folder, behind, seconds), shots(folder, beside, seconds)):
             dry = 4.0 if "pistol" in name else 0.0  # a small charge wakes less of the land
@@ -227,10 +228,18 @@ def small_arms() -> None:
             bang, echo = split(drive(z, 4.0))
             bangs.append(bang)
             near_echo.append(echo)
+            # Far off, the blast has spread out and the land's answer is nearly as loud
+            y = bright(shape(x, AT_FAR), 7.0)
+            low = thump(x, 3.6, 0.3)
+            y[:len(low)] += low * 0.42 * np.abs(y).max()
+            far.append(fade(band(y, 40.0, 8000.0, 1), 0.004, 0.9))
         scale = max(np.abs(x).max() for x in own)
         save(f"{name}_own", own)
         save(f"{name}_own_echo", own_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in own_echo])) / scale)
         save(f"{name}_near_echo", near_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in near_echo])))
+        if name.startswith("rifle"):  # the country map plays whole shots, near and far
+            save(f"{name}_near", bangs)
+            save(f"{name}_far", far[:3], 0.9)
         # The bang in three parts that add up to it again, so that the game can weigh them for every shot
         parts = [[], [], []]
         for x in bangs:
