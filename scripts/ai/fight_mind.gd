@@ -12,6 +12,7 @@ const TURN_RAD: float = 4.2
 const BOUND_SEC: float = 8.0
 const ERROR_START: float = 0.030 ## assumption: how far off, in radians, a hurried first aim is,
 const ERROR_LEAST: float = 0.0034 ## and how good a frightened man's aim gets.
+const DIG_ON_M: float = 80.0 ## assumption: while the enemy is further off than this, the trench matters more
 const SETTLE_SEC: float = 1.3
 
 class Mind:
@@ -29,6 +30,8 @@ class Mind:
 	var spot := Vector3.INF ## where he is going
 	var post := Vector3.INF ## where he belongs
 	var post_stance: float = 0.5
+	var work: Dictionary = {} ## His place at the unfinished works, until an enemy is about.
+	var alarmed: bool = false
 	var face := Vector3.ZERO
 	var path := PackedVector2Array()
 	var path_to := Vector3.INF
@@ -64,6 +67,7 @@ func mind_of(m: Rifleman) -> Mind:
 		minds[m.id] = mind
 		if m.side == fight.defenders:
 			_give_post(mind)
+			mind.work = fight.crew.get(m.id, {})
 	return minds[m.id]
 
 ## Half the men each step: nobody notices a thirtieth of a second.
@@ -184,6 +188,10 @@ func _covered(m: Rifleman, threat: Vector3) -> bool:
 func _think(mind: Mind) -> void:
 	var m := mind.man
 	var threat := _believed(mind)
+	var digs := _keeps_digging(mind, threat)
+	if digs:
+		threat = Vector3.INF
+		mind.target = null
 	var contact := threat != Vector3.INF
 	var hurt := _casualty(mind, contact)
 	var in_cover := _covered(m, threat)
@@ -232,6 +240,7 @@ func _carry_out(mind: Mind, step_name: String, threat: Vector3, goal_at: Vector3
 	var going := Vector3.INF
 	m.sprint = false
 	m.pace = 1.0
+	m.digging = false
 	var contact: bool = mind.facts["in_contact"]
 	match step_name:
 		"SeekCover":
@@ -266,6 +275,9 @@ func _carry_out(mind: Mind, step_name: String, threat: Vector3, goal_at: Vector3
 			m.pace = 0.8
 		_:
 			m.want_stance = _firing_stance(mind)
+			if not mind.alarmed and mind.order.is_empty() and not mind.work.is_empty() and m.pos.distance_to(mind.work["pos"]) < 1.6:
+				m.digging = true
+				m.want_stance = Rifleman.STANDING
 	# He keeps some breath for the fight, unless he is being shot at
 	if m.stamina < 0.25:
 		mind.spent = true
@@ -372,6 +384,16 @@ func _give_post(mind: Mind) -> void:
 		mind.post = _hide_near(mind, fight.ground.middle, 30.0)
 		mind.post_stance = 0.0
 
+## Whether he goes on digging: until he is shot at, or the enemy he knows of is near. After that not before all is quiet.
+func _keeps_digging(mind: Mind, threat: Vector3) -> bool:
+	if mind.work.is_empty() or not mind.order.is_empty():
+		return false
+	if threat == Vector3.INF:
+		mind.alarmed = mind.man.suppression > 0.1
+	elif mind.man.suppression > 0.1 or mind.man.bleeding() > 0.0 or threat.distance_to(mind.man.pos) < DIG_ON_M:
+		mind.alarmed = true
+	return not mind.alarmed
+
 ## The next place his orders send him to, or INF when he should stay.
 func _where_to(mind: Mind, contact: bool) -> Vector3:
 	var m := mind.man
@@ -393,6 +415,8 @@ func _where_to(mind: Mind, contact: bool) -> Vector3:
 	if m.side == fight.defenders:
 		if threatened and m.id % 3 != 0 and m.pos.distance_to(fight.ground.middle) > 20.0:
 			return fight.ground.middle # win it back
+		if not contact and not mind.work.is_empty() and not mind.alarmed:
+			return mind.work["pos"]
 		return mind.post
 	var place := fight.ground.middle
 	if m.pos.distance_to(place) < 18.0:
@@ -522,6 +546,9 @@ func _point(mind: Mind, dt: float) -> void:
 		var look := Vector3.ZERO
 		if m.go.length() > 0.1:
 			look = Vector3(m.go.x, 0.0, m.go.y)
+		elif m.digging:
+			_turn(m, atan2(-mind.work["face"].x, -mind.work["face"].z), 0.0, dt, 0.6)
+			return
 		else:
 			var threat := _believed(mind)
 			look = threat - m.pos if threat != Vector3.INF else (mind.face if mind.face != Vector3.ZERO else (fight.ground.middle - m.pos if m.side == fight.attackers else Vector3(0.0, 0.0, 1.0)))

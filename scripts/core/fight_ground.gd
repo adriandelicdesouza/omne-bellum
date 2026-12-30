@@ -31,6 +31,7 @@ var hedge_z: Array[float] = []
 var smokes: Array[Dictionary] = [] ## {pos, r, left}
 var terrain: String = "plains"
 var middle := Vector3.ZERO ## What the fight is about.
+var works_here: FightWorks ## Dugouts, and what is still being built.
 var _near: Dictionary = {}
 var _nav := AStarGrid2D.new()
 var _rng := RandomNumberGenerator.new()
@@ -41,6 +42,7 @@ func _init(seed_value: int, p_terrain: String = "plains", works: float = 0.4, wr
 	_rng.seed = seed_value
 	terrain = p_terrain if ROUGH.has(p_terrain) else "plains"
 	marks.resize(N * N)
+	works_here = FightWorks.new(self)
 	_raise()
 	_hamlet(wreck)
 	if lines == null:
@@ -48,11 +50,14 @@ func _init(seed_value: int, p_terrain: String = "plains", works: float = 0.4, wr
 	else:
 		_dig_known(lines)
 	_cut()
+	works_here.hollow()
 	_lay_road()
 	_hedgerows()
 	_plant()
 	_stops()
+	works_here.set_out()
 	_map_paths()
+	works_here.open_ways(_nav)
 
 # ------------------------------------------------------------------ ground
 
@@ -120,6 +125,9 @@ func _free(p: Vector2, r: float) -> bool:
 			return false
 	for t in trenches:
 		if Geometry2D.get_closest_point_to_segment(p, t[0], t[1]).distance_to(p) < r + 1.5:
+			return false
+	for d in works_here.dugouts:
+		if p.distance_to(d["at"]) < r + 4.5:
 			return false
 	return true
 
@@ -205,6 +213,8 @@ func _dig(works: float) -> void:
 		if not _free((a + b) * 0.5, 7.0):
 			continue
 		_trench(a, b, Vector2(x * 0.45, -20.0))
+		if i == 1: # assumption: a place with two lines has had time for a dugout
+			works_here.dig(a.lerp(b, 0.8) + Vector2(0.0, -3.0), Vector2(0.0, 1.0))
 	for i in range(2 + roundi(works * 6.0)):
 		var p := Vector2(_rng.randf_range(-34.0, 34.0), _rng.randf_range(-26.0, 0.0))
 		if absf(p.x) < 2.6 or not _free(p, 2.4):
@@ -268,12 +278,18 @@ func _cut() -> void:
 
 ## The works the player's own crews put up, each where it stands in the country.
 func _dig_known(lines: Array) -> void:
+	# Trenches first: a dugout opens into one, and levels the ground round it before anything stands there
+	lines = lines.filter(func(w: Dictionary) -> bool: return w["kind"] == "trench") + lines.filter(func(w: Dictionary) -> bool: return w["kind"] == "dugout") + lines.filter(func(w: Dictionary) -> bool: return not w["kind"] in ["trench", "dugout"])
 	for w in lines:
 		var a: Vector2 = w["a"]
 		var b: Vector2 = w["b"]
 		if maxf(maxf(absf(a.x), absf(a.y)), maxf(absf(b.x), absf(b.y))) > HALF - 8.0:
 			continue
+		if w.has("done"):
+			works_here.begin(w["kind"], a, b, w["done"], w["at_work"])
+			continue
 		match w["kind"]:
+			"dugout": works_here.dig(a, (b - a).normalized())
 			"trench": _trench(a, b, Vector2.INF, TRENCH_DEPTH * (0.4 if w.get("shelled", false) else 1.0))
 			"sandbags":
 				var n := maxi(1, roundi(a.distance_to(b) / 3.2))
@@ -348,7 +364,7 @@ func _plant() -> void:
 ## Where a man can break his advance: behind banks, trunks, walls and bags, on the side away from the enemy.
 func _stops() -> void:
 	for b in boxes:
-		if b["kind"] in ["ceiling", "hedge", "house"] or b["kind"] == "trunk" and b["half"].x < 0.2:
+		if b["kind"] in ["ceiling", "hedge", "house", "dugout"] or b["kind"] == "trunk" and b["half"].x < 0.2:
 			continue
 		var c: Vector3 = b["c"]
 		var out: float = absf(b["half"].z * b["cos"]) + absf(b["half"].x * b["sin"]) + 0.6
@@ -358,6 +374,7 @@ func _stops() -> void:
 				cover.append(on(p))
 	for t in trenches:
 		cover.append(on((t[0] as Vector2).lerp(t[1], 0.5)))
+	cover.append_array(works_here.shelters())
 
 # ------------------------------------------------------------------ rays
 

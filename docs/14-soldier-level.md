@@ -40,6 +40,16 @@ The computer's soldiers live by the same rules, and save some breath for the fig
 In a battle from the country the trenches, sandbags and pillboxes stand where they were built there, turned so that
 the attack comes from the south. A trench bends every nine metres. A man who ducks in it cannot be seen from the
 field, and men move along it where they can. Joined trenches are joined here too. One shelled below 35% of its strength is only a ditch.
+
+A dugout (`fight_works.gd`) is a room two metres down behind a trench, under logs and earth, with one door into the trench.
+Nothing from the field gets in except through that door, where a grenade does. Reserves of the defenders come out of the
+dugouts, ten from each, unless an enemy is within 14 m of it. It is moved a few metres when a house or a bend of the trench is in the way.
+
+What is still being built is there as far as it has got, inside white tape. If it is a trench, dugout, wall or post that the
+base's crew was at, and the materials are there, up to five riflemen are digging when the fight begins. They stop when they
+are shot at or know of an enemy within 80 m (assumption), and go back when all is quiet. Their work counts in the country afterwards,
+but the ground does not change during the fight.
+
 Pillboxes and garrisons are drawn as sandbags on three sides. Wire, mines and tank traps are not on the ground yet.
 
 ## The weapons' shapes

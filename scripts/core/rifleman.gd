@@ -56,6 +56,7 @@ var want_stance: float = STANDING
 var want_lean: float = 0.0
 var want_aim: bool = false
 var trigger: bool = false
+var digging: bool = false ## At work on the defences, his weapon slung.
 var hold_breath: bool = false
 var yaw: float = 0.0
 var pitch: float = 0.0

@@ -54,6 +54,9 @@ func build(p_ground: FightGround, seed_value: int) -> void:
 	_houses()
 	_things()
 	_trenches()
+	var works := FightWorksView.new()
+	add_child(works)
+	works.build(ground.works_here, seed_value)
 	_lay_lawn()
 	_plants.free()
 	_plants = null
@@ -430,6 +433,9 @@ func _things() -> void:
 		mi.mesh = others.commit(true)
 		add_child(mi)
 
+func _opens(own: Array, p: Vector2) -> bool:
+	return ground.trenches.any(func(t: Array) -> bool: return t != own and Geometry2D.get_closest_point_to_segment(p, t[0], t[1]).distance_to(p) < 0.85)
+
 ## Boards underfoot, stakes and planks along the sides.
 func _trenches() -> void:
 	var k := MeshKit.new()
@@ -451,6 +457,9 @@ func _trenches() -> void:
 			s = 0.8
 			while s < a.distance_to(b) - 0.6:
 				var foot := ground.on(a + along * s)
+				if _opens(t, a + along * (s + 0.75) + along.orthogonal() * -side): # another trench or a dugout begins here
+					s += 1.6
+					continue
 				k.push_at(foot, yaw)
 				k.tube(Vector3(0.0, -0.2, side * 0.93), Vector3(0.0, 1.22, side * 1.20), 0.045, 0.04, MeshKit.shade(MeshKit.TIMBER, 0.8), 7)
 				for y in [0.38, 0.62, 0.86]:

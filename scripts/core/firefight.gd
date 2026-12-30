@@ -30,6 +30,9 @@ var waiting: Dictionary = {} ## side -> [soldier ids] who come up when there is 
 var bullets: Array[Dictionary] = []
 var grenades: Array[Dictionary] = []
 var result: Dictionary = {}
+var worked: float = 0.0 ## Seconds of work men have put into what was unfinished.
+var crew: Dictionary = {} ## man id -> his place at the unfinished works
+var _came_out: int = 0 ## Men who have come out of the dugouts.
 var fired: Dictionary = {"west": 0, "east": 0}
 var at_once: int = 22 ## Men a side has on the ground together. More of them follow as these fall.
 
@@ -51,6 +54,7 @@ func _init(setup: Dictionary) -> void:
 		_due[side] = 0.0
 		for i in range(mini(at_once, who.size())):
 			_bring(side, true)
+	_man_the_works()
 
 func _bring(side: String, at_start: bool) -> Rifleman:
 	var soldier: String = String((waiting[side] as Array).pop_front())
@@ -69,7 +73,9 @@ func _bring(side: String, at_start: bool) -> Rifleman:
 	elif at_start:
 		at = _post_for(n)
 	else:
-		at = ground.on(Vector2(_rng.randf_range(-8.0, 8.0), -FightGround.HALF + 6.0))
+		at = _out_of_dugout()
+		if at == Vector3.INF:
+			at = ground.on(Vector2(_rng.randf_range(-8.0, 8.0), -FightGround.HALF + 6.0))
 	var m := Rifleman.new(_next_id, side, kit, at, int(_rng.seed))
 	_next_id += 1
 	m.soldier_id = soldier
@@ -85,6 +91,31 @@ func _start_spot(n: int) -> Vector3:
 		if ground.fits(q, 1.8):
 			return q
 	return ground.on(p)
+
+## Riflemen are at work on what is unfinished when the fight finds them, and never more than half the men.
+func _man_the_works() -> void:
+	var hands := men.filter(func(m: Rifleman) -> bool: return m.side == defenders and m.kit == "rifleman")
+	var most := fit_men(defenders).size() / 2
+	for s in ground.works_here.spots:
+		if hands.is_empty() or crew.size() >= most:
+			return
+		var m: Rifleman = hands.pop_back()
+		m.pos = s["pos"]
+		crew[m.id] = s
+
+## Men of the garrison who were not in the line wait in the dugouts, as many as fit, and come out of one no
+## enemy stands at. INF when there is none.
+func _out_of_dugout() -> Vector3:
+	var all := ground.works_here.dugouts
+	if _came_out >= all.size() * FightWorks.HOLDS:
+		return Vector3.INF
+	for i in range(all.size()):
+		var d: Dictionary = all[(_came_out + i) % all.size()]
+		var at := ground.on(d["at"])
+		if not men.any(func(m: Rifleman) -> bool: return m.side == attackers and m.fit() and m.pos.distance_to(at) < 14.0):
+			_came_out += 1
+			return at
+	return Vector3.INF
 
 func _post_for(n: int) -> Vector3:
 	if n < ground.posts.size():
@@ -130,6 +161,7 @@ func take_over(side: String, near: Vector3, kit: String = "") -> Rifleman:
 		for m in men:
 			m.player = false
 		best.player = true
+		best.digging = false
 		best.trigger = false
 	return best
 
@@ -152,6 +184,8 @@ func step(dt: float) -> void:
 			continue
 		var was_fit := m.fit()
 		m.step(dt, ground)
+		if m.digging and was_fit:
+			worked += dt
 		for e in m.events:
 			match e[0]:
 				"shot": _loose(m, e[1], e[2])
@@ -340,7 +374,7 @@ func _decide(dt: float) -> void:
 func finish(winner: String) -> void:
 	if not result.is_empty():
 		return
-	result = {"winner": winner, "attackers": attackers, "seconds": time, "fired": fired.duplicate(), "started": started.duplicate(), "lost": {"west": [], "east": []}}
+	result = {"winner": winner, "attackers": attackers, "seconds": time, "fired": fired.duplicate(), "worked": worked, "started": started.duplicate(), "lost": {"west": [], "east": []}}
 	for m in men:
 		# A man who has fainted lives if his side has the ground and he is not bleeding away
 		if m.dead or (m.out and ((m.side != winner and not winner.is_empty()) or m.bleeding() > 0.008)):
