@@ -192,6 +192,7 @@ func _play_world(kind: String, at: Vector3, gain: float, cutoff: float, pitch: f
 	if cam == null or (made == null and not _streams.has(kind)):
 		return null
 	var v := _free_voice()
+	v.max_db = 3.0
 	var off := at - cam.global_position
 	v.global_position = cam.global_position + (off.normalized() * 5.0 if off.length() > 1.5 else Vector3.ZERO)
 	v.stream = _streams[kind] if made == null else made

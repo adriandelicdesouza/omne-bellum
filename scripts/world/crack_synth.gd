@@ -28,6 +28,9 @@ const HEAVY: Dictionary = {
 static func type_of(kind: String) -> String:
 	return "handgun" if kind == "pistol" else ("sniper" if kind == "marksman" else ("rifle" if not TYPES.has(kind) else kind))
 
+const SMACK: float = 1.6 ## assumption: the body of the blow, a few milliseconds of rough air that the ear reads as force
+const DRIVE: float = 3.5 ## assumption: how hard the first milliseconds are squeezed, so that they carry, not only spike
+const DRIVEN_SEC: float = 0.008
 static var _noise := PackedFloat32Array()
 
 ## `miss` and `length` come from GunshotAcoustics.crack. `ground_late` is how long after the wave itself its
@@ -49,6 +52,8 @@ static func make(miss: float, length: float, ground_late: float, backs: Array, r
 		for i in range(4):
 			_wave(x, float(b[0]) + rng.randf_range(0.0, 0.0025), long * rng.randf_range(1.0, 2.2), float(b[1]) * rng.randf_range(-0.7, 0.9), 0.6)
 	_wash(x, rng, t)
+	_smack(x, miss, rng)
+	_drive(x)
 	return _wav(x)
 
 ## The unbroken part of the sound: smoothed noise, loud for an instant and then rolling away. Separate little
@@ -73,6 +78,27 @@ static func _wash(x: PackedFloat32Array, rng: RandomNumberGenerator, t: Dictiona
 		snap *= snap_keep
 		near *= near_keep
 		far *= far_keep
+
+## The blow itself: fuller the closer the bullet went.
+static func _smack(x: PackedFloat32Array, miss: float, rng: RandomNumberGenerator) -> void:
+	var from := rng.randi_range(0, _noise.size() - 1024)
+	var much := SMACK * lerpf(1.0, 0.45, clampf(miss / 20.0, 0.0, 1.0))
+	var keep := exp(-1.0 / (0.0028 * RATE))
+	for i in range(1024):
+		x[i] += _noise[from + i] * much * minf(1.0, i / 4.0)
+		much *= keep
+
+## Squeezes the front: the peak stays where it is and everything just under it comes up to meet it. What follows
+## is left alone, so the tail does not turn into hiss.
+static func _drive(x: PackedFloat32Array) -> void:
+	var full := int(DRIVEN_SEC * RATE)
+	var top := 0.0001
+	for i in range(full * 2): # the wave and its wrinkles are here, and nothing later comes near them
+		top = maxf(top, absf(x[i]))
+	var norm := tanh(DRIVE)
+	for i in range(full * 2):
+		var held := tanh(DRIVE * x[i] / top) / norm * top
+		x[i] = lerpf(held, x[i], clampf(float(i - full) / full, 0.0, 1.0))
 
 ## A second and more of soft noise without rumble, made once; each crack takes its own stretch of it.
 static func _make_noise() -> PackedFloat32Array:

@@ -167,7 +167,7 @@ func _test_crack(t: SceneTree) -> void:
 	var bare := _floats(CrackSynth.make(3.0, 0.0003, 0.008, [], rng))
 	rng.seed = 3
 	var woods := _floats(CrackSynth.make(3.0, 0.0003, 0.008, [[0.12, 0.6, 5.0]], rng))
-	t.check(_energy(bare, 0.0, 0.002) > 20.0 * _energy(bare, 0.004, 0.006), "Acoustics: the wave comes first and is over at once")
+	t.check(_energy(bare, 0.0, 0.002) > 20.0 * _energy(bare, 0.012, 0.014), "Acoustics: the wave comes first and is over at once")
 	t.check(_energy(bare, 0.008, 0.009) > 4.0 * _energy(bare, 0.006, 0.007), "Acoustics: the ground answers when the geometry says")
 	t.check(_energy(woods, 0.12, 0.124) > 2.0 * _energy(bare, 0.12, 0.124), "Sound: a tree sends the crack back")
 	# Each type of gun has its own: the bigger, the longer it goes on
@@ -178,6 +178,24 @@ func _test_crack(t: SceneTree) -> void:
 		lasts.append(_energy(x, 0.02, 0.2) / _energy(x, 0.0, 0.02))
 	t.check(range(4).all(func(i: int) -> bool: return lasts[i + 1] > lasts[i]), "Sound: a bigger gun's crack rolls on longer (%s)" % str(lasts))
 	t.check(CrackSynth.type_of("pistol") == "handgun" and CrackSynth.type_of("machine_gun") == "rifle" and CrackSynth.type_of("marksman") == "sniper" and CrackSynth.type_of("tank") == "tank", "Sound: every weapon has a type of crack")
+
+## Near misses must startle: louder than anything else out there, and the rest drops for a moment.
+func _test_startle(t: SceneTree, sound: FightSound, other: Rifleman) -> void:
+	var there := Vector3(0.0, 1.6, -100.0)
+	var gains: Array = []
+	for miss in [1.0, 5.0, 15.0]:
+		sound._coming.clear()
+		sound._on_shot(other, there, (Vector3(miss, 1.6, 0.0) - there).normalized())
+		gains.append(float(sound._coming[0]["gain"]))
+	t.check(gains[0] > 2.0 and gains[0] > gains[1] and gains[1] > gains[2], "Sound: the nearer the bullet passes, the louder its crack (%s)" % str(gains))
+	sound._coming.clear()
+	sound._on_shot(other, there, (Vector3(1.0, 1.6, 0.0) - there).normalized())
+	sound._play_at(sound._coming[0])
+	t.check(sound.startled == 1.0, "Sound: a near crack startles")
+	sound._coming.clear()
+	sound._process(0.5)
+	t.check(sound.startled == 0.0, "Sound: and it passes")
+	sound._coming.clear()
 
 func _floats(w: AudioStreamWAV) -> PackedFloat32Array:
 	var data := w.data
@@ -232,6 +250,7 @@ func _test_fight(t: SceneTree) -> void:
 	sound._coming.clear()
 	sound._on_shot(other, there, Vector3.FORWARD)
 	t.check(not beside.has("crack") and not _kinds(sound).has("crack"), "Sound: a shot cracks only ahead of the muzzle")
+	_test_startle(t, sound, other)
 	_test_levels(t)
 	_test_crack(t)
 	# A wall 20 m from the muzzle stops the bullet, and with it the crack
