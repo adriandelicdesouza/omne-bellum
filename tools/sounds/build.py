@@ -356,6 +356,27 @@ def mixed(*layers) -> np.ndarray:
     return x
 
 
+def ears_and_debris() -> None:
+    """Ringing ears after something too loud, and what comes down or breaks off after a hit."""
+    # assumption: two close high tones that beat, coming up fast and dying away to nothing within five seconds
+    t = np.arange(int(5.0 * HI)) / HI
+    env = np.minimum(1.0, t / 0.06) * np.exp(-t / 1.3) * np.clip((5.0 - t) / 1.5, 0.0, 1.0)
+    save("ringing", [env * (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * (f + 7.0) * t) + 0.18 * np.sin(2 * np.pi * 1.47 * f * t) * np.exp(-t / 0.5)) for f in (3950.0, 4420.0)], 0.6)
+
+    def fall(piece: list, count: int, spread: float, seed: int) -> np.ndarray:
+        r = np.random.default_rng(seed)
+        x = np.zeros(int((spread + 0.5) * HI))
+        for _ in range(count):
+            y = slow(piece[r.integers(len(piece))], r.uniform(0.7, 1.5))
+            add(x, fade(y / np.abs(y).max(), 0.002, min(0.08, len(y) / HI * 0.5)), r.uniform(0.0, 1.0) ** 1.5 * spread, r.uniform(0.15, 0.9))
+        return x
+    clods = [pick(MUD % n, 0.3, 150.0, 9000.0) for n in (2, 4, 5, 7, 9, 16, 19)]
+    chips = [pick("z-9/breaking-rock/rock_break_0.ogg", 0.25, 500.0), pick(HIT % "Stone", 0.2, 600.0), pick(CLINK % "thud2", 0.2, 800.0)]
+    splinters = [pick(WOOD % n, 0.3, 300.0) for n in ("crack06", "crack07", "crack09")]
+    for name, piece, count, spread in (("earth", clods, 16, 0.9), ("stone", chips, 11, 0.7), ("wood", splinters, 7, 0.45)):
+        save(f"debris_{name}", [fall(piece, count, spread, 70 + i) for i in range(3)], 0.8)
+
+
 def impacts() -> None:
     thud = [pick(CLINK % n, 0.4, 0.0, 1500.0) for n in ("thud2", "thud3")]
     thud = [x + np.pad(thump(x, 1.6, 0.12), (0, len(x)))[:len(x)] * 0.7 for x in thud]
@@ -476,6 +497,6 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.wav"):
         old.unlink()
-    for job in (small_arms, older_game, cracks, blasts, impacts, boots, handling, foley, older_rifle, odds_and_ends):
+    for job in (small_arms, older_game, cracks, blasts, impacts, ears_and_debris, boots, handling, foley, older_rifle, odds_and_ends):
         job()
     print(len(list(OUT.glob("*.wav"))), "sounds,", sum(p.stat().st_size for p in OUT.glob("*.wav")) // 1024, "KB")

@@ -273,8 +273,40 @@ func _test_fight(t: SceneTree) -> void:
 		await t.process_frame
 		t.check(sound._local.any(func(p: AudioStreamPlayer) -> bool: return p.playing), "Sound: one hears oneself (%s)" % e)
 	await _test_foley(t, sound, me)
+	sound._coming.clear()
 	sound._on_burst(Vector3(3, 0, 0), "frag")
 	t.check(sound.deafened > 0.7, "Sound: a grenade at 3 m stuns the ear")
+	t.check(sound.ringing > 0.7 and sound._ring.playing and not sound._streams["ringing"].get_stream(0).loop_mode, "Sound: and sets it ringing, with a tone that ends")
+	t.check(_kinds(sound).count("fragment") == 5 and _kinds(sound).count("debris_earth") == 2, "Sound: fragments whirr off and earth comes down")
+	var was := sound.ringing
+	sound.ring(0.3)
+	t.check(sound.ringing == was, "Sound: a lesser bang does not restart the ringing")
+	for i in range(400):
+		sound._process(0.016)
+	t.check(sound.ringing < FightSound.RING_LEAST, "Sound: the ringing dies away")
+	sound._coming.clear()
+	sound._on_skipped(Vector3(10, 0, 0), Vector3(0.0, 0.2, 1.0).normalized(), 500.0, "stone")
+	var whine: PackedByteArray = sound._coming[0]["made"].data
+	sound._on_skipped(Vector3(10, 0, 0), Vector3(0.0, 0.2, 1.0).normalized(), 500.0, "stone")
+	t.check(_kinds(sound) == ["ricochet", "ricochet"] and sound._coming[1]["made"].data != whine, "Sound: a glancing round whines, never twice the same")
+	sound._coming.clear()
+	sound._on_skipped(Vector3(10, 0, 0), Vector3.BACK, 60.0, "stone")
+	sound._on_skipped(Vector3(500, 0, 0), Vector3.BACK, 500.0, "stone")
+	t.check(sound._coming.is_empty(), "Sound: a spent or far off one is not heard")
+	for m in ["wood", "stone", "steel", "earth", "body"]:
+		sound._on_pierced(Vector3(8, 0, 0), Vector3.BACK, 300.0, m)
+	t.check(sound._coming.all(func(c: Dictionary) -> bool: return sound._streams.has(c["kind"])) and sound._coming.size() == 5, "Sound: what comes out of a wall has a sound")
+	sound._coming.clear()
+	var glanced := [0, 0]
+	f.skipped.connect(func(_a: Vector3, _d: Vector3, _s: float, _m: String) -> void: glanced[0] += 1)
+	f.pierced.connect(func(_a: Vector3, _d: Vector3, _s: float, _m: String) -> void: glanced[1] += 1)
+	var rock := {"pos": Vector3(0, 1, 0), "normal": Vector3.UP, "mat": "stone", "thick": 100.0}
+	var plank := {"pos": Vector3(0, 1, 0), "normal": Vector3.BACK, "mat": "wood", "thick": 0.03}
+	for i in range(40):
+		var b := {"arm": "rifle_west", "pos": Vector3.ZERO, "vel": Vector3.ZERO, "g7": 0.15, "gone": 0.0}
+		f._through(b, rock, Vector3(800.0, -20.0, 0.0), 0.01)
+		f._through(b, plank, Vector3(0.0, 0.0, -800.0), 0.01)
+	t.check(glanced[0] > 20 and glanced[1] == 40, "Sound: the fight says when a round glances off and when it comes through (%d, %d)" % glanced)
 	t.root.remove_child(sound)
 	sound.free()
 	cam.free()

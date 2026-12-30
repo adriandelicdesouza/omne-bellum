@@ -6,6 +6,11 @@ extends SoundBank
 ## started afresh with every round and rolls out once. Neither is pitched. Somebody else's bang is mixed for
 ## each shot from its low, middle and high part by distance and aim; the crack is built by CrackSynth.
 
+const RICOCHET_M: float = 110.0 ## A glancing round or a fragment is heard this far.
+const DEBRIS_M: float = 45.0
+const RING_SHOT_M: float = 2.5 ## Another man's muzzle this near leaves the ears ringing.
+const RING_FRAG_M: float = 16.0
+const RING_LEAST: float = 0.12
 const BANDS: Array[String] = ["low", "mid", "high"] ## Below 160 Hz, up to 1800 Hz, and above.
 const REAR_DB: Array[float] = [14.0, 20.0, 10.0] ## Front to rear for a rifle, band by band: GunshotAcoustics [2], the lowest a guess.
 const AIR_DB_M: Array[float] = [0.0004, 0.005, 0.029] ## What the air takes a metre at about 100, 1000 and 4000 Hz, 20 C.
@@ -28,7 +33,7 @@ const GROUND: Array[String] = ["step_field", "step_road", "step_road", "step_mud
 const RELOAD: Array = [["out", 0.13], ["pouch", 0.34], ["in", 0.60], ["bolt", 0.76]]
 const RELOAD_DB: float = 0.0 ## assumption: your own magazine and bolt, by your ear, are to be heard over a fight
 const FOLEY_DB: float = -14.0 ## assumption: clear in a quiet moment, gone under fire
-const HERE: Array[String] = ["cloth", "dig", "smoke", "weapon_up", "weapon_down", "weapon_rattle", "weapon_rest", "pouch", "get_down", "brass", "belt", "mag_drop", "grenade_impact", "hit_earth", "hit_stone", "hit_wood", "hit_body", "hit_steel", "step_field", "step_road", "step_mud"]
+const HERE: Array[String] = ["cloth", "dig", "smoke", "weapon_up", "weapon_down", "weapon_rattle", "weapon_rest", "pouch", "get_down", "brass", "belt", "mag_drop", "ringing", "debris_earth", "debris_stone", "debris_wood", "grenade_impact", "hit_earth", "hit_stone", "hit_wood", "hit_body", "hit_steel", "step_field", "step_road", "step_mud"]
 
 var fight: Firefight
 var ear := Vector3.ZERO
@@ -42,6 +47,8 @@ var _was: Dictionary = {} ## What the player's man was doing a moment ago.
 var _rattled: float = 0.0
 var _around: Array = [] ## [place, size] of what stands near the listener
 var _around_at := Vector3.INF
+var ringing: float = 0.0 ## How loud the ears still ring, 0 to 1; dies with the recording.
+var _ring: AudioStreamPlayer
 var _rng := RandomNumberGenerator.new()
 var _built_in: int = -1
 var _built: int = 0
@@ -64,11 +71,14 @@ func watch(p_fight: Firefight) -> void:
 	fight = p_fight
 	fight.shot.connect(_on_shot)
 	fight.struck.connect(_on_struck)
+	fight.skipped.connect(_on_skipped)
+	fight.pierced.connect(_on_pierced)
 	fight.burst.connect(_on_burst)
 	fight.did.connect(_on_did)
 
 func _process(delta: float) -> void:
 	deafened = maxf(0.0, deafened - delta * 0.28)
+	ringing *= exp(-delta / 1.3) # as the recording itself does
 	_look_up -= delta
 	if _look_up <= 0.0 and fight != null:
 		_look_up = 0.25
@@ -161,6 +171,8 @@ func _on_shot(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 			_coming.append({"kind": "brass", "at": who.pos + Vector3(randf_range(0.4, 1.2), 0.0, 0.0).rotated(Vector3.UP, who.yaw), "gain": 0.09, "hz": 20000.0, "pitch": randf_range(0.92, 1.08), "wait": randf_range(0.45, 0.62)})
 		return
 	var far := ear.distance_to(from)
+	if far < RING_SHOT_M:
+		ring(0.45 * (1.0 - far / RING_SHOT_M) + 0.15)
 	_crack(who, from, dir)
 	var angle := GunshotAcoustics.off_axis(from, dir, ear)
 	var levels := band_db(who.arm()["kind"], angle, far)
@@ -298,6 +310,51 @@ func _on_burst(at: Vector3, kind: String) -> void:
 	send("grenade_impact", at, 1.3 / (1.0 + far * 0.010))
 	if far < 14.0:
 		deafened = maxf(deafened, 1.0 - far / 16.0)
+	if far < RING_FRAG_M:
+		ring(1.0 - far / RING_FRAG_M)
+	_shrapnel(at, far)
+
+## Sets the ears ringing: a short recording that dies away, never a tone that stays. A weaker bang while
+## they still ring harder changes nothing.
+func ring(much: float) -> void:
+	if much < RING_LEAST or much <= ringing:
+		return
+	ringing = minf(1.0, much)
+	if _ring == null:
+		_ring = AudioStreamPlayer.new()
+		add_child(_ring)
+	_ring.stream = _streams["ringing"]
+	_ring.volume_db = linear_to_db(0.35 * ringing) # assumption: plain in quiet, under the fight otherwise
+	_ring.play()
+
+## Fragments that whirr past, and what the burst threw up coming down again.
+func _shrapnel(at: Vector3, far: float) -> void:
+	if far < RICOCHET_M:
+		for i in range(5):
+			var way := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(0.05, 0.7), _rng.randf_range(-1.0, 1.0)).normalized()
+			var passes := at + way * _rng.randf_range(3.0, 14.0)
+			send("fragment", passes, 0.5 / (1.0 + ear.distance_to(passes) * 0.06), 1.0, far / AudioAcoustics.SPEED_OF_SOUND_MPS + _rng.randf_range(0.02, 0.18), -1, RicochetSynth.make(_rng.randf_range(250.0, 600.0), true, _rng))
+	if far < DEBRIS_M:
+		for i in range(2):
+			var lands := at + Vector3(_rng.randf_range(-4.0, 4.0), 0.0, _rng.randf_range(-4.0, 4.0))
+			send("debris_earth", lands, 0.6 / (1.0 + ear.distance_to(lands) * 0.08), 1.0, far / AudioAcoustics.SPEED_OF_SOUND_MPS + _rng.randf_range(0.35, 0.8))
+
+## A glancing round whines away along its new path, from a little way down it.
+func _on_skipped(at: Vector3, dir: Vector3, speed: float, _material: String) -> void:
+	if speed < 120.0 or ear.distance_to(at) > RICOCHET_M:
+		return
+	var on := at + dir * minf(6.0, ear.distance_to(at) * 0.5)
+	var loud := 0.7 * clampf(speed / 500.0, 0.3, 1.0) / (1.0 + ear.distance_to(on) * 0.05)
+	send("ricochet", on, loud, 1.0, at.distance_to(ear) / AudioAcoustics.SPEED_OF_SOUND_MPS, -1, RicochetSynth.make(speed, false, _rng))
+
+## What a round knocks out of the far side of a wall or a trunk.
+func _on_pierced(at: Vector3, _dir: Vector3, _speed: float, material: String) -> void:
+	var far := ear.distance_to(at)
+	if far < DEBRIS_M:
+		send("debris_" + debris_of(material), at, 0.55 / (1.0 + far * 0.10), 1.0, far / AudioAcoustics.SPEED_OF_SOUND_MPS + 0.04)
+
+static func debris_of(material: String) -> String:
+	return "wood" if material == "wood" else ("stone" if material in ["stone", "steel", "brick"] else "earth")
 
 ## Which weapon's working parts to use.
 static func parts_of(who: Rifleman) -> String:
