@@ -13,6 +13,7 @@ const SPEEDS: Array[float] = [1.0, 2.0, 4.0]
 const NOTE_SEC: float = 14.0
 
 var view: ContinentView
+var sound: CountrySound
 var window: WarWindow
 var tech: TechWindow
 var enemy: CountryCommander
@@ -60,6 +61,9 @@ func _ready() -> void:
 	view = ContinentView.new()
 	add_child(view)
 	view.build(war, me)
+	sound = CountrySound.new()
+	add_child(sound)
+	sound.watch(view)
 	add_to_group("picture_detail")
 	PictureDetail.apply(get_viewport())
 	_far = view.size() * 2.1
@@ -378,6 +382,7 @@ func _set_speed(speed: float) -> void:
 func show_tech() -> void:
 	window.visible = false
 	tech.visible = not tech.visible
+	sound.play_local("paper", -14.0)
 	tech.refresh()
 	tech.reset_size()
 	tech.position = ((get_viewport().get_visible_rect().size - tech.get_combined_minimum_size()) * 0.5).round()
@@ -457,6 +462,7 @@ func _put_down(at: Vector2) -> void:
 	if not _place_check(spot)["ok"]:
 		return
 	WarDirector.country.place(WarDirector.player_faction, _place_in, _placing, spot[0], _yaw_at(spot[0]), spot[1])
+	sound.play_local("dig", -14.0)
 	view.refresh()
 	if BaseCatalog.is_linear(_placing):
 		_line_from = spot[1]
@@ -477,6 +483,7 @@ func click(at: Vector2) -> void:
 	var s: Dictionary = view.structure_at(p)
 	_anchor = view.structure_pos(s) if not s.is_empty() else p
 	window.open(coord, s.get("id", ""))
+	sound.play_local("paper", -14.0)
 
 
 func _on_escape() -> void:

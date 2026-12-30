@@ -16,4 +16,5 @@ Audio is a **primary gameplay & mood pillar**, not decorative background noise.
 3. **Interior / Terrain Occlusion:** Dugouts, canvas tents, basements, and trenches apply dynamic low-pass reverb and muffled earth vibration when shells land nearby. Opening the HQ door instantly reveals the crisp exterior soundscape.
 4. **Live Tier 2 Ambient Events:** Off-screen Tier 2 firefights and barrages emit real directional sound events weighted by range, caliber, and terrain—you *hear* a sector heating up before the radio desk reports it.
 5. **Radio & Comms Presentation:** Filtered radio text log + era-appropriate audio cues (field-phone ring, analog static click, digital chime, whistle) + short procedural voice barks—atmospheric without drowning the player in chatter.
-6. **Audio Asset Pipeline:** **Layered Foley + CC0/Library recordings + procedural Godot DSP** (distance low-pass filtering, ~343 m/s propagation delay queues, and interior dugout/bunker reverb).
+6. **Audio Asset Pipeline:** Field recordings under CC0, cut by `tools/sounds/build.py` and packed by `tools/sounds/pack.gd` into `assets/sounds/`, several takes to a sound. Distance and walls are low-pass buses (`SoundBank.AIR_HZ`), rooms a reverb bus. Only the shell's whistle and the small drone's buzz are made by code.
+7. **Silence is allowed:** No constant wind, hiss or hum. A quiet field is quiet.

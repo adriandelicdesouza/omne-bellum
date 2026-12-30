@@ -49,3 +49,27 @@ picture of one material, unchanged apart from the file name. The country view us
 - [concrete_wall_008](https://polyhaven.com/a/concrete_wall_008)
 - [tarred_gravel](https://polyhaven.com/a/tarred_gravel)
 - [worn_plaster_wall](https://polyhaven.com/a/worn_plaster_wall)
+
+## Sounds
+
+These recordings were given to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). [tools/sounds/build.py](tools/sounds/build.py) cuts, layers
+and filters them; the results are in `assets/sounds/`. The OpenGameArt entries were taken from the copies at
+https://github.com/zuujis-cc0. Names are the uploaders'.
+
+| Recording | Author | Source | Used for |
+| --- | --- | --- | --- |
+| Free Firearm Sound Library | Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney | https://github.com/buddingmonkey/FreeFirearmsSFXLibrary | Shots, bullet cracks, blasts and guns, reloads, bolts and triggers |
+| Fantozzi's Footsteps | qubodup | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | Steps on fields and roads |
+| 25 CC0 mud SFX | rubberduck | https://opengameart.org/content/25-cc0-mud-sfx | Steps in trenches, earth |
+| Footsteps Leather, Cloth, Armor | HaelDB | https://opengameart.org/content/footsteps-leather-cloth-armor | Clothes and kit |
+| Impact | qubodup | https://opengameart.org/content/impact | Hits, hammering |
+| 35 wooden cracks/hits/destructions | qubodup | https://opengameart.org/content/35-wooden-crackshitsdestructions | Hits on wood |
+| Metal impact sounds | BMacZero | https://opengameart.org/content/metal-impact-sounds | Hits on steel |
+| Breaking Rock | themightyglider | https://opengameart.org/content/breaking-rock | Hits on stone |
+| Shovel Sound | themightyglider | https://opengameart.org/content/shovel-sound | Digging |
+| Various Paper Sound Effects | Luckius | https://opengameart.org/content/various-paper-sound-effects | Paper |
+| Rain (loopable) | Ylmir | https://opengameart.org/content/rain-loopable | Rain, smoke grenades |
+| Radio Noise | Kresiek The Furry | https://opengameart.org/content/radio-noise-1 | Radio |
+| Helicopter Sounds | aquinn | https://opengameart.org/content/helicopter-sounds | Helicopter |
+| Engine sounds(2) | pauliuw | https://opengameart.org/content/engine-sounds2 | Lorries |
