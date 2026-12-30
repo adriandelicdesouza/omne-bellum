@@ -2,7 +2,7 @@
   "sources": {
     "rifle_west": "990 m/s with M193 and 700-950 rounds a minute: https://en.wikipedia.org/wiki/Comparison_of_the_AK-47_and_M16. The M855 figures here (948 m/s, G7 0.151) are published values with no source page recorded.",
     "penetration": "7.62 mm ball goes through 13 to 18 inches of pine, 4.5 to 5 inches of dry loose sand and 2 inches of concrete at 25 to 100 m: US Army FM 3-06.11, table 7-3. The other calibres are scaled from it by eye.",
-    "report": "Which recording in assets/sounds it fires with, and sound is how fast that is played. The 5.45 mm rifles use a 7.62x39 mm AK-47, the nearest there is.",
+    "report": "Which recording in assets/sounds it fires with, and sound sets its weight: under 1 gives more boom and less snap. The 5.45 mm rifles use a 7.62x39 mm AK-47, the nearest there is.",
     "bullet_mm": "Width and length of the bullet, for its crack. assumption: general knowledge, no source page recorded. The length counts only by its fourth root.",
     "press": "How a near miss holds a man down: strength of one bullet, how far off it still counts in metres, and how long it lasts next to a rifle. Machine guns and heavier rounds do more, faster and for longer, pistols less and only close by, as in the game Squad: https://www.joinsquad.com/archive/infantry-combat-overhaul-10b70 and https://www.joinsquad.com/updates/squad-9-0-release-notes. The numbers are an assumption, tuned by play.",
     "everything_else": "assumption: general knowledge of this kind of weapon or tuned by play. No source page recorded."
