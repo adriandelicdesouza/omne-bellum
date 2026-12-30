@@ -7,6 +7,7 @@ extends Node3D
 const MENU_SCENE: String = "res://scenes/menu.tscn"
 const AUTOSAVE_SEC: float = 300.0
 const ZOOM_NEAR: float = 9.0
+const AWAY: float = 1.43 ## How much further the long lens stands off to show as much.
 const SPEEDS: Array[float] = [1.0, 2.0, 4.0]
 const NOTE_SEC: float = 14.0
 
@@ -52,6 +53,7 @@ func _ready() -> void:
 	enemy = CountryCommander.new(war.enemy_of(me), String(WarDirector.config.get("enemy_doctrine", "methodical")))
 	GameState.set_mode(GameState.Mode.MAP_TABLE) # the only place besides the bunk where time may change pace (D4)
 	GameState.set_time_speed(1.0)
+	WarWindow.dress()
 	_light()
 	view = ContinentView.new()
 	add_child(view)
@@ -60,7 +62,7 @@ func _ready() -> void:
 	PictureDetail.apply(get_viewport())
 	_far = view.size() * 2.1
 	camera = Camera3D.new()
-	camera.fov = 42.0
+	camera.fov = 30.0 # a long lens, so the land looks like a model
 	camera.far = 4000.0
 	add_child(camera)
 	camera.make_current()
@@ -82,14 +84,14 @@ func _light() -> void:
 	_env = Environment.new()
 	_env.background_mode = Environment.BG_COLOR
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	_env.ssao_enabled = true
 	_env.ssao_radius = 2.5
 	_env.ssao_intensity = 1.6
 	_env.fog_enabled = true
 	_env.fog_sky_affect = 0.0
 	_env.adjustment_enabled = true
-	_env.adjustment_saturation = 0.82
+	_env.adjustment_saturation = 0.95
 	_env.adjustment_contrast = 1.06
 	we.environment = _env
 	add_child(we)
@@ -113,16 +115,16 @@ func _daylight() -> void:
 	var day: float = smoothstep(4.5, 8.0, hour) * (1.0 - smoothstep(18.5, 21.5, hour))
 	var low: float = 1.0 - clampf(1.0 - absf(hour - 13.0) / 7.0, 0.0, 1.0)
 	_sun.rotation = Vector3(-lerpf(0.95, 0.42, low), lerpf(-1.2, 1.2, clampf((hour - 5.0) / 16.0, 0.0, 1.0)), 0.0)
-	_sun.light_color = Color(0.55, 0.65, 0.9).lerp(Color(1.0, 0.94, 0.84).lerp(Color(1.0, 0.72, 0.46), low * low), day)
-	_sun.light_energy = lerpf(0.75, 1.35, day) * (1.0 - 0.35 * WarDirector.weather_rain)
-	_env.ambient_light_color = Color(0.36, 0.43, 0.6).lerp(Color(0.62, 0.68, 0.76), day)
-	_env.ambient_light_energy = lerpf(0.95, 0.55, day)
-	var haze: Color = Color(0.05, 0.07, 0.11).lerp(Color(0.5, 0.56, 0.6), day)
+	_sun.light_color = Color(0.55, 0.65, 0.9).lerp(Color("ffe8cb").lerp(Color(1.0, 0.72, 0.46), low * low), day)
+	_sun.light_energy = lerpf(0.9, 1.75, day) * (1.0 - 0.35 * WarDirector.weather_rain)
+	_env.ambient_light_color = Color(0.36, 0.43, 0.6).lerp(Color(0.66, 0.72, 0.76), day)
+	_env.ambient_light_energy = lerpf(1.1, 0.8, day)
+	var haze: Color = Color(0.05, 0.07, 0.11).lerp(Color("7d8278"), day)
 	_env.background_color = haze
 	_env.fog_light_color = haze
 	_env.fog_density = 0.00016 + 0.0005 * WarDirector.weather_fog
 	view.daylight = day
-	_sun.directional_shadow_max_distance = clampf(_zoom * 3.0, 120.0, 900.0)
+	_sun.directional_shadow_max_distance = clampf(_zoom * AWAY * 2.2, 60.0, 900.0)
 
 
 func _build_screen(war: CountryWar, me: String) -> void:
@@ -148,7 +150,7 @@ func _build_screen(war: CountryWar, me: String) -> void:
 	tech.setup(war, me)
 	_menu = PanelContainer.new()
 	_menu.visible = false
-	_menu.add_theme_stylebox_override("panel", WarWindow._flat(Color(0.055, 0.06, 0.058, 0.93), 18.0))
+	_menu.add_theme_stylebox_override("panel", WarWindow._flat(WarWindow.PANEL, 18.0))
 	layer.add_child(_menu)
 
 
@@ -197,7 +199,7 @@ func _move_camera(delta: float) -> void:
 
 func _place_camera() -> void:
 	_focus.y = lerpf(_focus.y, maxf(0.0, view.ground(_focus.x, _focus.z)), 0.15)
-	var back := Vector3(0.0, sin(_tilt), cos(_tilt)).rotated(Vector3.UP, _turn) * _zoom
+	var back := Vector3(0.0, sin(_tilt), cos(_tilt)).rotated(Vector3.UP, _turn) * _zoom * AWAY
 	var at: Vector3 = _focus + back
 	at.y = maxf(at.y, view.ground(at.x, at.z) + 1.5)
 	camera.look_at_from_position(at, _focus)
@@ -239,13 +241,13 @@ func _draw_overlay() -> void:
 		var under: String = ""
 		var t: Dictionary = war.town(coord)
 		if t.get("faction", "") == me:
-			color = Color(0.74, 0.86, 0.96)
+			color = Color("b9d3f0")
 			var men: int = war.men_in(coord, me)
-			under = "building" if t["site"] else ("%d men" % men if men > 0 else "")
+			under = ("ruin" if t.get("ruin", false) else "building") if t["site"] else ("%d men" % men if men > 0 else "")
 		else:
 			var known: Dictionary = war.world.get_intel_for(me, coord)
 			if known["spotted"] and known["owner"] == war.enemy_of(me):
-				color = Color(0.96, 0.62, 0.52)
+				color = Color("f5a08e")
 				under = "about %d men" % int(known["force_estimate"]) if int(known["force_estimate"]) > 0 else ""
 		if window.visible and window.get_rect().grow(20.0).has_point(at):
 			continue
@@ -334,7 +336,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _drag and not _menu.visible:
 		_moved += event.relative.length()
 		if _moved >= 6.0:
-			var per_pixel: float = 2.0 * _zoom * tan(deg_to_rad(camera.fov * 0.5)) / get_viewport().get_visible_rect().size.y
+			var per_pixel: float = 2.0 * _zoom * AWAY * tan(deg_to_rad(camera.fov * 0.5)) / get_viewport().get_visible_rect().size.y
 			_focus -= Vector3(event.relative.x, 0.0, event.relative.y * 1.3).rotated(Vector3.UP, _turn) * per_pixel
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -363,7 +365,13 @@ func show_tech() -> void:
 	tech.position = ((get_viewport().get_visible_rect().size - tech.get_combined_minimum_size()) * 0.5).round()
 
 
+## Things look away from the middle of the base until R turns them.
+func _yaw_at(at: Vector3) -> float:
+	return atan2(at.x, at.z) + _place_yaw
+
+
 func start_placing(coord: Vector2i, def_id: String) -> void:
+	_place_yaw = 0.0
 	_placing = def_id
 	_place_in = coord
 	_line_from = null
@@ -399,13 +407,13 @@ func _move_ghost() -> void:
 		return
 	var check: Dictionary = _place_check(spot)
 	_place_why = "" if check["ok"] else check["reason"]
-	view.show_ghost(_placing, _place_in, spot[0], _place_yaw, spot[1], check["ok"])
+	view.show_ghost(_placing, _place_in, spot[0], _yaw_at(spot[0]), spot[1], check["ok"])
 
 
 func _place_check(spot: Array) -> Dictionary:
 	if view.ground(spot[2].x, spot[2].z) < 0.3:
 		return {"ok": false, "reason": "That is water."}
-	return WarDirector.country.can_place(WarDirector.player_faction, _place_in, _placing, spot[0], _place_yaw, spot[1])
+	return WarDirector.country.can_place(WarDirector.player_faction, _place_in, _placing, spot[0], _yaw_at(spot[0]), spot[1])
 
 
 ## Puts it down. A line goes on from where it ended, until right click or Escape.
@@ -419,7 +427,7 @@ func _put_down(at: Vector2) -> void:
 		return
 	if not _place_check(spot)["ok"]:
 		return
-	WarDirector.country.place(WarDirector.player_faction, _place_in, _placing, spot[0], _place_yaw, spot[1])
+	WarDirector.country.place(WarDirector.player_faction, _place_in, _placing, spot[0], _yaw_at(spot[0]), spot[1])
 	view.refresh()
 	if BaseCatalog.is_linear(_placing):
 		_line_from = spot[1]

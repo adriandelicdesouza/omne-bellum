@@ -102,9 +102,9 @@ func _within(node: Node3D) -> Transform3D:
 
 func _model(id: String) -> Node3D:
 	if BaseCatalog.has_def(id):
-		return BuildingModels.build_structure_node(id)
+		return _posed(CountryModels.building(id))
 	if ItemCatalog.has_vehicle(id):
-		return VehicleModels.build_vehicle_rig(id)
+		return _posed(CountryModels.vehicle(id))
 	var root := Node3D.new()
 	match id:
 		"bolt_rifle", "lmg":
@@ -121,6 +121,12 @@ func _model(id: String) -> Node3D:
 			_lump(root, Vector3(0.0, 0.0, 0.0), Vector3(0.2, 0.17, 0.24), Color(0.25, 0.28, 0.18))
 		_:
 			_pile(root, PLAIN.get(id, ["crate", Color(0.4, 0.35, 0.24)]))
+	return root
+
+
+func _posed(shape: Mesh) -> Node3D:
+	var root := Node3D.new()
+	root.add_child(PaintKit.stand(shape, ContinentView.SIDE_COLORS[0]))
 	return root
 
 

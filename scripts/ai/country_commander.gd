@@ -6,17 +6,17 @@ extends RefCounted
 const THINK_SEC: float = 20.0
 # assumption: how much stronger than the reported defenders it wants to be before it attacks
 const ODDS: Dictionary = {"methodical": 1.7, "aggressive": 1.3, "fortress": 2.2, "maneuver": 1.5}
-const HOME_CHAIN: Array[String] = ["refinery", "factory", "vehicle_garage", "resource_mine", "barracks"]
-const STORE: Dictionary = {"rations": 8, "soldier_supplies": 8, "bolt_rifle": 8, "ammo_rifle": 20, "bandage": 2, "lmg": 2, "ammo_mg": 3, "rpg_launcher": 1, "rocket_at": 2, "shell_tank_75": 4, "shell_arty_105": 4} ## Crates at a factory, on top of what the bases ask for.
+const HOME_CHAIN: Array[String] = ["refinery", "factory", "vehicle_garage", "resource_mine", "barracks", "storage_depot"]
+const STORE: Dictionary = {"rations": 8, "soldier_supplies": 8, "bolt_rifle": 8, "ammo_rifle": 20, "garrison_supplies": 2, "bandage": 2, "lmg": 2, "ammo_mg": 3, "rpg_launcher": 1, "rocket_at": 2, "shell_tank_75": 4, "shell_arty_105": 4} ## Crates at a factory, on top of what the bases ask for.
 ## What it learns, in this order. Each doctrine starts with its own favourites.
 const LEARNS: Dictionary = {
-	"methodical": ["wire", "cans", "lmg", "posts", "howitzers", "medics", "diggers", "bunkers"],
-	"aggressive": ["lmg", "cars", "medics", "storm", "haul", "light_tanks", "cans"],
-	"fortress": ["wire", "posts", "bunkers", "cans", "obstacles", "at_guns", "concrete", "lmg"],
-	"maneuver": ["cars", "haul", "lmg", "lifts", "light_tanks", "cans", "medics"],
+	"methodical": ["wire", "cans", "lmg", "posts", "howitzers", "medics", "diggers", "bunkers", "braced", "furnaces", "assembly", "mass"],
+	"aggressive": ["lmg", "cars", "medics", "storm", "haul", "light_tanks", "cans", "furnaces", "assembly", "mass"],
+	"fortress": ["wire", "posts", "bunkers", "cans", "braced", "obstacles", "at_guns", "concrete", "lmg", "casemates"],
+	"maneuver": ["cars", "haul", "lmg", "lifts", "light_tanks", "cans", "medics", "braced"],
 }
 const LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire"]
-const FORTRESS_LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire", "at_pillbox", "mg_garrison", "tank_traps", "tank_traps", "minefield", "trench", "mg_pillbox"]
+const FORTRESS_LINE: Array[String] = ["mg_garrison", "trench", "trench", "rifle_garrison", "barbed_wire", "barbed_wire", "at_pillbox", "mg_garrison", "tank_traps", "tank_traps", "minefield", "trench", "mg_pillbox", "howitzer_garrison"]
 const BASES_PER_FACTORY: int = 7
 const PATIENCE_SEC: float = 9000.0 ## Seconds of quiet that lower the odds it asks for by 1.
 
@@ -67,6 +67,16 @@ func _next_work(war: CountryWar, coord: Vector2i) -> String:
 	return ""
 
 
+## Raises the base and then its defences a tier, one at a time.
+func _strengthen(war: CountryWar, coord: Vector2i) -> bool:
+	if war.stock(coord).get_material("bmats") < 100:
+		return false
+	for s in [war.core_of(coord)] + war.buildings(coord):
+		if war.upgrade(faction, coord, s["id"])["ok"]:
+			return true
+	return false
+
+
 func _plan_building(war: CountryWar, own: Array[Vector2i]) -> void:
 	var centre: Vector2i = war.home_of(faction) if own.has(war.home_of(faction)) else own[0]
 	var factories: int = 0
@@ -88,7 +98,7 @@ func _plan_building(war: CountryWar, own: Array[Vector2i]) -> void:
 			if not next.is_empty():
 				war.build(faction, coord, next, facing[0]["coord"])
 				continue
-			if war.build(faction, coord, "field_hospital")["ok"]:
+			if war.build(faction, coord, "field_hospital")["ok"] or _strengthen(war, coord):
 				continue
 		elif factories * BASES_PER_FACTORY < own.size() and HexMath.distance(coord, centre) <= 2 and not war.buildings(coord, "refinery").is_empty():
 			if war.build(faction, coord, "factory")["ok"]:
@@ -118,7 +128,7 @@ func _plan_orders(war: CountryWar, own: Array[Vector2i]) -> void:
 				if listed.size() >= 4 or sp.get_crates(item) >= int(aim[item]):
 					break
 				if not listed.has(item) and _has_parts(sp, item):
-					war.order(faction, coord, item, 1)
+					war.order(faction, coord, item, clampi(int(aim[item]) - sp.get_crates(item), 1, 5) if war.knows(faction, "mass") else 1)
 					listed[item] = true
 		if not war.buildings(coord, "vehicle_garage").is_empty():
 			if war.trucks_total(faction) < 2 + own.size():
@@ -154,8 +164,7 @@ func _has_parts(sp: Stockpile, item: String) -> bool:
 func _plan_claims(war: CountryWar, own: Array[Vector2i]) -> void:
 	if war.buildings(war.home_of(faction), "factory").is_empty() and own.size() == 1:
 		return # industry first
-	var sites: int = war.towns_of(faction, true).size() - own.size()
-	if sites >= CountryWar.MAX_SITES:
+	if war.new_sites(faction) >= CountryWar.MAX_SITES:
 		return
 	var best: Vector2i = own[0]
 	var best_score: float = -INF

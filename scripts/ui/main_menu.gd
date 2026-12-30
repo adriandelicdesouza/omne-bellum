@@ -15,6 +15,7 @@ var _angle: float = 0.6
 
 
 func _ready() -> void:
+	WarWindow.dress()
 	for old in ["SectorSim", "AIDirector"]: # they belong to the earlier game
 		get_node("/root/" + old).process_mode = Node.PROCESS_MODE_DISABLED
 	WarDirector.campaign_active = false
@@ -25,7 +26,7 @@ func _ready() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	_panel = PanelContainer.new()
-	_panel.add_theme_stylebox_override("panel", WarWindow._flat(Color(0.05, 0.055, 0.055, 0.72), 34.0))
+	_panel.add_theme_stylebox_override("panel", WarWindow._flat(Color(WarWindow.PANEL, 0.82), 34.0))
 	layer.add_child(_panel)
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	_panel.custom_minimum_size.x = 430.0
@@ -41,26 +42,26 @@ func _backdrop() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = Environment.new()
 	we.environment.background_mode = Environment.BG_COLOR
-	we.environment.background_color = Color(0.42, 0.47, 0.5)
+	we.environment.background_color = Color("7d8278")
 	we.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	we.environment.ambient_light_color = Color(0.6, 0.66, 0.76)
-	we.environment.ambient_light_energy = 0.5
-	we.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	we.environment.ambient_light_energy = 0.75
+	we.environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	we.environment.fog_enabled = true
-	we.environment.fog_light_color = Color(0.42, 0.47, 0.5)
-	we.environment.fog_density = 0.0016
+	we.environment.fog_light_color = Color("7d8278")
+	we.environment.fog_density = 0.0011
 	we.environment.adjustment_enabled = true
-	we.environment.adjustment_saturation = 0.75
+	we.environment.adjustment_saturation = 0.95
 	add_child(we)
 	var sun := DirectionalLight3D.new()
 	sun.rotation = Vector3(-0.45, -0.9, 0.0)
 	sun.light_color = Color(1.0, 0.82, 0.62)
-	sun.light_energy = 1.3
+	sun.light_energy = 1.75
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 420.0
 	add_child(sun)
 	_camera = Camera3D.new()
-	_camera.fov = 38.0
+	_camera.fov = 30.0
 	_camera.far = 3000.0
 	add_child(_camera)
 	_camera.make_current()
