@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.io import wavfile
-from scipy.signal import butter, resample_poly, sosfilt
+from scipy.signal import butter, resample_poly, sosfilt, sosfiltfilt
 
 HI = 96000  # the firearm library's own rate; slowed-down shots need it
 RATE = 48000
@@ -133,7 +133,6 @@ def shape(x: np.ndarray, curve: list, most_db: float = 36.0, strength: float = 0
 # assumption: how a shot dies away at the shooter's ear, at a few dozen metres and across the fields
 AT_EAR = [(0.0, -3.0), (0.012, -9.0), (0.04, -14.0), (0.12, -18.0), (0.3, -23.0), (0.7, -31.0), (1.4, -44.0), (2.3, -62.0)]
 AT_FIELD = [(0.0, -3.0), (0.012, -11.0), (0.04, -17.0), (0.12, -19.0), (0.3, -23.0), (0.7, -30.0), (1.4, -42.0), (2.3, -60.0)]
-AT_FAR = [(0.0, -6.0), (0.012, -10.0), (0.04, -14.0), (0.12, -13.0), (0.3, -16.0), (0.7, -23.0), (1.4, -35.0), (2.3, -55.0)]
 
 
 def drive(x: np.ndarray, db: float) -> np.ndarray:
@@ -152,7 +151,7 @@ def save(name: str, takes: list, peak: float = 0.95) -> None:
     for i, x in enumerate(takes):
         y = resample_poly(x, RATE, HI, axis=0)
         y = y / np.abs(y).max() * peak if peak > 0.0 else y * 0.8  # 0: they are even already
-        wavfile.write(OUT / f"{name}_{i + 1}.wav", RATE, np.round(y * 32767).astype(np.int16))
+        wavfile.write(OUT / f"{name}_{i + 1}.wav", RATE, np.round(np.clip(y, -1.0, 1.0) * 32767).astype(np.int16))
 
 
 # ---------------------------------------------------------------- small arms
@@ -203,7 +202,7 @@ def split(x: np.ndarray) -> tuple:
 
 def small_arms() -> None:
     for name, (folder, behind, beside, front) in ARMS.items():
-        own, own_echo, near, near_echo, far, side, rear = [], [], [], [], [], [], []
+        own, own_echo, bangs, near_echo = [], [], [], []
         seconds = LONG
         for b, m in zip(shots(folder, behind, seconds), shots(folder, beside, seconds)):
             dry = 4.0 if "pistol" in name else 0.0  # a small charge wakes less of the land
@@ -226,32 +225,21 @@ def small_arms() -> None:
             z = z / np.abs(z).max()
             z[:len(low)] += low * (0.35 if "pistol" in name else 0.42)
             bang, echo = split(drive(z, 4.0))
-            near.append(bang)
+            bangs.append(bang)
             near_echo.append(echo)
-            # Far off, the blast has spread out and the land's answer is nearly as loud
-            y = bright(shape(x, AT_FAR), 7.0)
-            low = thump(x, 3.6, 0.3)
-            y[:len(low)] += low * 0.42 * np.abs(y).max()
-            y = band(y, 40.0, 8000.0, 1)
-            far.append(fade(y, 0.004, 0.9))
-        # The same shots from beside the muzzle and from behind the shooter. The low notes lose most on the
-        # way round to the rear, 20 dB against 10 for the high ones, so the push is weaker there
-        for tracks, into, push in ((beside, side, 0.38), (behind, rear, 0.22)):
-            for f in shots(folder, tracks, seconds):
-                x = band(mono(f), 35.0)
-                low = thump(x, 3.0)
-                z = bright(shape(x, AT_FIELD), 7.0)
-                z = z / np.abs(z).max()
-                z[:len(low)] += low * push * (0.8 if "pistol" in name else 1.0)
-                into.append(split(drive(z, 4.0))[0])
         scale = max(np.abs(x).max() for x in own)
         save(f"{name}_own", own)
         save(f"{name}_own_echo", own_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in own_echo])) / scale)
-        save(f"{name}_near", near)
-        save(f"{name}_side", side)
-        save(f"{name}_rear", rear)
         save(f"{name}_near_echo", near_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in near_echo])))
-        save(f"{name}_far", far[:3], 0.9)
+        # The bang in three parts that add up to it again, so that the game can weigh them for every shot
+        parts = [[], [], []]
+        for x in bangs:
+            x = x / np.abs(x).max() * 1.15  # saved at 0.8 of this
+            under = [sosfiltfilt(butter(2, f, "lowpass", fs=HI, output="sos"), x) for f in (160.0, 1800.0)]
+            for into, y in zip(parts, (under[0], under[1] - under[0], x - under[1])):
+                into.append(y)
+        for part, takes in zip(("low", "mid", "high"), parts):
+            save(f"{name}_{part}", takes, 0.0)
 
 
 def older_game() -> None:
@@ -403,19 +391,19 @@ def part(track: str, at: float, seconds: float) -> np.ndarray:
 
 
 def handling() -> None:
-    save("rifle_west_out", [part("AR-15/D_3", 1.42, .35), part("AR-15/D_3", 3.78, .35)], 0.7)
-    save("rifle_west_in", [part("AR-15/D_4", .92, .60)], 0.85)
-    save("rifle_west_bolt", [part("AR-15/D_14", .36, .62)], 0.85)
+    save("rifle_west_out", [part("AR-15/D_3", 1.42, .35), part("AR-15/D_3", 3.78, .35)], 0.95)
+    save("rifle_west_in", [part("AR-15/D_4", .92, .60)], 0.95)
+    save("rifle_west_bolt", [part("AR-15/D_14", .36, .62)], 0.95)
     save("rifle_west_switch", [part("AR-15/D_19", .29, .25), part("AR-15/D_19", 1.06, .25)], 0.5)
     save("rifle_west_empty", [part("AR-15/D_16", .35, .35)], 0.6)
-    save("rifle_east_out", [part("AK-47/C_11", .22, .42)], 0.75)
-    save("rifle_east_in", [part("AK-47/C_10", .18, .45)], 0.85)
-    save("rifle_east_bolt", [part("AK-47/C_14", .17, .62), part("AK-47/C_14", 1.08, .66)], 0.85)
+    save("rifle_east_out", [part("AK-47/C_11", .22, .42)], 0.95)
+    save("rifle_east_in", [part("AK-47/C_10", .18, .45)], 0.95)
+    save("rifle_east_bolt", [part("AK-47/C_14", .17, .62), part("AK-47/C_14", 1.08, .66)], 0.95)
     save("rifle_east_switch", [part("AK-47/C_4", .42, .28), part("AK-47/C_4", 2.70, .28)], 0.5)
     save("rifle_east_empty", [part("AK-47/C_7", .32, .35)], 0.6)
-    save("pistol_west_out", [part("Walther PPQ/X_5", 1.30, .40)], 0.6)
-    save("pistol_west_in", [part("Walther PPQ/X_4", .82, .30), part("Walther PPQ/X_4", 2.95, .32)], 0.75)
-    save("pistol_west_bolt", [part("Walther PPQ/X_21", .62, .42), part("Walther PPQ/X_21", 2.56, .42)], 0.75)
+    save("pistol_west_out", [part("Walther PPQ/X_5", 1.30, .40)], 0.95)
+    save("pistol_west_in", [part("Walther PPQ/X_4", .82, .30), part("Walther PPQ/X_4", 2.95, .32)], 0.95)
+    save("pistol_west_bolt", [part("Walther PPQ/X_21", .62, .42), part("Walther PPQ/X_21", 2.56, .42)], 0.95)
     save("pistol_west_empty", [part("Walther PPQ/X_19", .82, .25), part("Walther PPQ/X_19", 2.90, .25)], 0.5)
     # What the weapon does by itself when it fires, heard with a cheek on the stock
     def works(track: str, at: float, seconds: float = 0.20) -> np.ndarray:
@@ -453,6 +441,7 @@ def older_rifle() -> None:
                           [part("Mosin Nagant/M_5", .78, .36), 2.35, .9], [part("Mosin Nagant/M_7", .70, .30), 2.72, .8])], 0.7)
     save("breech", [mixed([slow(part("Mosin Nagant/M_3", .58, .40), 2.2), 0.0, 1.0], [slow(part("Mosin Nagant/M_7", .70, .30), 2.4), 0.85, 0.9])], 0.8)
     save("empty", [part("Mosin Nagant/M_10", 1.17, .25)], 0.5)
+    save("mag_drop", [mixed([part("AK-47/C_10", .18, .45), 0.0, 0.6], [part("AR-15/D_16", .35, .35), 0.09, 0.35]), mixed([part("AR-15/D_4", .92, .60), 0.0, 0.5], [part("AK-47/C_7", .32, .35), 0.12, 0.35])], 0.8)
 
 
 def odds_and_ends() -> None:

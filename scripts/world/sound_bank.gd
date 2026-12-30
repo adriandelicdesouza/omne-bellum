@@ -187,17 +187,17 @@ func _on_shell_incoming(shell: Dictionary) -> void:
 	if far < 170.0:
 		_play_world("whistle", shell["impact_pos"], clampf(1.0 - far / 190.0, 0.05, 0.8), 500.0 if GameState.is_inside_hq else 9000.0)
 
-func _play_world(kind: String, at: Vector3, gain: float, cutoff: float, pitch: float = 1.0) -> AudioStreamPlayer3D:
+func _play_world(kind: String, at: Vector3, gain: float, cutoff: float, pitch: float = 1.0, made: AudioStream = null) -> AudioStreamPlayer3D:
 	var cam := get_viewport().get_camera_3d()
-	if cam == null or not _streams.has(kind):
+	if cam == null or (made == null and not _streams.has(kind)):
 		return null
 	var v := _free_voice()
 	var off := at - cam.global_position
 	v.global_position = cam.global_position + (off.normalized() * 5.0 if off.length() > 1.5 else Vector3.ZERO)
-	v.stream = _streams[kind]
+	v.stream = _streams[kind] if made == null else made
 	v.bus = air_bus(cutoff)
 	v.volume_db = linear_to_db(clampf(gain, 0.003, 1.4))
-	v.pitch_scale = pitch * randf_range(0.97, 1.03)
+	v.pitch_scale = pitch if made != null else pitch * randf_range(0.97, 1.03) # what is built for one shot differs already
 	v.play()
 	return v
 
