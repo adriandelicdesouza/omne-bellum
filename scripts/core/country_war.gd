@@ -428,6 +428,11 @@ func can_claim(faction: String, coord: Vector2i) -> Dictionary:
 	return _no("Only ground next to one of your bases can be claimed.")
 
 
+## Whether a side has the technology for something, whatever else it lacks.
+func knows_how(faction: String, def_id: String) -> bool:
+	return _needs_step(faction, def_id)["ok"]
+
+
 func can_build(faction: String, coord: Vector2i, def_id: String) -> Dictionary:
 	var t: Dictionary = towns.get(coord, {})
 	if t.is_empty() or t["faction"] != faction or t["site"]:

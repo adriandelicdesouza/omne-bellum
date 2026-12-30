@@ -37,11 +37,21 @@ var coord: Vector2i
 var structure_id: String = ""
 var page: String = "Stores" ## Which part of a base the window shows.
 
+var put: Variant = null ## Where the player has dragged the window, or nothing while it stays beside its place.
+
+const PAGE_TALL: float = 640.0
+const ROW_TALL: float = 38.0
+const ROWS: int = 6 ## A longer list scrolls.
+
+var _hint: Label ## Says at once what the pointer is on.
+var _hint_rest: String = ""
+var _hover: Button
 var _box: VBoxContainer
 var _live: Array[Callable] = [] ## Run a few times a second to keep numbers and bars right.
 var _sig: String = ""
 var _asked: Dictionary = {} ## What all bases are short of.
 var _said: Label
+var _tabbed: bool = false
 
 
 func setup(p_war: CountryWar, p_faction: String, p_icons: ModelIcons) -> void:
@@ -60,9 +70,15 @@ func setup(p_war: CountryWar, p_faction: String, p_icons: ModelIcons) -> void:
 func open(p_coord: Vector2i, p_structure: String = "") -> void:
 	coord = p_coord
 	structure_id = p_structure
+	put = null
 	visible = true
 	_sig = ""
 	refresh()
+
+
+## How tall the window may get by turning its pages.
+func reserve() -> float:
+	return PAGE_TALL if _tabbed else 0.0
 
 
 ## Rebuilds only when something came or went; otherwise the numbers are brought up to date.
@@ -70,7 +86,7 @@ func refresh() -> void:
 	if not visible or war == null:
 		return
 	var now: String = _signature()
-	if now != _sig and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not _sig.is_empty()):
+	if now != _sig and not ((Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) and not _sig.is_empty()):
 		_sig = now
 		_rebuild()
 	_asked = war.all_asked_for(faction)
@@ -103,6 +119,9 @@ func _rebuild() -> void:
 		child.queue_free()
 	_live.clear()
 	_said = null
+	_hint = null
+	_hover = null
+	_tabbed = false
 	var t: Dictionary = war.town(coord)
 	var reg: Dictionary = war.world.get_region(coord)
 	var s: Dictionary = war.builder.structures.get(structure_id, {})
@@ -222,14 +241,20 @@ func _base() -> void:
 		if war.town(coord).get("hungry", false):
 			words += ", with nothing to eat"
 		return words + ".")
-	_mark("Hold this town at all costs", "Hold it like any other")
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 5)
+	_box.add_child(row)
+	_mark("Hold at all costs", "Hold like any other", row)
+	if coord == war.home_of(faction):
+		row.add_child(_button("Technology", func() -> void: tech_wanted.emit()))
+	for b in row.get_children():
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_line(func() -> String:
 		var all: int = war.trucks_total(faction)
 		return "%d of your %d trucks are free" % [war.trucks_free(faction), all], DIM)
 	_strength(war.core_of(coord))
 	_upkeep()
-	if coord == war.home_of(faction):
-		_box.add_child(_button("Technology", func() -> void: tech_wanted.emit()))
+	_tabbed = true
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 5)
 	for words in ["Stores", "Build", "Defences"]:
@@ -342,7 +367,7 @@ func _keeps() -> void:
 			tile["count"].add_theme_color_override("font_color", GOLD if set_here else INK)
 			tile["bar"].value = minf(1.0, float(has) / float(keep)) if keep > 0 else 0.0
 			tile["button"].tooltip_text = "%s\n%d %s here, %d to be kept (%s)" % [_name_of(id), has, "" if loose else "crates", keep, "set by you" if set_here else "set by the staff"])
-	_box.add_child(_text("Click to keep more, right click for less, with Shift by five.", 13, DIM))
+	_add_hint("Click to keep more, right click for less, with Shift by five.")
 	if not war.town(coord)["keep"].is_empty():
 		_box.add_child(_button("Leave it all to the staff", func() -> void:
 			for id in war.town(coord)["keep"].keys():
@@ -363,26 +388,72 @@ func _raw() -> void:
 
 ## Things to build. Picking one closes the window and hands it to the pointer to be put down.
 func _catalogue(ids: Array) -> void:
+	var known: Array = ids.filter(func(id: String) -> bool: return war.knows_how(faction, id))
 	var grid: GridContainer = _grid()
-	for def_id in ids:
+	grid.columns = 2
+	if known.size() > ROWS * 2:
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size.y = ROWS * (ROW_TALL + 5.0) - 5.0
+		_box.add_child(scroll)
+		grid.reparent(scroll, false)
+	for def_id in known:
 		var id: String = def_id
-		var cost: String = _cost_words(BaseCatalog.upgrade_cost(id, 1))
+		var price: Dictionary = BaseCatalog.upgrade_cost(id, 1)
+		price.erase("shovel_work")
+		var cost: String = _cost_words(price)
 		var tile: Dictionary = _tile(grid, id, "%s\n%s\n%s" % [BaseCatalog.get_def(id)["name"], REASONS.get(id, ""), cost if not cost.is_empty() else "Only digging"], func(right: bool) -> void:
 			var check: Dictionary = war.can_build(faction, coord, id)
 			if not check["ok"]:
 				_try(check)
 			elif not right:
 				place_wanted.emit(coord, id))
+		_name_tile(tile, "Trenches" if id == "trench" else String(BaseCatalog.get_def(id)["name"]), TechWindow.short_cost(price) if not price.is_empty() else "only digging", 162.0 if known.size() > ROWS * 2 else 166.0)
+		var tip: String = tile["button"].tooltip_text
 		_live.append(func() -> void:
 			var here: int = war.buildings(coord, id, false).size() if id != "trench" else war.buildings(coord, "", false).filter(func(s: Dictionary) -> bool: return CountryTrenches.DUG.has(s["def_id"])).size()
 			var check: Dictionary = war.can_build(faction, coord, id)
 			tile["button"].modulate = Color.WHITE if check["ok"] else Color(1.0, 1.0, 1.0, 0.35)
+			tile["button"].tooltip_text = tip if check["ok"] else "%s\n%s" % [tip, check["reason"]]
 			tile["count"].text = str(here) if here > 0 else "")
+	if known.size() < ids.size():
+		_box.add_child(_button("%d more to develop" % (ids.size() - known.size()), func() -> void: tech_wanted.emit()))
+	_add_hint("Click one, then click the ground. Right click brings you back here.")
 
 
-func _mark(on_words: String, off_words: String) -> void:
+## Turns a tile into a wide one that says what it is and what it costs.
+func _name_tile(tile: Dictionary, words: String, cost: String, wide: float) -> void:
+	var b: Button = tile["button"]
+	b.custom_minimum_size = Vector2(wide, ROW_TALL)
+	var pic: Control = b.get_child(0)
+	pic.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	pic.offset_left = 2.0
+	pic.offset_right = 40.0
+	pic.offset_top = 2.0
+	pic.offset_bottom = -2.0
+	var title: Label = _text(words, 13)
+	title.position = Vector2(44.0, 1.0)
+	title.size.x = 114.0
+	title.clip_text = true
+	b.add_child(title)
+	var under: Label = _text(cost, 11, DIM)
+	under.position = Vector2(44.0, 18.0)
+	b.add_child(under)
+
+
+## The line under the tiles. It says how to use them, and what the pointer is on as soon as it is on it.
+func _add_hint(words: String) -> void:
+	_hint_rest = words
+	_hint = _wrapped(words, 13, DIM)
+	_hint.custom_minimum_size.y = 52.0
+	_hint.max_lines_visible = 3
+	_live.append(func() -> void: _hint.text = _hint_rest if not is_instance_valid(_hover) else _hover.tooltip_text.replace(".\n", ". ").replace("\n", ". "))
+	_box.add_child(_hint)
+
+
+func _mark(on_words: String, off_words: String, into: Control = _box) -> void:
 	var on: bool = not war.objective_at(faction, coord).is_empty()
-	_box.add_child(_button(off_words if on else on_words, func() -> void: _try(war.set_objective(faction, coord, not on))))
+	into.add_child(_button(off_words if on else on_words, func() -> void: _try(war.set_objective(faction, coord, not on))))
 
 
 func _stores() -> void:
@@ -511,6 +582,11 @@ func _head(title: String, under: String) -> void:
 	paint.content_margin_top = 0.0
 	strip.add_theme_stylebox_override("panel", paint)
 	strip.add_child(row)
+	strip.mouse_default_cursor_shape = Control.CURSOR_MOVE
+	strip.gui_input.connect(func(e: InputEvent) -> void: # the head is what the window is dragged by
+		if e is InputEventMouseMotion and e.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			put = position + e.relative
+			position = put)
 	_box.add_child(strip)
 	var sub := _text(under, 13, DIM)
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -558,8 +634,16 @@ func _tile(grid: GridContainer, id: String, tip: String, pressed: Callable = Cal
 		b.button_mask = MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT
 		b.gui_input.connect(func(e: InputEvent) -> void:
 			if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+				get_viewport().set_input_as_handled() # what is pressed here ends here, even if the window goes away
 				pressed.call(e.button_index == MOUSE_BUTTON_RIGHT)
 				refresh())
+	b.mouse_entered.connect(func() -> void:
+		_hover = b
+		refresh())
+	b.mouse_exited.connect(func() -> void:
+		if _hover == b:
+			_hover = null
+			refresh())
 	var pic := TextureRect.new()
 	pic.texture = icons.of(id)
 	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -604,6 +688,8 @@ func _button(words: String, pressed: Callable) -> Button:
 	b.add_theme_stylebox_override("pressed", _flat(Color(0.12, 0.12, 0.12, 0.95), 7.0))
 	b.add_theme_stylebox_override("disabled", _flat(Color(0.13, 0.13, 0.13, 0.6), 7.0))
 	b.pressed.connect(func() -> void:
+		if is_inside_tree():
+			get_viewport().set_input_as_handled()
 		pressed.call()
 		refresh())
 	return b
