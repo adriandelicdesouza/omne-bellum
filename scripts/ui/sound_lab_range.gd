@@ -12,6 +12,7 @@ var away: float = 60.0 ## how far off the shooter stands
 var miss: float = 1.5 ## how far from your head the bullet passes
 var side: int = 0 ## left, over, right, or any
 var rate: float = 0.0 ## shots a second without being asked; 0 is none
+var designed: Control ## the gunshot designer, when its shot is to be heard in place of the game's
 var _yaw: float = 0.0
 var _pitch: float = 0.0
 var _due: float = 0.0
@@ -107,6 +108,11 @@ func fire() -> void:
 	who.pos = from - Vector3(0, 1.5, 0)
 	sound.ear = head
 	sound._on_shot(who, from, dir)
+	if designed != null: # keep the bullet, swap the bang: heard when it gets here, and weaker with distance
+		sound._coming = sound._coming.filter(func(c: Dictionary) -> bool:
+			var kind: String = c["kind"]
+			return not (kind.ends_with("_boom") or kind.ends_with("_near_echo") or kind.ends_with("_bounce")))
+		sound.send("designed", from, FightSound.others_gain(from.distance_to(head)) * FightSound.BOOM, 1.0, -1.0, -1, designed.built(1.0))
 	_shooter.position = Vector3(from.x, 0.9, from.z)
 	var tracer := _box(from, Vector3(0.05, 0.05, 2.5), Color(1.0, 0.85, 0.4))
 	tracer.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -116,6 +122,9 @@ func fire() -> void:
 ## Your own rifle, to hear the others against.
 func fire_own() -> void:
 	sound.ear = camera.position
+	if designed != null:
+		designed.play()
+		return
 	sound._on_shot(fight.men[0], camera.position, -camera.global_basis.z)
 
 func burst(count: int) -> void:

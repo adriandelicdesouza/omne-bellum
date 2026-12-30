@@ -5,6 +5,7 @@ extends Control
 const FOLDER: String = "res://assets/sounds/"
 const Curve2: GDScript = preload("res://scripts/ui/sound_lab_curve.gd")
 const Plot: GDScript = preload("res://scripts/ui/sound_lab_plot.gd")
+const ShotPanel: GDScript = preload("res://scripts/ui/sound_lab_shot_panel.gd")
 const Range3: GDScript = preload("res://scripts/ui/sound_lab_range.gd")
 ## The sliders every part has, over PLAIN's keys.
 const PART_ROWS: Array = [["gain", "Part volume", 0.0, 3.0, 0.05], ["delay_ms", "Delay (ms)", 0.0, 200.0, 1.0], ["hp_hz", "Cut lows below (Hz)", 20.0, 8000.0, 20.0],
@@ -34,6 +35,7 @@ var part: String = "crack" ## whose curves and filters are on the screen
 var muted: Dictionary = {}
 var soloed: String = ""
 var range_scene: Node3D
+var gunshot: Control
 var _sliders: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 var _voices: Array[AudioStreamPlayer] = []
@@ -163,7 +165,7 @@ func set_value(key: String, v: float) -> void:
 	_dirty = 0.25
 
 func export_text() -> String:
-	return JSON.stringify({"lab": "omne-bellum sound lab 1", "tune": CrackSynth.tune, "types": CrackSynth.types, "layers": CrackSynth.layers,
+	return JSON.stringify({"lab": "omne-bellum sound lab 1", "tune": CrackSynth.tune, "types": CrackSynth.types, "layers": CrackSynth.layers, "gunshot": gunshot.design,
 		"listening_to": {"gun": gun, "shot": shot}, "notes": _notes.text if _notes != null else ""}, "\t")
 
 ## Takes back an exported text. False when it is not one.
@@ -188,6 +190,8 @@ func import_text(text: String) -> bool:
 				for key in got["layers"][name_of]:
 					if CrackSynth.layers[name_of].has(key):
 						CrackSynth.layers[name_of][key] = got["layers"][name_of][key]
+	if got.get("gunshot") is Dictionary:
+		gunshot.take_in(got["gunshot"])
 	if _notes != null:
 		_notes.text = str(got.get("notes", ""))
 	_show_values()
@@ -197,6 +201,8 @@ func reset() -> void:
 	CrackSynth.tune = CrackSynth.DEFAULTS.duplicate()
 	CrackSynth.types = CrackSynth.TYPES.duplicate(true)
 	CrackSynth.layers = CrackSynth.plain_layers()
+	if gunshot != null:
+		gunshot.reset()
 	_show_values()
 
 ## Writes the settings next to the program, or in the user folder where that is not allowed. Returns the path.
@@ -288,8 +294,9 @@ func _build() -> void:
 
 	var top := HFlowContainer.new()
 	page.add_child(top)
-	_button(top, "DESIGN", show_range.bind(false))
-	_button(top, "RANGE", show_range.bind(true))
+	_button(top, "BULLET", show_tab.bind("bullet"))
+	_button(top, "GUNSHOT", show_tab.bind("gunshot"))
+	_button(top, "RANGE", show_tab.bind("range"))
 	_button(top, "Export settings", _export)
 	_button(top, "Load from clipboard", _load_clipboard)
 	_button(top, "Back to starting settings", func() -> void:
@@ -390,6 +397,9 @@ func _build() -> void:
 	_notes.custom_minimum_size.y = 48
 	_design.add_child(_notes)
 
+	gunshot = ShotPanel.new()
+	gunshot.visible = false
+	page.add_child(gunshot)
 	_build_range_bar(page)
 	choose("crack")
 
@@ -421,6 +431,7 @@ func _build_range_bar(page: Container) -> void:
 	_toggle(buttons, "Tree line", func(on: bool) -> void:
 		cover["trees"] = on
 		range_scene.set_cover(cover["walls"], cover["trees"]))
+	_toggle(buttons, "Shots use my gunshot design", func(on: bool) -> void: range_scene.designed = gunshot if on else null)
 	var away := _row(_range_bar, "", "Shooter this far (m)", 10.0, 200.0, 5.0, func(v: float) -> void:
 		range_scene.away = v
 		range_scene.place())
@@ -433,7 +444,8 @@ func _build_range_bar(page: Container) -> void:
 	hint.text = "W A S D to walk, hold the right mouse button to look. Your design settings are what you hear."
 	_range_bar.add_child(hint)
 
-func show_range(on: bool) -> void:
+func show_tab(tab: String) -> void:
+	var on := tab == "range"
 	range_scene.visible = on
 	if on:
 		range_scene.camera.make_current()
@@ -441,7 +453,8 @@ func show_range(on: bool) -> void:
 	else:
 		range_scene.rate = 0.0
 	_back.visible = not on
-	_design.visible = not on
+	_design.visible = tab == "bullet"
+	gunshot.visible = tab == "gunshot"
 	_range_bar.visible = on
 
 func choose(name_of: String) -> void:
@@ -513,6 +526,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.keycode == KEY_SPACE:
 		if range_scene.visible:
 			range_scene.fire()
+		elif gunshot.visible:
+			gunshot.play()
 		else:
 			play()
 	elif event.keycode == KEY_B and _design.visible:
