@@ -540,7 +540,7 @@ func _point(mind: Mind, dt: float) -> void:
 	var yaw := atan2(-to.x, -to.z)
 	var pitch := atan2(to.y, Vector2(to.x, to.z).length()) + lift
 	_turn(m, yaw + mind.error.x + wander.x, pitch + mind.error.y + wander.y - m.recoil.y * 0.5, dt, 1.0)
-	m.climb = Vector2.ZERO
+	m.pull_in(-m.ride) # he holds it down, as the player does with the mouse
 	if m.rounds_left() == 0:
 		m.reload()
 		return

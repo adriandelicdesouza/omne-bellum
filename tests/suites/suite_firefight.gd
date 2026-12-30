@@ -129,7 +129,7 @@ func _test_aim(t: SceneTree) -> void:
 	for m in [standing, lying]:
 		m.trigger = true
 		_run(m, g, 0.5)
-	t.check(standing.climb.y > lying.climb.y * 2.0, "Aim: and it climbs much less in a burst")
+	t.check(standing.ride.y > lying.ride.y * 2.0, "Aim: and it climbs much less in a burst")
 	standing.trigger = false
 	var before := standing.unsteadiness()
 	standing.suppression = 1.0
@@ -210,10 +210,36 @@ func _test_handling(t: SceneTree) -> void:
 	fresh.trigger = true
 	_run(fresh, g, 0.3)
 	fresh.trigger = false
-	t.check(fresh.tilt.length() > 0.002 and fresh.climb.y > deg_to_rad(1.0), "Handling: a burst lifts the weapon and throws its sights out of line")
+	t.check(fresh.tilt.length() > 0.002 and fresh.ride.y > deg_to_rad(0.7), "Handling: a burst lifts the weapon and throws its sights out of line (%.4f, %.2f°)" % [fresh.tilt.length(), rad_to_deg(fresh.ride.y)])
+	t.check(is_zero_approx(fresh.pitch) and is_zero_approx(fresh.yaw), "Handling: while his look stays where it was")
 	t.check(fresh.sight_line().angle_to(Basis.from_euler(Vector3(fresh.pitch + fresh.off_line().y, fresh.yaw - fresh.off_line().x, 0.0)) * Vector3.FORWARD) > 0.002, "Handling: the round goes where the barrel points, not where he looks")
 	_run(fresh, g, 2.0)
-	t.check(fresh.tilt.length() < 0.001 and fresh.recoil.length() < 0.001, "Handling: they come back in line by themselves")
+	t.check(fresh.tilt.length() < 0.001 and fresh.recoil.length() < 0.001 and fresh.ride.length() < 0.002, "Handling: they come back in line by themselves")
+	fresh.ride = Vector2(0.0, 0.03)
+	var rest := fresh.pull_in(Vector2(0.01, -0.05))
+	t.check(is_zero_approx(fresh.ride.y) and rest.is_equal_approx(Vector2(0.01, -0.02)), "Handling: pulling down brings the weapon down first and his look after it")
+	for held in [0.05, 0.5]:
+		var burst := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
+		burst.gun()["mode"] = (burst.arm()["modes"] as Array).find("burst")
+		_run(burst, g, 1.0)
+		var had := burst.rounds_left()
+		burst.trigger = true
+		_run(burst, g, held)
+		burst.trigger = false
+		_run(burst, g, 0.5)
+		t.check(had - burst.rounds_left() == (1 if held < 0.1 else 3), "Handling: letting go of the trigger breaks off a burst (%d rounds)" % (had - burst.rounds_left()))
+	fresh.trigger = true
+	fresh.gun()["mode"] = 0
+	var before := fresh.off_line() + fresh.tilt
+	var sharpest := 0.0
+	var speed := Vector2.ZERO
+	for i in range(30):
+		fresh.step(1.0 / 60.0, g)
+		var now := fresh.tilt
+		sharpest = maxf(sharpest, ((now - before) * 60.0 - speed).length()) if i > 0 else 0.0
+		speed = (now - before) * 60.0 if i > 0 else Vector2.ZERO
+		before = now
+	t.check(sharpest < 0.05, "Handling: the sights are never knocked out of line with a jerk (%.3f rad/s in one step)" % sharpest)
 	var hip := Rifleman.new(1, "west", "rifleman", Vector3.ZERO)
 	_run(hip, g, 1.0)
 	for i in range(6):

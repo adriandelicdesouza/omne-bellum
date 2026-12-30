@@ -17,6 +17,7 @@ var fight: Firefight
 var minds: FightMind
 var land: FightLandView
 var fx: FightFx
+var gore: FightGore ## Null when the player has switched blood off.
 var sound: FightSound
 var driver: FighterDriver
 var views: Dictionary = {}
@@ -122,6 +123,11 @@ func begin(setup: Dictionary) -> void:
 	add_child(fx)
 	fx.watch(fight)
 	fx.ground_shake.connect(func(k: float) -> void: driver.shake = maxf(driver.shake, k))
+	if UserSettings.values["blood"]:
+		gore = FightGore.new()
+		add_child(gore)
+		gore.watch(fight, fx)
+		gore.views = views
 	sound = FightSound.new()
 	add_child(sound)
 	sound.watch(fight)
@@ -176,12 +182,14 @@ func _draw_men(delta: float) -> void:
 			var v := FighterView.new()
 			add_child(v)
 			v.follow(m)
+			v.ground = fight.ground
 			views[m.id] = v
 			fx.views[m.id] = v
 		var view: FighterView = views[m.id]
 		view.update_pose(delta, true)
 		view.shadow_only(m == driver.man and not driver.third and m.fit())
 		if m == driver.man and not m.fit():
+			driver.falling = view.eyes()
 			view.visible = false
 
 # ------------------------------------------------------------------ how he feels
@@ -205,7 +213,7 @@ func _feel(delta: float, man: Rifleman) -> void:
 	_breath.size.x = 170.0 * man.stamina
 	_breath.color = Color(0.86, 0.87, 0.82).lerp(Color(0.86, 0.45, 0.22), 1.0 - smoothstep(0.1, 0.5, man.stamina))
 	_paint.set_shader_parameter("red", clampf(_flinch * 0.85 + minf(0.35, man.bleeding() * 14.0), 0.0, 1.0))
-	_paint.set_shader_parameter("dark", clampf(_gone * 1.4, 0.0, 0.94) if not man.fit() else 0.0)
+	_paint.set_shader_parameter("dark", clampf((_gone - 0.7) * 0.9, 0.0, 0.94) if not man.fit() else 0.0)
 
 func _on_hit(whom: Rifleman, part: String, by: int) -> void:
 	if whom == driver.man:

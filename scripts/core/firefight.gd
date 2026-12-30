@@ -240,6 +240,7 @@ func _wound(b: Dictionary, m: Rifleman, part: String) -> void:
 	var speed: float = (b["vel"] as Vector3).length()
 	var hard := clampf(SmallArms.energy(b["arm"], speed) / 1500.0, 0.12, 1.5)
 	b["through"][m.id] = true
+	m.shoved(b["pos"], (b["vel"] as Vector3).normalized() * clampf(hard, 0.3, 1.5) * 2.4, false) # assumption: more than a bullet's momentum gives, as in every film
 	m.hurt(part, hard, b["by"])
 	hit.emit(m, part, b["by"])
 	struck.emit(b["pos"], -(b["vel"] as Vector3).normalized(), "body")
@@ -314,6 +315,7 @@ func _go_off(g: Dictionary) -> void:
 				continue
 			var chance := clampf(1.0 - (d - float(spec["lethal"])) / (float(spec["reach"]) - float(spec["lethal"])), 0.0, 1.0)
 			if _rng.randf() < chance * chance * lerpf(0.35, 0.8, m.stance):
+				m.shoved(p, ((p - at).normalized() + Vector3.UP * 0.35) * lerpf(0.8, 5.0, chance * chance), true)
 				m.hurt(part, lerpf(0.35, 1.2, chance) * (1.6 if d < 1.5 else 1.0), g["by"])
 				hit.emit(m, part, g["by"])
 		if not m.fit():

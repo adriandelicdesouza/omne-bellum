@@ -39,6 +39,11 @@ const DEAD_BLOOD: float = 0.45 ## and at which he dies.
 const BLEED: Dictionary = {"head": 0.007, "torso": 0.011, "arm": 0.005, "leg": 0.008}
 const CARE_SEC: Dictionary = {"bandage": 4.0, "tourniquet": 3.0, "morphine": 2.0, "saline": 7.0}
 const LEAN_M: float = 0.42
+# assumption: by feel. A push is spread over this long, so that nothing in his hands ever starts with a jerk
+const KICK_ONSET: float = 0.022
+const TWIST_ONSET: float = 0.070
+const RIDE_PULL: float = 4.2 ## How firmly his arms bring a weapon that has ridden up back down,
+const RIDE_MOST: float = 0.10 ## and how far it can get, in radians.
 
 var id: int = 0
 var side: String = "west"
@@ -84,10 +89,14 @@ var shock: float = 0.0
 var dead: bool = false
 var out: bool = false ## Unconscious.
 var last_hit_by: int = -1
+var blow := Vector3.ZERO ## What last struck him: which way and how hard it pushes a limp body, in m/s,
+var blow_at := Vector3.ZERO ## where it met him,
+var blown: bool = false ## whether it was a blast,
+var last_part: String = "" ## and what part of him it was.
 
 # How the weapon sits against where he looks, in radians: x to the right, y up
 var recoil := Vector2.ZERO
-var climb := Vector2.ZERO ## What recoil has moved his view by since it was last read.
+var ride := Vector2.ZERO ## How far a burst has carried it off. His look stays where it is (docs/14).
 var lag := Vector2.ZERO
 var tilt := Vector2.ZERO ## How far the barrel is out of line with the sights. He can wait for it, not pull it down.
 var unsettled: float = 0.0 ## 0 with the weapon calm in his shoulder, 1 straight after a run.
@@ -100,7 +109,12 @@ var _cycle: float = 0.0
 var _burst: int = 0
 var _was_down: bool = false
 var _jolt := Vector2.ZERO ## Speed of `recoil`,
-var _twist := Vector2.ZERO ## and of `tilt`.
+var _twist := Vector2.ZERO ## of `tilt`,
+var _lift := Vector2.ZERO ## and of `ride`.
+var _jolt_due := Vector2.ZERO ## What of the last pushes has yet to reach his hands
+var _twist_due := Vector2.ZERO
+var _lift_due := Vector2.ZERO
+var _wander := Vector2.ZERO ## Which way the sights are being thrown; it drifts from shot to shot.
 var _winded: float = 0.0
 var _no_calm: float = 0.0
 var _old_yaw: float = 0.0
@@ -176,7 +190,7 @@ func sight_line() -> Vector3:
 
 ## Where the rear sight has got to. The front sight is off by `tilt` from there.
 func off_line() -> Vector2:
-	return lag + recoil + sway()
+	return lag + recoil + ride + sway()
 
 ## Slow figure of eight of a weapon held by a breathing man, in radians.
 func sway() -> Vector2:
@@ -296,6 +310,7 @@ func step(dt: float, ground: FightGround) -> void:
 	events.clear()
 	_clock += dt * (0.8 + 0.6 * (1.0 - stamina))
 	last_shot += dt
+	blow *= exp(-dt * 5.0)
 	_bleed(dt)
 	_no_calm -= dt
 	if _no_calm <= 0.0: # the deeper it goes, the longer it takes
@@ -479,11 +494,28 @@ func _handle(dt: float) -> void:
 	unsettled = minf(1.0, unsettled + turned.length() * 0.35)
 	# Recoil is a spring: the shot sets it moving, his shoulder brings it back without a jerk
 	var pull := 15.0 if rested or stance < 0.25 else 12.0
-	_jolt += (-recoil * pull * pull - _jolt * 2.0 * pull) * dt
+	var now := 1.0 - exp(-dt / KICK_ONSET)
+	_jolt += _jolt_due * now + (-recoil * pull * pull - _jolt * 2.0 * pull) * dt
+	_jolt_due *= 1.0 - now
 	recoil += _jolt * dt
 	var back := pull * 0.42
-	_twist += (-tilt * back * back - _twist * 2.0 * back) * dt
+	var slowly := 1.0 - exp(-dt / TWIST_ONSET)
+	_twist += _twist_due * slowly + (-tilt * back * back - _twist * 2.0 * back) * dt
+	_twist_due *= 1.0 - slowly
 	tilt = (tilt + _twist * dt).limit_length(0.05)
+	_lift += _lift_due * now + (-ride * RIDE_PULL * RIDE_PULL - _lift * 2.0 * RIDE_PULL) * dt
+	_lift_due *= 1.0 - now
+	ride = (ride + _lift * dt).limit_length(RIDE_MOST)
+
+## He works against a weapon that has ridden off: `by` is how far he moves it, x to the right, y up.
+## Returns what is left over for his look to turn by.
+func pull_in(by: Vector2) -> Vector2:
+	for axis in range(2):
+		if by[axis] * ride[axis] < 0.0:
+			var took := minf(absf(by[axis]), absf(ride[axis])) * signf(by[axis])
+			ride[axis] += took
+			by[axis] -= took
+	return by
 
 func _shoot(dt: float) -> void:
 	_cycle -= dt
@@ -492,9 +524,7 @@ func _shoot(dt: float) -> void:
 	var g := gun()
 	if pressed:
 		_burst = {"semi": 1, "burst": 3, "auto": 100000}[arm()["modes"][g["mode"]]]
-	if not trigger and _burst > 3:
-		_burst = 0
-	if not trigger and arm()["modes"][g["mode"]] == "semi":
+	if not trigger: # letting go breaks off a burst of three as well
 		_burst = 0
 	if _burst <= 0 or busy() or falling > 0.0 or hasty():
 		_cycle = maxf(_cycle, 0.0)
@@ -528,14 +558,15 @@ func _fire() -> void:
 	# Recoil: the muzzle rises and wanders. A rest or the ground takes most of it.
 	var firm: float = by_stance([0.55, 0.80, 1.0]) * (0.30 if rested else 1.0) * lerpf(1.45, 1.0, aim) * lerpf(1.35, 1.0, stamina) * (1.4 if _limb("arm") else 1.0) * (1.0 + 0.35 * unsettled)
 	var kick := Vector2(_rng.randfn(0.12, 0.9) * deg_to_rad(float(a["kick"][1])), deg_to_rad(float(a["kick"][0])) * _rng.randf_range(0.8, 1.2)) * firm
-	_push(kick * 0.8, Vector2(_rng.randfn(0.0, 1.0), _rng.randfn(0.25, 0.8)) * deg_to_rad(float(a["kick"][0]) * 0.40) * firm)
-	climb += kick * 0.75 # his view goes up with it, and he has to pull it down again
+	_wander = _wander * 0.6 + Vector2(_rng.randfn(0.0, 0.8), _rng.randfn(0.10, 0.65))
+	_push(kick * 0.8, _wander * deg_to_rad(float(a["kick"][0]) * 0.32) * firm)
+	_lift_due += kick * 0.75 * RIDE_PULL * 2.718 # the weapon goes up in his hands, and he has to pull it down again
 	unsettled = minf(1.0, unsettled + 0.10 * firm)
 
 ## Sets the weapon moving. `line` is about how far it gets with the sights in line, `off` how far out of line.
 func _push(line: Vector2, off: Vector2) -> void:
-	_jolt += line * 15.0 * 2.718
-	_twist += off * 6.3 * 2.718
+	_jolt_due += line * 15.0 * 2.718
+	_twist_due += off * 6.3 * 2.718
 
 ## A bullet or a burst close by. `hard` 1 pins him down by itself, `lasts` is how many seconds he stays down.
 func press(hard: float, lasts: float) -> void:
@@ -573,6 +604,7 @@ func hurt(part: String, hard: float, by: int) -> void:
 		return
 	if by >= 0:
 		last_hit_by = by
+	last_part = part
 	var luck := _rng.randf()
 	# assumption: a rifle bullet kills at once in 85 head hits of 100 and 28 chest hits of 100
 	if (part == "head" and luck < 0.85 * clampf(hard * 1.4, 0.0, 1.0)) or (part == "torso" and luck < 0.28 * hard) or hard > 2.5:
@@ -587,6 +619,12 @@ func hurt(part: String, hard: float, by: int) -> void:
 	if shock > 1.0:
 		out = true
 	stop_action()
+
+## Remembers the push of a bullet or a blast. It has no effect on the fight, only on how he falls.
+func shoved(where: Vector3, push: Vector3, by_blast: bool) -> void:
+	blow_at = where
+	blow = push
+	blown = by_blast
 
 func _die() -> void:
 	dead = true
