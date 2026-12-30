@@ -6,6 +6,8 @@ extends RefCounted
 
 signal shot(who: Rifleman, from: Vector3, dir: Vector3)
 signal struck(at: Vector3, normal: Vector3, material: String)
+signal skipped(at: Vector3, dir: Vector3, speed: float, material: String) ## A bullet glanced off, now going `dir`.
+signal pierced(at: Vector3, dir: Vector3, speed: float, material: String) ## It came out of the far side.
 signal hit(whom: Rifleman, part: String, by: int)
 signal fell(whom: Rifleman)
 signal burst(at: Vector3, kind: String)
@@ -305,6 +307,7 @@ func _through(b: Dictionary, meets: Dictionary, v: Vector3, time_left: float) ->
 		b["vel"] = (dir.bounce(meets["normal"]) + Vector3(_rng.randfn(0.0, 0.08), _rng.randf_range(0.0, 0.1), _rng.randfn(0.0, 0.08))).normalized() * speed * lerpf(0.8, 0.4, square / steepest)
 		_tumble(b)
 		b["pos"] = (meets["pos"] as Vector3) + (meets["normal"] as Vector3) * 0.03
+		skipped.emit(b["pos"], (b["vel"] as Vector3).normalized(), (b["vel"] as Vector3).length(), meets["mat"])
 		return time_left
 	var after := SmallArms.after(b["arm"], speed, meets["mat"], meets["thick"])
 	if after < 60.0:
@@ -317,6 +320,8 @@ func _through(b: Dictionary, meets: Dictionary, v: Vector3, time_left: float) ->
 	if meets["mat"] != "leaf":
 		_tumble(b)
 	struck.emit(b["pos"], dir, meets["mat"])
+	if meets["mat"] != "leaf":
+		pierced.emit(b["pos"], dir, after, meets["mat"])
 	return time_left
 
 func _roll(dt: float) -> void:
