@@ -5,7 +5,7 @@ extends RefCounted
 ## A shape is made once and kept; the colour of its side is set on the node that shows it.
 
 const TEAM := Color.WHITE
-const HOUSE_WALLS: Array = [["a39a85", PaintKit.STONE], ["8f8674", PaintKit.STONE], ["b3a78c", PaintKit.PLAIN], ["8d6150", PaintKit.BRICK], ["a8a294", PaintKit.PLAIN]]
+const HOUSE_WALLS: Array = [["a39a85", PaintKit.STONE], ["8f8674", PaintKit.STONE], ["b3a78c", PaintKit.PLASTER], ["8d6150", PaintKit.BRICK], ["a8a294", PaintKit.PLASTER]]
 const HOUSE_ROOFS: Array[String] = ["7b4a38", "57585b", "6b4334", "64605a"]
 const LINE_STEP: Dictionary = {"trench": 3.2, "sandbag_wall": 3.0, "barbed_wire": 4.2, "tank_traps": 2.7}
 
@@ -74,15 +74,7 @@ static func house(k: PaintKit, w: float, d: float, h: float, rng: RandomNumberGe
 	var m: int = wall[1]
 	var rc := Color(HOUSE_ROOFS[rng.randi_range(0, 3)])
 	if broken:
-		for s in [-1.0, 1.0]:
-			for i in range(3):
-				k.box((i - 1) * w / 3.0, 0.0, s * (d / 2.0 - 0.15), w / 3.0, h * rng.randf_range(0.25, 1.05), 0.35, c, m)
-			k.box(s * (w / 2.0 - 0.15), 0.0, 0.0, 0.35, h * rng.randf_range(0.3, 1.2), d - 0.5, c, m)
-		k.box(0.0, 0.02, 0.0, w - 0.5, 0.12, d - 0.5, Color("3a3329"), PaintKit.EARTH)
-		for i in range(7):
-			k.lump(rng.randf_range(-w, w) * 0.6, 0.0, rng.randf_range(-d, d) * 0.7, rng.randf_range(0.3, 1.0), rng.randf_range(0.2, 0.7), rng.randf_range(0.3, 0.9), Color("7d7466" if i % 3 else "5b3a2d"), PaintKit.STONE, i, 5)
-		for i in range(4):
-			k.box(rng.randf_range(-w, w) * 0.35, 0.3, rng.randf_range(-d, d) * 0.3, 0.16, rng.randf_range(1.5, 3.0), 0.16, Color("2b231b"), PaintKit.PLANKS, {"rz": rng.randf_range(-1.1, 1.1), "rx": rng.randf_range(-0.7, 0.7)})
+		TownModels.opened(k, w, d, h, rng, c, m)
 		return
 	k.box(0.0, -1.2, 0.0, w, h + 1.2, d, c, m)
 	var rise: float = d * rng.randf_range(0.42, 0.55)
@@ -481,6 +473,26 @@ static func _wire(k: PaintKit, x: float, z: float, w: float) -> void:
 				k.box(x + part[1] * 0.3, part[0], b + w / 6.0, 0.05, 0.05, w / 3.0, Color("4d4a45"), PaintKit.RUST, {"rx": part[1] * 0.5})
 
 
+## A piece of trench: cut into the ground, its sides held up, the earth from it thrown up on both sides.
+static func _trench(k: PaintKit, o: float, g: float, tier: int, broken: bool, salt: int) -> void:
+	var half: float = 0.8
+	var side: Color = [Color("6b5535"), Color("8f8876"), Color("8a8676")][clampi(tier, 1, 3) - 1]
+	var floor_y: float = -1.0 if broken else -1.6
+	var z: float = g / 2.0 + 0.12
+	var l: float = o - half
+	var r: float = o + half
+	k.sunk(Vector3(l, floor_y, z), Vector3(r, floor_y, z), Vector3(r, floor_y, -z), Vector3(l, floor_y, -z), Color("4a3b28"), o, half)
+	k.sunk(Vector3(l, floor_y, z), Vector3(l, floor_y, -z), Vector3(l, 0.3, -z), Vector3(l, 0.3, z), side, o, half)
+	k.sunk(Vector3(r, floor_y, -z), Vector3(r, floor_y, z), Vector3(r, 0.3, z), Vector3(r, 0.3, -z), side, o, half)
+	for q in [-0.35, 0.35]: # posts against the sides
+		k.box(r, -0.1, q * g, 0.1, 0.55, 0.12, Color("5b472d"), PaintKit.PLANKS)
+		k.box(l, -0.1, q * g, 0.1, 0.5, 0.12, Color("5b472d"), PaintKit.PLANKS)
+	k.lump(o + 1.75, -0.35, 0.0, 0.95, 0.45 if broken else 0.7, g * 0.8, Color("5d4c35"), PaintKit.EARTH, salt, 9)
+	k.lump(o - 1.75, -0.35, 0.0, 0.9, 0.58, g * 0.8, Color("54452f"), PaintKit.EARTH, salt + 3, 9)
+	if not broken:
+		bags(k, o + 1.15, 0.0, g, PI / 2.0, 2, 0.3)
+
+
 static func _line(k: PaintKit, id: String, tier: int, done: float, length: float, bad: float) -> void:
 	var n: int = maxi(1, roundi(length / float(LINE_STEP[id])))
 	var g: float = length / n
@@ -495,14 +507,9 @@ static func _line(k: PaintKit, id: String, tier: int, done: float, length: float
 		match id:
 			"trench":
 				var o: float = 0.35 if i % 4 < 2 else -0.35
-				k.box(o - 0.1, 0.02, 0.0, 1.7, 0.1, g + 0.3, Color("1d170f"), PaintKit.EARTH)
-				k.lump(o + 1.75, -0.35, 0.0, 1.15, 0.55 if broken else 0.95, g * 0.66, Color("4a3d2a"), PaintKit.EARTH, i, 7)
-				k.lump(o - 1.85, -0.35, 0.0, 0.85, 0.65, g * 0.62, Color("42372a"), PaintKit.EARTH, i + 3, 7)
-				if not broken:
-					bags(k, o + 1.3, 0.0, g, PI / 2.0, 2, 0.46)
-				var side: Array = [[Color("6b5535"), PaintKit.PLANKS], [Color("8f8876"), PaintKit.STONE], [Color("8a8676"), PaintKit.CONCRETE]][clampi(tier, 1, 3) - 1]
-				k.box(o + 0.72, 0.0, 0.0, 0.1 * tier, 0.55 + 0.1 * tier, g, side[0], side[1])
-				k.box(o - 0.9, 0.0, 0.0, 0.1 * tier, 0.5, g, side[0], side[1])
+				_trench(k, o, g, tier, broken, i)
+				if i == 0 or i == n - 1:
+					k.lump(o, -0.4, (-1.0 if i == 0 else 1.0) * (g * 0.5 + 0.5), 1.5, 0.8, 0.9, Color("5d4c35"), PaintKit.EARTH, i, 7)
 			"sandbag_wall": bags(k, 0.0, 0.0, g + 0.25, PI / 2.0, 1 if broken else 3)
 			"barbed_wire":
 				_wire(k, -0.8, 0.0, g)

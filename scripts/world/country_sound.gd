@@ -8,6 +8,7 @@ const REACH_M: float = 80.0 ## Map metres at which a sound has lost half. assump
 const SHOTS_FROM_M: float = 110.0 ## Closer than this the flashes on the ground are heard one by one.
 const BATTLE_GAP_SEC := Vector2(5.0, 13.0) ## The silence between two bursts of far fighting.
 const GUN_GAP_SEC := Vector2(7.0, 20.0)
+const EAR_LENS: float = 0.3839 ## tan(21°): the lens the distances above were set by ear with.
 const SHELL_FLIES_SEC: float = 3.5
 
 var view: ContinentView
@@ -81,7 +82,12 @@ func _on_flashed(at: Vector3) -> void:
 
 func _ear() -> Vector3:
 	var cam := get_viewport().get_camera_3d()
-	return cam.global_position if cam != null else Vector3.ZERO
+	if cam == null:
+		return Vector3.ZERO
+	# The map is seen through a long lens from far off. Listen from where an ordinary lens would stand.
+	var ahead := -cam.global_basis.z
+	var far := cam.global_position.y / maxf(-ahead.y, 0.2)
+	return cam.global_position + ahead * maxf(far, 0.0) * (1.0 - minf(tan(deg_to_rad(cam.fov) * 0.5) / EAR_LENS, 1.0))
 
 func _say(kind: String, at: Vector3, loud: float) -> void:
 	var far := _ear().distance_to(at)

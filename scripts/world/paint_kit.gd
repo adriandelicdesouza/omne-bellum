@@ -17,6 +17,9 @@ const GLASS: int = 9
 const TEAM: int = 10 ## Painted in the colour of its side.
 const FLAG: int = 11
 const EARTH: int = 12
+const SUNK: int = 13 ## Below the ground, seen through its mouth. UV is the middle of the mouth along x, and half its width.
+const PLASTER: int = 14
+const ROOF: int = 15 ## Flat roofs: tar and grit.
 
 static var _mats: Array[ShaderMaterial] = []
 
@@ -130,6 +133,7 @@ func arch(x: float, y: float, z: float, w: float, r: float, color: Color, kind: 
 
 ## A rough lump: rock, earth, rubble.
 func lump(x: float, y: float, z: float, a: float, b: float, c: float, color: Color, kind: int = PLAIN, salt: float = 1.0, n: int = 6) -> void:
+	var first: int = _v.size()
 	var p: Callable = func(i: int, j: int) -> Vector3:
 		var t: float = TAU * i / n
 		var f: float = PI / 2.0 * j / 3.0
@@ -139,6 +143,18 @@ func lump(x: float, y: float, z: float, a: float, b: float, c: float, color: Col
 		for j in range(2):
 			quad(p.call(i, j), p.call(i + 1, j), p.call(i + 1, j + 1), p.call(i, j + 1), color, kind)
 		tri(p.call(i, 2), p.call(i + 1, 2), p.call(0, 3), color, kind, Vector2(i, 0.0), Vector2(i + 1, 0.0), Vector2(i, 1.0))
+	if kind == EARTH: # heaped earth is round, broken stone is not
+		var back: Transform3D = _at.affine_inverse()
+		for i in range(first, _v.size()):
+			var o: Vector3 = back * _v[i] - Vector3(x, y, z)
+			_n[i] = (_n[i] * 0.35 + (_at.basis * Vector3(o.x / (a * a), o.y / (b * b), o.z / (c * c)).normalized()).normalized()).normalized()
+
+
+## One face of something dug into the ground. Its mouth lies at y = 0, `half` wide on both sides of `middle`.
+func sunk(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, middle: float, half: float) -> void:
+	var u := Vector2(middle, half)
+	tri(a, b, c, color, SUNK, u, u, u)
+	tri(a, c, d, color, SUNK, u, u, u)
 
 
 func mesh() -> ArrayMesh:
@@ -164,8 +180,15 @@ static func paint(moves: bool = false) -> ShaderMaterial:
 			var mat := ShaderMaterial.new()
 			mat.shader = shader
 			mat.set_shader_parameter("still", still)
+			Surfaces.dress(mat)
 			_mats.append(mat)
 	return _mats[1 if moves else 0]
+
+
+## Tells the paint about a new country's snow and sand.
+static func redress() -> void:
+	for mat in _mats:
+		Surfaces.dress(mat)
 
 
 ## A node that shows a mesh in this paint, in the colour of a side.
@@ -184,7 +207,11 @@ uniform float still = 1.0;
 instance uniform vec3 team = vec3(1.0);
 varying flat float kind;
 varying vec3 at;
+varying vec3 place;
+varying vec3 here;
+varying float deep;
 varying flat vec3 side;
+""" + Surfaces.SHADER + """
 float h1(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float n1(vec2 p) {
 	vec2 i = floor(p), f = fract(p);
@@ -196,6 +223,15 @@ void vertex() {
 	side = INSTANCE_CUSTOM.a > 0.5 ? INSTANCE_CUSTOM.rgb : team;
 	if (kind == 11.0) VERTEX.z += sin(TIME * 4.0 + UV.x * 1.6) * 0.1 * UV.x;
 	at = VERTEX + MODEL_MATRIX[3].xyz * 4.0 * still;
+	deep = VERTEX.y;
+	if (kind == 13.0) {
+		// Drawn where the eye sees it through the mouth, just above the land that would hide it.
+		vec3 eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+		VERTEX = mix(VERTEX, eye, clamp((0.3 - VERTEX.y) / max(eye.y - VERTEX.y, 0.01), 0.0, 1.0));
+		if (IN_SHADOW_PASS) VERTEX = vec3(0.0);
+	}
+	here = VERTEX;
+	place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 void fragment() {
 	float k = floor(kind + 0.5);
@@ -204,53 +240,58 @@ void fragment() {
 	if (k == 10.0 || k == 11.0) c *= side;
 	c = pow(c, vec3(2.2));
 	float rough = 0.92;
-	float px = max(fwidth(q.x), fwidth(q.y));
-	float fine = 1.0 - smoothstep(0.12, 0.5, px);
+	float up = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y;
 	float big = n1(at.xz * 0.5 + at.y * 0.7), mid = n1(q * 3.0 + at.xz * 0.3);
-	c *= 0.8 + 0.42 * mix(big, mid, 0.5 * fine);
-	if (k == 1.0 || k == 2.0) {
-		vec2 s = k == 1.0 ? vec2(0.8, 0.42) : vec2(0.5, 0.2);
-		vec2 g = q / s;
-		float r = floor(g.y);
-		g.x += 0.5 * mod(r, 2.0) + h1(vec2(r, 3.0)) * 0.3;
-		vec2 f = fract(g);
-		vec2 e = min(f, 1.0 - f) * s;
-		float j = smoothstep(0.015, 0.05, min(e.x, e.y));
-		c *= mix(1.0, mix(0.62, 0.82 + 0.38 * h1(floor(g)), j), fine);
-	} else if (k == 3.0) {
-		vec2 g = q / vec2(0.42, 0.5);
-		float r = floor(g.y);
-		g.x += 0.5 * mod(r, 2.0);
-		vec2 f = fract(g);
-		c *= mix(1.0, (0.72 + 0.5 * h1(floor(g))) * mix(0.55, 1.08, smoothstep(0.0, 0.4, f.y)) * mix(0.8, 1.0, smoothstep(0.0, 0.12, min(f.x, 1.0 - f.x))), fine);
-		c = mix(c, vec3(0.13, 0.15, 0.07), 0.5 * smoothstep(0.55, 0.85, big));
-		rough = 0.8;
-	} else if (k == 4.0) {
-		float g = q.y / 0.3;
-		c *= mix(1.0, (0.75 + 0.45 * h1(vec2(floor(g), 1.0))) * mix(0.5, 1.0, smoothstep(0.0, 0.1, fract(g))) * (0.85 + 0.3 * n1(q * vec2(2.0, 22.0))), fine);
-	} else if (k == 5.0) {
-		c *= mix(1.0, 0.92 + 0.2 * sin(q.x * 14.0), fine);
-		c = mix(c, vec3(0.22, 0.11, 0.06), 0.65 * smoothstep(0.5, 0.8, mid * 0.6 + big * 0.5));
-		rough = 0.6;
-	} else if (k == 6.0) {
-		c *= 1.0 - 0.3 * smoothstep(0.45, 0.9, n1(vec2(q.x * 2.2, q.y * 0.3)));
-		vec2 f = abs(fract(q / vec2(2.4, 1.2)) - 0.5);
-		c *= mix(1.0, 0.86 + 0.14 * smoothstep(0.0, 0.03, 0.5 - max(f.x, f.y)), fine);
-	} else if (k == 7.0) {
-		c *= 0.85 + 0.3 * n1(q * 9.0);
-	} else if (k == 8.0) {
-		c = mix(c, vec3(0.2, 0.09, 0.045), 0.8 * smoothstep(0.35, 0.7, mid));
-		rough = 0.7;
-	} else if (k == 9.0) {
-		vec2 f = fract(q / vec2(0.5, 0.55));
-		c *= mix(1.8, 1.0, smoothstep(0.02, 0.09, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y))));
-		rough = 0.18;
-	} else if (k == 12.0) {
-		c *= 0.7 + 0.6 * n1(at.xz * 3.0);
+	vec2 b = vec2(0.0);
+	int n = -1;
+	vec2 s = q;
+	if (k == 1.0) { n = 11; s = q / 2.6; }
+	else if (k == 2.0) { n = 10; s = q / 1.7; }
+	else if (k == 3.0) { n = 12; s = q / 2.4; rough = 0.8; }
+	else if (k == 4.0) { n = 14; s = q / 1.5; }
+	else if (k == 5.0) { n = 13; s = q / 2.2; rough = 0.6; }
+	else if (k == 6.0) { n = 15; s = q / 3.4; }
+	else if (k == 14.0) { n = big > 0.5 ? 9 : 17; s = q / 4.2; }
+	else if (k == 15.0) { n = 16; s = q / 3.0; }
+	else if (k == 12.0) { n = 3; s = at.xz / 5.0; }
+	if (n >= 0) {
+		vec3 t = pic(s, n);
+		c *= mix(vec3(1.0), t, k == 14.0 ? 0.6 : 0.85);
+		if (k != 12.0) b = bump(s, n);
 	}
-	if (k > 0.5 && k < 6.5 && k != 3.0) c *= 0.72 + 0.28 * smoothstep(0.0, 1.3, q.y + 0.3 * mid);
+	c *= 0.82 + 0.36 * mix(big, mid, 0.4);
+	if (k == 3.0) c = mix(c, vec3(0.13, 0.15, 0.07), 0.4 * smoothstep(0.6, 0.85, big));
+	else if (k == 5.0) c = mix(c, vec3(0.2, 0.1, 0.055), 0.7 * smoothstep(0.5, 0.75, mid * 0.6 + big * 0.5));
+	else if (k == 7.0) c *= 0.85 + 0.3 * n1(q * 9.0);
+	else if (k == 8.0) { c = mix(c, vec3(0.2, 0.09, 0.045), 0.8 * smoothstep(0.35, 0.7, mid)); rough = 0.7; }
+	else if (k == 9.0) {
+		vec2 f = fract(q / vec2(0.5, 0.55));
+		c *= mix(2.2, 1.0, smoothstep(0.02, 0.09, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y))));
+		rough = 0.18;
+	}
+	if (k == 13.0) {
+		if (abs(here.x - UV.x) > UV.y) discard;
+		c *= mix(vec3(1.0), pic(at.xz / 4.0 + at.y * 0.3, 3), 0.7) * (0.8 + 0.4 * n1(vec2(at.y * 7.0, at.z * 0.4)));
+		c *= mix(0.22, 1.0, smoothstep(-1.7, 0.1, deep));
+	} else if (k > 0.5 && k < 15.0 && k != 3.0 && k != 9.0 && k < 9.5 || k == 14.0) c *= 0.66 + 0.34 * smoothstep(0.0, 1.3, q.y + 0.3 * mid);
+	vec2 sky = weather_at(place.xz) * still;
+	if (sky.x > 0.01 && k != 11.0 && k != 13.0) {
+		float lies = smoothstep(0.45, 0.7, up) * smoothstep(0.3, 0.62, sky.x) * smoothstep(0.25, 0.42, n1(at.xz * 0.45) * 0.6 + n1(at.xz * 2.1) * 0.4);
+		if (k == 12.0) lies *= 0.45; // dug since it last snowed
+		c = mix(c, vec3(0.72, 0.76, 0.84), lies * 0.95);
+		b *= 1.0 - lies;
+	}
+	c = mix(c, c * vec3(1.25, 1.06, 0.82) + vec3(0.03, 0.02, 0.008), sky.y * 0.6 * step(k, 15.5) * step(0.5, k));
+	if (k == 12.0) c = mix(c, vec3(0.37, 0.255, 0.15) * (0.55 + 0.6 * big), sky.y * 0.8);
+	if (n >= 0 && dot(b, b) > 0.0001) {
+		vec3 px = dFdx(VERTEX), py = dFdy(VERTEX);
+		vec2 ux = dFdx(UV), uy = dFdy(UV);
+		float d = sign(ux.x * uy.y - uy.x * ux.y);
+		vec3 along = (px * uy.y - py * ux.y) * d, rising = (py * ux.x - px * uy.x) * d;
+		NORMAL = normalize(NORMAL + along / max(length(along), 1e-9) * b.x * 0.9 - rising / max(length(rising), 1e-9) * b.y * 0.9);
+	}
 	ALBEDO = c;
 	ROUGHNESS = rough;
-	SPECULAR = k == 9.0 ? 0.5 : 0.25;
+	SPECULAR = k == 9.0 ? 0.5 : 0.2;
 }
 """
