@@ -64,6 +64,30 @@ func hedges(i: int, from: float, to: float, step: float) -> PackedVector2Array:
 	return out
 
 
+## [colour, height] of what grows at a point, the same field the shader paints there. Height 0 is bare soil.
+func crop_at(p: Vector2) -> Array:
+	var b: Vector2 = bend(p)
+	var i: int = floori(b.x / STRIP)
+	if b.x < _side(i):
+		i -= 1
+	elif b.x >= _side(i + 1):
+		i += 1
+	var y: float = b.y + (_dice(i, 3).r - 0.5) * 0.5 * (b.x - STRIP * (float(i) + 0.5)) + _dice(i, 5).a * LONG
+	var j: int = floori(y / LONG)
+	if y < _cross(i, j):
+		j -= 1
+	elif y >= _cross(i, j + 1):
+		j += 1
+	var who: Color = _dice(i * 7 + 3, j)
+	if who.r < 0.42:
+		return [Color("5d6142") if who.g < 0.5 else Color("585f40"), 0.13]
+	if who.r < 0.62:
+		return [Color.BLACK, 0.0]
+	if who.r < 0.80:
+		return [Color("90835a"), 0.1]
+	return [Color("515c38") if who.g < 0.66 else Color("4b5535"), 0.24]
+
+
 ## vec4 of the field's own dice, and in `gap` how far the nearest hedge line is.
 const SHADER: String = """
 uniform sampler2D cells : filter_nearest, repeat_enable;

@@ -203,6 +203,7 @@ func _place_camera() -> void:
 	var at: Vector3 = _focus + back
 	at.y = maxf(at.y, view.ground(at.x, at.z) + 1.5)
 	camera.look_at_from_position(at, _focus)
+	view.look_at_place(_focus, _zoom)
 
 
 ## The window stays beside what it belongs to, and on the screen.

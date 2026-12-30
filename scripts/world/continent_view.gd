@@ -9,7 +9,7 @@ const SCALE: float = 0.24 ## Metres in a base to model units. Bases are drawn la
 const VEHICLE_SCALE: float = 0.34
 const MAN_SCALE: float = 0.38
 const SIDE_COLORS: Array[Color] = [Color(0.30, 0.48, 0.72), Color(0.72, 0.32, 0.22)] ## the player, the enemy
-const PAPER: int = 3072 ## Dots across the picture of where the ground is mud or in shade.
+const PAPER: Array[int] = [3072, 6144] ## Dots across the picture of where the ground is mud or in shade: usual, and on high.
 const SCARS: int = 512
 ## terrain -> [height, roughness of the ground, fields, wood, rock, marsh]
 const GROUND: Dictionary = {
@@ -44,6 +44,8 @@ var _houses: Dictionary = {} # coord -> [node, places, how much of it is shot do
 var _pits: Dictionary = {} # coord -> places of its resource fields
 var _shade: Array[Vector3] = [] # x, z and size of what darkens the ground around it
 var _churned: Array[Vector3] = [] # the same for bare earth
+var worn: Image ## That picture once it is made. Red is bare earth, green is shade.
+var _grass: CountryGrass
 var _scar: Image
 var _scar_tex: ImageTexture
 var _scar_new: bool = false
@@ -79,6 +81,9 @@ func build(p_war: CountryWar, p_viewer: String) -> void:
 	_build_plants()
 	_build_poles()
 	_paint_ground()
+	_grass = CountryGrass.new()
+	_grass.view = self
+	add_child(_grass)
 	for _i in range(3):
 		var men := MultiMeshInstance3D.new()
 		add_child(men)
@@ -412,7 +417,7 @@ func _build_villages() -> void:
 			continue
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash(coord) + war.world.world_seed
-		var many: int = 30 if reg["is_capital"] else (22 if reg["is_victory_town"] else 11)
+		var many: int = 46 if reg["is_capital"] else (34 if reg["is_victory_town"] else 17)
 		var c: Vector3 = centre_of(coord)
 		var placed: Array[Array] = [] # [place, turn, chance]
 		var fits: Callable = func(p: Vector3, gap: float) -> bool:
@@ -435,7 +440,7 @@ func _build_villages() -> void:
 				var out: Vector3 = (line[j + 1] - line[j - 1]) * (1.0 if coord < n else -1.0)
 				walked += line[j].distance_to(line[j - 1])
 				var far: float = Vector2(line[j].x - c.x, line[j].z - c.z).length()
-				if far < 19.5 or far > 20.0 + many * 0.55 or walked < 2.1:
+				if far < 19.5 or far > minf(34.0, 21.0 + many * 0.55) or walked < 2.1:
 					continue
 				walked = 0.0
 				for side in [-1.0, 1.0]:
@@ -450,7 +455,7 @@ func _build_villages() -> void:
 			if placed.size() >= many:
 				break
 			var a: float = rng.randf() * TAU
-			var far: float = rng.randf_range(20.5, 23.0 + many * 0.42)
+			var far: float = rng.randf_range(20.5, minf(35.0, 24.0 + many * 0.42))
 			var p := Vector3(c.x + sin(a) * far, 0.0, c.z + cos(a) * far)
 			p.y = ground(p.x, p.z)
 			if fits.call(p, 3.0) and not _near_road(p, coord, 1.9):
@@ -547,14 +552,15 @@ func _paint_ground() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var edge: float = -_origin.x
-	var k: float = PAPER / (2.0 * edge)
+	var paper: int = PAPER[1 if PictureDetail.look()["grass"] >= 1.0 else 0]
+	var k: float = paper / (2.0 * edge)
 	var port := SubViewport.new()
-	port.size = Vector2i(PAPER, PAPER)
+	port.size = Vector2i(paper, paper)
 	port.disable_3d = true
 	port.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var black := ColorRect.new()
 	black.color = Color.BLACK
-	black.size = Vector2(PAPER, PAPER)
+	black.size = Vector2(paper, paper)
 	port.add_child(black)
 	var blob := GradientTexture2D.new()
 	blob.fill = GradientTexture2D.FILL_RADIAL
@@ -589,8 +595,20 @@ func _paint_ground() -> void:
 	if img == null or img.is_empty():
 		return
 	img.convert(Image.FORMAT_RG8)
+	worn = img.duplicate()
 	img.generate_mipmaps()
 	_land_mat.set_shader_parameter("worn", ImageTexture.create_from_image(img))
+
+
+## How bare the ground is worn at a point, 0 to 1.
+func worn_at(p: Vector2) -> float:
+	var at: Vector2 = (p - _origin) / (-2.0 * _origin.x) * worn.get_width()
+	return worn.get_pixel(clampi(int(at.x), 0, worn.get_width() - 1), clampi(int(at.y), 0, worn.get_height() - 1)).r
+
+
+## Where the player looks, and from how far.
+func look_at_place(focus: Vector3, zoom: float) -> void:
+	_grass.follow(focus, zoom)
 
 
 ## Shells turn the ground over.
@@ -636,6 +654,7 @@ func _build_plants() -> void:
 ## Leaves out what costs most on weak graphics: the shadows of the hills, half of the leaves, and on low some of the trees.
 func set_detail(look: Dictionary) -> void:
 	var full: bool = look["ssao"]
+	_grass.on = look["grass"] >= 1.0
 	for mi in _land:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if full else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for node in _plants:
@@ -751,6 +770,8 @@ func _sync_buildings() -> void:
 				continue
 			if _base_nodes.has(s["id"]):
 				_base_nodes[s["id"]][1].queue_free()
+			else:
+				_grass.trample(structure_pos(s))
 			_base_nodes[s["id"]] = [sig, _stand(s, float(s["build_progress"]))]
 	for id in _base_nodes.keys():
 		if not seen.has(id):
@@ -853,7 +874,7 @@ func _sync_men() -> void:
 		if _known_nodes.has(coord):
 			side = 1
 			men = int(war.world.get_intel_for(viewer, coord)["force_estimate"])
-		var figures: int = mini(48, ceili(float(men) / 2.0)) # one figure for two men
+		var figures: int = mini(96, men)
 		if figures <= 0:
 			continue
 		var toward: float = _facing(coord, side)
