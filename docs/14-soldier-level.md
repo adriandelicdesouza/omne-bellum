@@ -56,6 +56,19 @@ python tools/weapons/build.py /tmp/w
 godot --headless --path . --script res://tools/weapons/pack.gd -- /tmp/w
 ```
 
+## Sound
+
+`fight_sound.gd` plays recordings of real rifles and pistols (the machine guns use the rifles' recordings, a little lower). `report` in `arms.json` names
+the recording of a weapon and `sound` its playback speed. A shot is a bang and an echo, apart, so that a burst has many bangs and one
+echo. Your own shot, one near you and one across the fields are different recordings; between 70 and 220 m the last two are mixed. The
+magazine goes out, in, and the bolt closes at the moments the hands show it. Steps follow the ground, hits follow the
+material, and indoors there is a short room echo. Over the map, `country_sound.gd` sounds only where there is fighting. To rebuild the files:
+
+```bash
+python tools/sounds/build.py SOURCES /tmp/w
+godot --headless --path . --script res://tools/sounds/pack.gd -- /tmp/w
+```
+
 ## Not there yet
 
-Vehicles, mounted guns, launchers, mortars, and the sector commander's level in between.
+Voices and cries, vehicles, mounted guns, launchers, mortars, and the sector commander's level in between.
