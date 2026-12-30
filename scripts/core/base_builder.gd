@@ -20,6 +20,7 @@ const MAX_LINEAR_LENGTH_M: float = 48.0
 const SNAP_LINK_RANGE_M: float = 7.5
 const SNAP_CONTACT_EPS_M: float = 0.05
 const TRENCH_JOINT_EPS_M: float = 0.75
+const TRENCH_CROSS_SIN: float = 0.42 ## assumption: 25 degrees. Flatter than that two trenches lie on top of each other.
 const POWER_CONDUIT_RANGE_M: float = 25.0
 
 # assumption: Foxhole-style structural integrity floor, wet concrete vulnerability, decay and repair ratios
@@ -170,6 +171,9 @@ func validate_placement(
 			float(other["yaw_rad"]),
 			other["end_pos"] as Vector3
 		)
+		if def_id == "trench" and String(other["def_id"]) == "trench" and String(other["faction"]) == faction:
+			if absf((cand_obb["uz"] as Vector2).cross(other_obb["uz"] as Vector2)) >= TRENCH_CROSS_SIN:
+				continue # trenches may bend, branch and cross
 		var eps: float = SNAP_CONTACT_EPS_M
 		if (
 			cand_bunker

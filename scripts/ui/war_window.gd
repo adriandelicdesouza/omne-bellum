@@ -20,9 +20,9 @@ const TILE: float = 52.0
 const REASONS: Dictionary = {
 	"town_hall": "The heart of the town", "fob": "Holds this ground", "refinery": "Turns what is gathered into materials",
 	"factory": "Makes rifles, ammunition and kit", "vehicle_garage": "Builds trucks, tanks and guns", "resource_mine": "Gathers from a field three times as fast",
-	"barracks": "Trains twenty men at a time instead of ten", "field_hospital": "With bandages, saves two in five wounded", "watchtower": "Sees one hexagon further", "storage_depot": "Lets this base keep far more, and trucks here haul half as much again", "trench": "Men in it are hard to hit. Draw it from point to point", "sandbag_wall": "Quick cover. Draw it from point to point",
+	"barracks": "Trains twenty men at a time instead of ten", "field_hospital": "With bandages, saves two in five wounded", "watchtower": "Sees one hexagon further", "storage_depot": "Lets this base keep far more, and trucks here haul half as much again", "trench": "Hides men from fire that comes across it, not along it. Lead it to the base, and give it bends against shells", "sandbag_wall": "Quick cover. Draw it from point to point",
 	"barbed_wire": "Slows men down under fire. Draw it from point to point", "tank_traps": "Stops tanks. Draw it from point to point",
-	"minefield": "Hurts whatever crosses it", "rifle_pillbox": "A small post for a rifle", "mg_pillbox": "A small post for a machine gun",
+	"minefield": "Hurts whatever crosses it", "rifle_pillbox": "A small post for a rifle. A trench to the base gives it two men of its own", "mg_pillbox": "A small post for a machine gun",
 	"at_pillbox": "A small post against tanks", "rifle_garrison": "A bunker for riflemen", "mg_garrison": "A bunker for a machine gun",
 	"at_garrison": "A bunker for an anti-tank gun", "howitzer_garrison": "Shells whoever attacks, within 120 degrees of where it faces. R turns it", "observation_bunker": "A bunker to watch from",
 	"bunker_square": "Joins bunkers together", "bunker_corner": "Turns a bunker line",
@@ -128,6 +128,7 @@ func _rebuild() -> void:
 				_:
 					if CountryWar.DEFENCE_WORTH.has(s["def_id"]):
 						_strength(s)
+						_line(_reached.bind(s))
 	_said = _text("", 13, BAD)
 	_said.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_said.visible = false
@@ -217,8 +218,36 @@ func _base() -> void:
 	_box.add_child(tabs)
 	match page:
 		"Build": _catalogue(CountryWar.BUILDABLE)
-		"Defences": _catalogue(CountryWar.DEFENCE_WORTH.keys())
+		"Defences":
+			_line(_trenches)
+			_catalogue(CountryWar.DEFENCE_WORTH.keys())
 		_: _keeps()
+
+
+## What the trenches of this base do for it.
+func _trenches() -> String:
+	var here: Array[Dictionary] = war.buildings(coord)
+	var lines: Array = here.filter(CountryTrenches.is_trench)
+	if lines.is_empty():
+		return "No trenches yet. Digging takes no materials, only time."
+	var net: Dictionary = CountryTrenches.joined(here)
+	var cut: int = lines.filter(func(s: Dictionary) -> bool: return not CountryTrenches.is_open(s)).size()
+	var words: String = "Trenches with room for %d men. %s joined to the base" % [CountryTrenches.room(here), "All" if lines.all(func(s: Dictionary) -> bool: return net.has(s["id"])) else "%d of %d pieces" % [lines.filter(func(s: Dictionary) -> bool: return net.has(s["id"])).size(), lines.size()]]
+	var posts: int = CountryTrenches.posts_joined(here)
+	if posts > 0:
+		words += ", with %d outpost%s" % [posts, "" if posts == 1 else "s"]
+	return words + (". Shells have cut %d." % cut if cut > 0 else ".")
+
+
+## Whether a trench or post can be reached from the base.
+func _reached(s: Dictionary) -> String:
+	if CountryTrenches.is_trench(s):
+		if not CountryTrenches.is_open(s):
+			return "Shells have caved it in. The men dig it out again when nothing else is being built."
+		return "Room for %d men. %s" % [int(CountryTrenches.length(s) / CountryTrenches.M_A_MAN), "Joined to the base." if CountryTrenches.joined(war.buildings(coord)).has(s["id"]) else "Not joined to the base, so men reach it over open ground."]
+	if CountryTrenches.POSTS.has(s["def_id"]):
+		return "An outpost: a trench joins it to the base, and it has two men of its own." if CountryTrenches.joined(war.buildings(coord)).has(s["id"]) else "No trench leads here from the base."
+	return ""
 
 
 ## How strong something is, and the button that makes it stronger.
@@ -424,7 +453,7 @@ func _site(s: Dictionary) -> void:
 				continue
 			var got: int = int(s["materials_spent"].get(mat, 0)) + war.stock(coord).get_material(mat)
 			words.append("%d of %d %s" % [mini(got, int(cost[mat])), int(cost[mat]), _name_of(mat).to_lower()])
-		return "Delivered: %s" % ", ".join(words))
+		return "Delivered: %s" % ", ".join(words) if not words.is_empty() else "Being dug, %d%% done." % int(float(s["build_progress"]) * 100.0))
 
 
 # ------------------------------------------------------------------ parts
