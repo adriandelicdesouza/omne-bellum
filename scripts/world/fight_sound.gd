@@ -14,7 +14,7 @@ const GROUND: Array[String] = ["step_field", "step_road", "step_road", "step_mud
 ## What a reload sounds like and when, as a share of its time. HeldWeapon shows the same moments.
 const RELOAD: Array = [["out", 0.13], ["pouch", 0.34], ["in", 0.60], ["bolt", 0.76]]
 const RELOAD_DB: float = 0.0 ## assumption: your own magazine and bolt, by your ear, are to be heard over a fight
-const FOLEY_DB: float = -14.0 ## assumption: clear in a quiet moment, gone under fire
+const FOLEY_DB: float = -26.0 ## assumption: the pack and the kit are only just heard, set by ear
 const HERE: Array[String] = ["cloth", "dig", "smoke", "weapon_up", "weapon_down", "weapon_rattle", "weapon_rest", "pouch", "get_down", "brass", "belt", "mag_drop", "ringing", "debris_earth", "debris_stone", "debris_wood", "grenade_impact", "hit_earth", "hit_stone", "hit_wood", "hit_body", "hit_steel", "step_field", "step_road", "step_mud"]
 
 var fight: Firefight
@@ -215,7 +215,8 @@ func _reload(who: Rifleman) -> void:
 		var kind: String = "%s_%s" % [parts_of(who), step[0]]
 		if step[0] == "pouch":
 			kind = "belt" if who.arm()["kind"] == "machine_gun" else "pouch"
-		_coming.append({"kind": kind, "at": who.eye(), "gain": 0.4 / (1.0 + far * 0.25), "db": RELOAD_DB, "hz": air_hz(far), "pitch": who.arm()["sound"],
+		var kit: bool = step[0] == "pouch" # webbing, not the weapon: as quiet as the rest of the kit
+		_coming.append({"kind": kind, "at": who.eye(), "gain": (0.1 if kit else 0.4) / (1.0 + far * 0.25), "db": RELOAD_DB - (12.0 if kit else 0.0), "hz": air_hz(far), "pitch": who.arm()["sound"],
 			"wait": total * float(step[1]), "who": who, "only_while": who.action})
 
 ## One sound of the player's own hands, `after` seconds from now.
@@ -266,9 +267,9 @@ func _on_did(who: Rifleman, event: Array) -> void:
 				var pace := clampf(float(event[1]) / 5.0, 0.0, 1.0)
 				play_local(_step_on(who.pos), lerpf(-27.0, -15.0, pace), 1.0, _here())
 				# What he carries shifts about, more so when he runs
-				play_local("weapon_rattle", lerpf(-34.0, -20.0, pace), 1.0, _here())
+				play_local("weapon_rattle", lerpf(-46.0, -32.0, pace), 1.0, _here())
 				if pace > 0.75:
-					play_local("cloth", -25.0, 1.2, _here())
+					play_local("cloth", -37.0, 1.2, _here())
 			"reload": _reload(who)
 			"mag_drop": _own_move(who, "mag_drop", 0.25)
 			"reseat":
@@ -277,15 +278,15 @@ func _on_did(who: Rifleman, event: Array) -> void:
 			"clear": _own_move(who, parts_of(who) + "_bolt", float(who.action.get("total", 1.0)) * 0.5)
 			"click_dead": play_local(parts_of(who) + "_empty", -3.0, 1.0, _here())
 			"draw":
-				play_local("cloth", -15.0, 1.0, _here())
+				play_local("cloth", -27.0, 1.0, _here())
 				play_local("weapon_up", FOLEY_DB + 3.0, 0.95, _here())
-			"climb", "care": play_local("cloth", -15.0, 1.0, _here())
-			"throw": play_local("cloth", -15.0, 1.3, _here())
+			"climb", "care": play_local("cloth", -27.0, 1.0, _here())
+			"throw": play_local("cloth", -27.0, 1.3, _here())
 			"click": play_local(parts_of(who) + "_switch", -16.0, 1.0, _here())
 			"empty": play_local(parts_of(who) + "_empty", -9.0, 1.0, _here())
 			"land":
 				play_local(_step_on(who.pos), -9.0, 0.8, _here())
-				play_local("cloth", -14.0, 0.9, _here())
+				play_local("cloth", -26.0, 0.9, _here())
 		return
 	var far := ear.distance_to(who.pos)
 	if event[0] == "step" and far < 25.0:
