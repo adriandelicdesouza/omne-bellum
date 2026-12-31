@@ -12,16 +12,34 @@ extends RefCounted
 ##     https://stacks.cdc.gov/view/cdc/217132/cdc_217132_DS1.pdf
 ## [4] N-wave length, 1.82 M d b^(1/4) / (c (M^2 - 1)^(3/8) l^(1/4)): US patent 7292501.
 ##
-## An event: {kind, delay (s after the shot), at (where it seems to come from), level (dB peak at the ear),
-## bands (dB per BaAtmosphere.BANDS, 0 or less), dist, weapon, and what its kind needs}.
+## An event is a Dictionary. Every one has:
+##   kind      muzzle, mech, echo, tail, shock or whiz
+##   delay     seconds from the discharge until it reaches the ear
+##   source    where it was made (the muzzle, a point on the bullet's path, the face that sent it back)
+##   at        where it seems to come from: the source, or the edge it bent round
+##   toward    unit vector from the ear to `at`, in world axes (BaSolver.bearing turns it to the listener's)
+##   dist      metres from source to ear in a straight line
+##   level     dB peak at the ear, before the per-band losses
+##   bands     dB per BaAtmosphere.BANDS, on top of the level
+##   weapon    the profile it was made with
+##   lod       0 near, 1 mid, 2 far
+## `loss` (muzzle, shock) says where the loss came from, and the rest is what the kind needs.
 
 const OWN_M: float = 1.0 ## Your own muzzle, from behind.
+const MID_M: float = 120.0 ## Beyond: fewer reflections.
+const FAR_M: float = 450.0 ## Beyond: only what still carries, and renders are shared.
 const WHIZ_M: float = 8.0
 const DIRECTIVITY_BANDS: Array[float] = [0.8, 0.8, 0.85, 1.0, 1.1, 0.95, 0.7, 0.57] ## [2]
 ## What soft ground takes near its surface, mostly of the middle notes. assumption, after ISO 9613-2.
 const GROUND_BANDS: Array[float] = [0.0, 0.0, 2.0, 7.0, 6.0, 2.0, 0.0, 0.0]
 
-## `shot`: {weapon, from, dir, own (bool), over (profile changes), path (BaTrajectory, else flown here)}.
+## The direction of an event as the listener hears it: degrees to the right of ahead, and above.
+static func bearing(event: Dictionary, listener: Transform3D) -> Vector2:
+	var v: Vector3 = listener.basis.inverse() * ((event["at"] as Vector3) - listener.origin)
+	return Vector2(rad_to_deg(atan2(v.x, -v.z)), rad_to_deg(atan2(v.y, Vector2(v.x, v.z).length())))
+
+## `shot`: {weapon, from, dir, own (bool), over (profile changes), path (BaTrajectory, else flown here),
+## lod (to force a level of detail)}.
 static func solve(shot: Dictionary, ear: Vector3, scene: BaScene, air: BaAtmosphere) -> Array:
 	var w := BaLibrary.weapon(shot["weapon"], shot.get("over", {}))
 	var from: Vector3 = shot["from"]
@@ -30,6 +48,7 @@ static func solve(shot: Dictionary, ear: Vector3, scene: BaScene, air: BaAtmosph
 	var out: Array = []
 	var dist := OWN_M if own else from.distance_to(ear)
 	var c := air.speed_towards(ear - from) if not own else air.speed_of_sound()
+	var lod: int = shot.get("lod", 0 if own or dist < MID_M else (1 if dist < FAR_M else 2))
 
 	var angle := 180.0 if own else rad_to_deg(dir.angle_to(ear - from))
 	var turn: float = float(w["rear_db"]) * (0.5 - angle / 180.0)
@@ -44,23 +63,39 @@ static func solve(shot: Dictionary, ear: Vector3, scene: BaScene, air: BaAtmosph
 			var ground: float = GROUND_BANDS[i] * grazing * smoothstep(15.0, 200.0, dist) if soft else 0.0
 			# the angle turns some notes more than others [2]
 			bands[i] += turn * (DIRECTIVITY_BANDS[i] - 1.0) - ground - blocked["db"][i]
+	var foliage := PackedFloat32Array()
+	var barrier := PackedFloat32Array()
+	for i in range(8):
+		foliage.append(BaScene.FOLIAGE_DB_M[i] * minf(float(blocked["leaves_m"]), 200.0))
+		barrier.append(float(blocked["db"][i]) - foliage[i])
 	bands[7] += float(w.get("top_db", 0.0))
 	bands[6] += float(w.get("top_db", 0.0)) * 0.6
 	var level: float = float(w["spl_db"]) + turn - 20.0 * _log10(maxf(1.0, dist)) - (0.0 if own else air.shadow_db(from, ear))
-	var muzzle := {"kind": "muzzle", "delay": 0.0 if own else dist / c, "at": from, "level": level, "bands": bands, "dist": dist,
+	var seems := from
+	var way := dist
+	if blocked["blocked"]: # it comes over or round the edge: from there, and the longer way
+		way = dist + float(blocked["delta"])
+		seems = ear + ((blocked["edge"] as Vector3) - ear).normalized() * dist
+	var muzzle := {"kind": "muzzle", "delay": 0.0 if own else way / c, "source": from, "at": seems, "level": level, "bands": bands, "dist": dist,
+		"way_m": way, "edge": blocked.get("edge", from), "turbulence": air.turbulence,
+		"loss": {"spreading": -20.0 * _log10(maxf(1.0, dist)), "directivity": turn, "wind": 0.0 if own else -air.shadow_db(from, ear),
+			"air": _travel_bands(from, ear, dist, scene, air), "barrier": barrier, "foliage": foliage},
 		"angle": angle, "own": own, "weapon": w, "ground": _bounce(from, ear, scene, c) if not own else {},
-		"smear": smoothstep(150.0, 900.0, dist), "blocked": blocked["blocked"], "leaves_m": blocked["leaves_m"]}
+		"smear": clampf(smoothstep(150.0, 900.0, dist) * 2.0 * air.turbulence, 0.0, 1.0), "blocked": blocked["blocked"], "leaves_m": blocked["leaves_m"]}
 	out.append(muzzle)
 
-	_add_echoes(out, muzzle, from, ear, scene, c)
+	_add_echoes(out, muzzle, from, ear, scene, c, lod)
 	out.append(_tail(muzzle, ear, scene, c))
 
 	if dist < float(w["action_reach_m"]):
-		out.append({"kind": "mech", "delay": muzzle["delay"], "at": from, "dist": dist, "weapon": w, "own": own,
+		out.append({"kind": "mech", "delay": muzzle["delay"], "source": from, "at": seems, "dist": dist, "weapon": w, "own": own,
 			"gain": float(w["action_gain"]) / (1.0 + maxf(0.0, dist - 1.0) * 0.25), "bands": bands})
 
 	if not own:
-		_add_passing(out, shot, w, from, dir, ear, scene, air)
+		_add_passing(out, shot, w, from, dir, ear, scene, air, lod)
+	for event: Dictionary in out:
+		event["lod"] = lod
+		event["toward"] = ((event["at"] as Vector3) - ear).normalized()
 	return out
 
 ## What air takes on the way, per band.
@@ -84,8 +119,8 @@ static func _bounce(from: Vector3, ear: Vector3, scene: BaScene, c: float) -> Di
 
 ## The two clearest separate echoes are events of their own, so that they come from their own side; the
 ## rest ride with the first of them.
-static func _add_echoes(out: Array, muzzle: Dictionary, from: Vector3, ear: Vector3, scene: BaScene, c: float) -> void:
-	var all := scene.echoes(from, ear, c)
+static func _add_echoes(out: Array, muzzle: Dictionary, from: Vector3, ear: Vector3, scene: BaScene, c: float, lod: int) -> void:
+	var all := scene.echoes(from, ear, c, 14 if lod == 0 else 6, lod)
 	if all.is_empty():
 		return
 	var distinct: Array = all.filter(func(e: Dictionary) -> bool: return e["late"] > 0.05).slice(0, 2)
@@ -98,7 +133,7 @@ static func _add_echoes(out: Array, muzzle: Dictionary, from: Vector3, ear: Vect
 		for k in range(8):
 			if BaAtmosphere.BANDS[k] > float(e["lp_hz"]):
 				bands[k] -= 6.0 * (BaAtmosphere.BANDS[k] / float(e["lp_hz"]))
-		out.append({"kind": "echo", "delay": float(muzzle["delay"]) + float(e["late"]), "at": e["at"], "bands": bands, "dist": muzzle["dist"],
+		out.append({"kind": "echo", "delay": float(muzzle["dist"]) / c + float(e["late"]), "source": e["at"], "at": e["at"], "bands": bands, "dist": muzzle["dist"],
 			"level": float(muzzle["level"]) + 20.0 * _log10(float(e["gain"])), "weapon": muzzle["weapon"],
 			"also": rest.map(func(r: Dictionary) -> Dictionary: return {"late": maxf(0.0, r["late"] - e["late"]), "gain": r["gain"] / e["gain"], "lp_hz": r["lp_hz"]}) if i == 0 else []})
 
@@ -117,18 +152,20 @@ static func _tail(muzzle: Dictionary, ear: Vector3, scene: BaScene, c: float) ->
 	var bands: PackedFloat32Array = (muzzle["bands"] as PackedFloat32Array).duplicate()
 	for i in range(8): # what comes back has been dulled by what it met
 		bands[i] = bands[i] * 0.6 - maxf(0.0, i - 3.0) * lerpf(4.0, 1.5, closed)
-	return {"kind": "tail", "delay": muzzle["delay"], "at": muzzle["at"], "level": float(muzzle["level"]) + under, "bands": bands,
+	return {"kind": "tail", "delay": muzzle["delay"], "source": muzzle["source"], "at": muzzle["at"], "level": float(muzzle["level"]) + under, "bands": bands,
 		"dist": muzzle["dist"], "rt60": rt60, "open": clampf(1.0 - closed * 1.6, 0.0, 1.0), "weapon": muzzle["weapon"], "own": muzzle["own"]}
 
 ## The bullet's own sounds: its shock wave, and its pass.
-static func _add_passing(out: Array, shot: Dictionary, w: Dictionary, from: Vector3, dir: Vector3, ear: Vector3, scene: BaScene, air: BaAtmosphere) -> void:
+static func _add_passing(out: Array, shot: Dictionary, w: Dictionary, from: Vector3, dir: Vector3, ear: Vector3, scene: BaScene, air: BaAtmosphere, lod: int) -> void:
 	var path: BaTrajectory = shot.get("path")
 	if path == null:
-		path = BaTrajectory.fly(from, dir, float(w["speed"]), float(w["g7"]), air.wind, 900.0, scene.trace)
-	var c := air.speed_of_sound()
+		path = BaTrajectory.fly(from, dir, float(w["speed"]), float(w["g7"]), air.wind, 900.0, scene.trace, air)
+	var near := path.closest(ear)
+	if near.is_empty():
+		return
+	var c := air.speed_towards(ear - (near["pos"] as Vector3))
 	var wide := float(w["bore_mm"]) * 0.001
 	var long := float(w["bullet_mm"]) * 0.001
-	var near := path.closest(ear)
 	var wave := path.shock(ear, c)
 	if not wave.is_empty():
 		var source: Vector3 = wave["source"]
@@ -139,15 +176,22 @@ static func _add_passing(out: Array, shot: Dictionary, w: Dictionary, from: Vect
 		for i in range(8):
 			bands[i] -= cover["db"][i]
 		var pascal := peak(mach, miss, wide, long)
-		out.append({"kind": "shock", "delay": wave["delay"], "at": source, "bands": bands, "dist": source.distance_to(ear),
+		var seems := source
+		var extra := 0.0
+		if cover["blocked"]:
+			extra = float(cover["delta"]) / c
+			seems = ear + ((cover["edge"] as Vector3) - ear).normalized() * source.distance_to(ear)
+		out.append({"kind": "shock", "delay": float(wave["delay"]) + extra, "source": source, "at": seems,
+			"loss": {"air": _travel_bands(source, ear, source.distance_to(ear), scene, air), "barrier": cover["db"]}, "bands": bands, "dist": source.distance_to(ear),
 			"level": 20.0 * _log10(pascal / 0.00002), "pascal": pascal, "mach": mach, "miss": miss, "seconds": length(mach, miss, wide, long, c),
 			"weapon": w, "blocked": cover["blocked"], "reach": path.length(),
-			"ground_late": _bounce(source, ear, scene, c)["late"], "backs": _backs(path, wave, pascal, ear, scene, wide, long, c)})
-	if near.is_empty() or near["end"] or float(near["miss"]) >= WHIZ_M:
+			"ground_late": _bounce(source, ear, scene, c)["late"], "backs": _backs(path, wave, pascal, ear, scene, wide, long, c) if lod == 0 else []})
+	if near["end"] or float(near["miss"]) >= WHIZ_M:
 		return
 	var mach_by: float = float(near["speed"]) / c
-	out.append({"kind": "whiz", "delay": float(near["time"]) + float(near["miss"]) / c, "at": near["pos"], "dist": near["miss"],
+	out.append({"kind": "whiz", "delay": float(near["time"]) + float(near["miss"]) / c, "source": near["pos"], "at": near["pos"], "dist": near["miss"],
 		"miss": near["miss"], "mach": mach_by, "cracks": not wave.is_empty(), "weapon": w,
+		"bands": _travel_bands(near["pos"], ear, float(near["miss"]), scene, air),
 		"level": 110.0 - 10.0 * _log10(maxf(0.5, float(near["miss"])))})
 
 ## The same shock off the trees and walls about: [s later than the wave itself, strength against it, miss].

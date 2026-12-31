@@ -15,9 +15,11 @@ static func mix(shots: Array, listener: Transform3D, scene: BaScene, air: BaAtmo
 	var end := 0
 	for shot: Dictionary in shots:
 		for event: Dictionary in BaSolver.solve(shot, listener.origin, scene, air):
+			if (settings.get("muted", []) as Array).has(event["kind"]):
+				continue
 			var s := settings.duplicate()
 			s["seed"] = rng.randi()
-			s["lod"] = 0 if float(event.get("dist", 0.0)) < BaEngine.MID_M else 1
+			s["lod"] = event["lod"]
 			var made := BaRender.render(event, s)
 			var x: PackedFloat32Array = made["samples"]
 			if x.is_empty():

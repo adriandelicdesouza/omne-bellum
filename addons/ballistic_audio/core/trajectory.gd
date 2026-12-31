@@ -21,8 +21,8 @@ static func drag_coefficient(mach: float) -> float:
 			return remap(mach, G7[i - 1][0], G7[i][0], G7[i - 1][1], G7[i][1])
 	return G7[-1][1]
 
-static func drag(speed: float, g7: float) -> float:
-	return AIR_KG_M3 * speed * speed * drag_coefficient(speed / 343.0) * PI / (8.0 * g7 * LB_IN2)
+static func drag(speed: float, g7: float, density: float = AIR_KG_M3, sound_mps: float = 343.0) -> float:
+	return density * speed * speed * drag_coefficient(speed / sound_mps) * PI / (8.0 * g7 * LB_IN2)
 
 func add(at: Vector3, time: float, speed: float) -> void:
 	points.append(at)
@@ -31,7 +31,9 @@ func add(at: Vector3, time: float, speed: float) -> void:
 
 ## Flies from the muzzle until `reach` metres, until it is all but still, or until `blocked` (a Callable
 ## (from, to) returning {} or {pos}) stops it.
-static func fly(from: Vector3, dir: Vector3, speed: float, g7: float, wind: Vector3 = Vector3.ZERO, reach: float = 900.0, blocked: Callable = Callable()) -> BaTrajectory:
+static func fly(from: Vector3, dir: Vector3, speed: float, g7: float, wind: Vector3 = Vector3.ZERO, reach: float = 900.0, blocked: Callable = Callable(), air: BaAtmosphere = null) -> BaTrajectory:
+	var rho := AIR_KG_M3 if air == null else air.density()
+	var sound := 343.0 if air == null else air.speed_of_sound()
 	var out := BaTrajectory.new()
 	var p := from
 	var v := dir.normalized() * speed
@@ -42,7 +44,7 @@ static func fly(from: Vector3, dir: Vector3, speed: float, g7: float, wind: Vect
 		var dt := clampf(gone * 0.02, STEP_M, 25.0) / v.length()
 		var past := v - wind
 		var s := past.length()
-		var a := Vector3(0.0, -G, 0.0) - past * (drag(s, g7) / maxf(s, 1.0))
+		var a := Vector3(0.0, -G, 0.0) - past * (drag(s, g7, rho, sound) / maxf(s, 1.0))
 		var next := p + v * dt + a * (0.5 * dt * dt)
 		if blocked.is_valid():
 			var hit: Dictionary = blocked.call(p, next)

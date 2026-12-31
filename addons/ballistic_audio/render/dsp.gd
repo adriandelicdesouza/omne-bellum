@@ -9,11 +9,18 @@ const EDGES: Array[float] = [89.0, 177.0, 354.0, 707.0, 1414.0, 2828.0, 5657.0]
 
 static var sounds: String = "res://addons/ballistic_audio/data/sounds/" ## A game may keep the recordings elsewhere.
 static var _takes: Dictionary = {} ## "name" -> Array of takes
+static var _lock := Mutex.new() ## Renders on several threads ask for takes.
 
 ## Loads every take of a recording. Call on the main thread before rendering elsewhere.
 static func takes(sound: String) -> Array:
-	if _takes.has(sound):
-		return _takes[sound]
+	_lock.lock()
+	if not _takes.has(sound):
+		_takes[sound] = _load(sound)
+	var found: Array = _takes[sound]
+	_lock.unlock()
+	return found
+
+static func _load(sound: String) -> Array:
 	var out: Array = []
 	var path := sounds + sound + ".res"
 	if ResourceLoader.exists(path):
@@ -39,7 +46,6 @@ static func takes(sound: String) -> Array:
 				var b: Vector2 = frames[j]
 				mono[i] = lerpf(a.x + a.y, b.x + b.y, at - int(at)) * 0.5
 			out.append(mono)
-	_takes[sound] = out
 	return out
 
 static func take(sound: String, index: int) -> PackedFloat32Array:

@@ -1,6 +1,7 @@
 class_name BaAtmosphere
 extends RefCounted
-## The air sound travels through. Uniform: one temperature, humidity, pressure and wind everywhere.
+## The air sound travels through. Uniform: one temperature, humidity, pressure and wind everywhere. Every
+## travel time in the engine goes through travel_time(), so that layered air can be put behind it later.
 ##
 ## Sources:
 ## ISO 9613-1:1993, attenuation of sound by atmospheric absorption (the formulas below, as given in
@@ -14,6 +15,9 @@ var temperature_c: float = 15.0
 var humidity: float = 0.7 ## Relative, 0 to 1.
 var pressure_kpa: float = 101.325
 var wind := Vector3.ZERO ## m/s, the way the air is going.
+## How unsteady the air is, 0 (still, early morning) to 1 (hot and gusty): how much a far sound is roughened
+## and wavers from shot to shot. assumption: a single number, not a turbulence spectrum.
+var turbulence: float = 0.5
 
 var _alpha := PackedFloat32Array()
 var _alpha_for := Vector3.INF
@@ -32,6 +36,15 @@ func speed_of_sound() -> float:
 ## The speed a sound gets on with in this direction: the air carries it.
 func speed_towards(direction: Vector3) -> float:
 	return speed_of_sound() + wind.dot(direction.normalized())
+
+## Seconds a sound takes from one place to another, carried or held back by the wind.
+func travel_time(from: Vector3, to: Vector3, way_m: float = -1.0) -> float:
+	var far := from.distance_to(to) if way_m < 0.0 else way_m
+	return far / maxf(1.0, speed_towards(to - from))
+
+## kg/m3 of dry air (ideal gas). 1.225 at 15 C and sea-level pressure.
+func density() -> float:
+	return pressure_kpa * 1000.0 / (287.05 * (temperature_c + 273.15))
 
 ## Decibels lost a metre at one frequency (ISO 9613-1).
 func absorption(hz: float) -> float:

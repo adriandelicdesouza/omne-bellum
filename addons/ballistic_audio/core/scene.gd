@@ -250,6 +250,7 @@ func obstruction(from: Vector3, to: Vector3, c: float) -> Dictionary:
 	db.resize(8)
 	var delta := 0.0 # how much longer the way round is than the way through
 	var direct := from.distance_to(to)
+	var edge := to.lerp(from, 0.5) # the place the sound bends round, when something is in the way
 	var hedges := 0.0
 	for box in boxes_along(from, to):
 		var span := _span(box, from, to)
@@ -258,7 +259,10 @@ func obstruction(from: Vector3, to: Vector3, c: float) -> Dictionary:
 		if box["mat"] == "leaf": # a hedge muffles as leaves do, it is no wall
 			hedges += (span.y - span.x) * direct
 			continue
-		delta = maxf(delta, _detour(box, from, to, from.lerp(to, (span.x + span.y) * 0.5)) - direct)
+		var round_it := _detour(box, from, to, from.lerp(to, (span.x + span.y) * 0.5))
+		if float(round_it[0]) - direct > delta:
+			delta = float(round_it[0]) - direct
+			edge = round_it[1]
 	if height_of.is_valid():
 		var steps := clampi(int(direct / 8.0), 3, 100)
 		for i in range(1, steps):
@@ -266,7 +270,10 @@ func obstruction(from: Vector3, to: Vector3, c: float) -> Dictionary:
 			var over := height(p.x, p.z) - p.y
 			if over > 0.05:
 				var top := Vector3(p.x, p.y + over, p.z)
-				delta = maxf(delta, from.distance_to(top) + top.distance_to(to) - direct)
+				var longer := from.distance_to(top) + top.distance_to(to) - direct
+				if longer > delta:
+					delta = longer
+					edge = top
 	if delta > 0.0005:
 		for i in range(8):
 			var n := 2.0 * delta * BaAtmosphere.BANDS[i] / c
@@ -275,10 +282,10 @@ func obstruction(from: Vector3, to: Vector3, c: float) -> Dictionary:
 	if leaves > 0.0:
 		for i in range(8):
 			db[i] += FOLIAGE_DB_M[i] * minf(leaves, 200.0)
-	return {"db": db, "delta": delta, "blocked": delta > 0.0005, "leaves_m": leaves}
+	return {"db": db, "delta": delta, "blocked": delta > 0.0005, "leaves_m": leaves, "edge": edge}
 
-## The shortest way over the top or round either side of a box.
-static func _detour(box: Dictionary, from: Vector3, to: Vector3, mid: Vector3) -> float:
+## The shortest way over the top or round either side of a box: [its length, the edge it bends at].
+static func _detour(box: Dictionary, from: Vector3, to: Vector3, mid: Vector3) -> Array:
 	var half: Vector3 = box["half"]
 	var c: Vector3 = box["c"]
 	var turn := Basis(Vector3.UP, float(box["yaw"]))
@@ -286,12 +293,15 @@ static func _detour(box: Dictionary, from: Vector3, to: Vector3, mid: Vector3) -
 	var best := INF
 	var top := c + turn * Vector3(local.x, half.y, local.z)
 	best = from.distance_to(top) + top.distance_to(to)
+	var at := top
 	for sx: float in [-1.0, 1.0]: # round one of the four upright corners, a hair outside it
 		for sz: float in [-1.0, 1.0]:
 			var corner := c + turn * Vector3(sx * (half.x + 0.02), local.y, sz * (half.z + 0.02))
-			if _inside_m(box, from, corner) < 0.01 and _inside_m(box, corner, to) < 0.01:
-				best = minf(best, from.distance_to(corner) + corner.distance_to(to))
-	return best
+			var way := from.distance_to(corner) + corner.distance_to(to)
+			if way < best and _inside_m(box, from, corner) < 0.01 and _inside_m(box, corner, to) < 0.01:
+				best = way
+				at = corner
+	return [best, at]
 
 static func _inside_m(box: Dictionary, a: Vector3, b: Vector3) -> float:
 	var span := _span(box, a, b)
@@ -345,12 +355,14 @@ func surroundings(ear: Vector3) -> Dictionary:
 ## First-order echoes of a sound made at `from` and heard at `ear`: off wall faces (the mirror image),
 ## scattered off trunks, and off high ground round about. [{late (s after the direct sound), gain (share of
 ## the direct sound's strength), lp_hz, at}] strongest first.
-func echoes(from: Vector3, ear: Vector3, c: float, most: int = 14) -> Array:
+## `detail` 0 is everything; 1 leaves out wall-to-wall bounces and scatter; 2 only high ground, which is
+## what still carries from far off.
+func echoes(from: Vector3, ear: Vector3, c: float, most: int = 14, detail: int = 0) -> Array:
 	var out: Array = []
 	var direct := maxf(1.0, from.distance_to(ear))
 	var around := boxes_about(ear, 120.0)
 	var theirs := boxes_about(from, 120.0).filter(func(b: Dictionary) -> bool: return (b["c"] as Vector3).distance_squared_to(ear) > 14400.0)
-	for box: Dictionary in around + theirs:
+	for box: Dictionary in (around + theirs if detail < 2 else []):
 		var centre: Vector3 = box["c"]
 		var half: Vector3 = box["half"]
 		if centre.distance_squared_to(ear) > 14400.0 and centre.distance_squared_to(from) > 14400.0:
@@ -378,8 +390,9 @@ func echoes(from: Vector3, ear: Vector3, c: float, most: int = 14) -> Array:
 				var gain := float(surf["reflect"]) * size * direct / way
 				if gain > 0.015:
 					out.append({"late": (way - direct) / c, "gain": minf(0.9, gain), "lp_hz": float(surf["lp_hz"]), "at": centre + turn * at})
-	_second_bounces(out, from, ear, c, direct)
-	for box in boxes_about(ear, 80.0): # windows, ledges and rubble scatter a little from any face, mirror or not
+	if detail == 0:
+		_second_bounces(out, from, ear, c, direct)
+	for box: Dictionary in (boxes_about(ear, 80.0) if detail == 0 else []): # windows, ledges and rubble scatter a little from any face, mirror or not
 		var half: Vector3 = box["half"]
 		var at: Vector3 = box["c"]
 		var near := at.distance_to(ear)
@@ -390,7 +403,7 @@ func echoes(from: Vector3, ear: Vector3, c: float, most: int = 14) -> Array:
 		var gain := float(surface(box["mat"])["reflect"]) * reach / (reach + near) * direct / way
 		if gain > 0.015 and way - direct > 1.0:
 			out.append({"late": (way - direct) / c, "gain": minf(0.3, gain), "lp_hz": 2500.0, "at": at})
-	for tree in trees_about(ear, 60.0):
+	for tree: Dictionary in (trees_about(ear, 60.0) if detail < 2 else []):
 		var at: Vector3 = tree["pos"] + Vector3.UP * float(tree["size"]) * 0.4
 		var near := at.distance_to(ear)
 		if near > 60.0:

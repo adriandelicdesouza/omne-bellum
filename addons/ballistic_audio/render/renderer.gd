@@ -63,7 +63,7 @@ static func _muzzle(event: Dictionary, lod: int, rng: RandomNumberGenerator) -> 
 	var x := source(event["weapon"], event["own"], rng)
 	var bands: PackedFloat32Array = (event["bands"] as PackedFloat32Array).duplicate()
 	for i in range(8): # the air is rough, so no two shots are alike
-		bands[i] += rng.randf_range(-1.0, 1.0)
+		bands[i] += rng.randf_range(-2.0, 2.0) * float(event.get("turbulence", 0.5))
 	var ground: Dictionary = event["ground"]
 	if not ground.is_empty() and lod < 2 and float(ground["late"]) < 0.05:
 		x = BaDsp.add(x, x.duplicate(), float(ground["gain"]) * 0.6, int(maxf(1.0, float(ground["late"]) * BaDsp.RATE)), ground["lp_hz"])

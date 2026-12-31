@@ -7,13 +7,14 @@ signal solved(shot: Dictionary, events: Array) ## For anything that wants to dra
 signal sounded(event: Dictionary)
 
 const VOICES: int = 64
-const MID_M: float = 120.0 ## Beyond: fewer reflections.
-const FAR_M: float = 450.0 ## Beyond: renders are shared by weapon, distance and angle.
+const MID_M: float = BaSolver.MID_M
+const FAR_M: float = BaSolver.FAR_M ## Beyond: renders are shared by weapon, distance and angle.
 const MERGE_M: float = 600.0 ## Beyond: fire from one quarter at one moment is one sound.
 const MERGE_SEC: float = 0.35
 const SECTOR_DEG: float = 30.0
 const AUDIBLE_DB: float = -52.0
 const VARIANTS: int = 4
+const CACHE_DB: float = 1.5 ## Renders are shared only between events whose losses agree this closely in every band.
 
 var scene: BaScene = BaScene.new()
 var air: BaAtmosphere = BaAtmosphere.make()
@@ -24,8 +25,10 @@ var muffle_hz: float = 20500.0 ## A game turns this down for a stunned ear.
 var bus: StringName = &"Master"
 var paused: bool = false: set = set_paused
 var threaded: bool = true
+var muted: Array = [] ## Kinds of event left unplayed, to hear the rest alone.
+var quality: int = -1 ## Forces a level of detail (0 near, 1 mid, 2 far) on every shot; -1 goes by distance.
 
-var stats := {"shots": 0, "events": 0, "culled": 0, "dropped": 0, "merged": 0, "cache_hits": 0, "solve_ms": 0.0, "render_ms": 0.0, "late_ms": 0.0, "near": 0, "mid": 0, "far": 0}
+var stats := {"shots": 0, "events": 0, "culled": 0, "dropped": 0, "merged": 0, "clusters": 0, "cache_hits": 0, "solve_ms": 0.0, "render_ms": 0.0, "late_ms": 0.0, "near": 0, "mid": 0, "far": 0}
 
 var _clock: float = 0.0
 var _waiting: Array[Dictionary] = []
@@ -34,7 +37,6 @@ var _cache: Dictionary = {}
 var _tails: Dictionary = {} ## shooter -> voice with its last tail
 var _fading: Array[AudioStreamPlayer3D] = []
 var _rng := RandomNumberGenerator.new()
-var _crack_lock := Mutex.new() ## The crack maker keeps takes of its own.
 var _clusters: Dictionary = {}
 var _mutex := Mutex.new()
 var _making: Dictionary = {} ## key -> renders of it under way
@@ -102,13 +104,16 @@ func set_paused(value: bool) -> void:
 func fire(shot: Dictionary) -> Array:
 	var ear := listener()
 	var began := Time.get_ticks_usec()
+	if quality >= 0:
+		shot = shot.merged({"lod": quality}, true)
 	var events := BaSolver.solve(shot, ear.origin, scene, air)
 	stats["solve_ms"] = lerpf(stats["solve_ms"], (Time.get_ticks_usec() - began) / 1000.0, 0.2)
 	stats["shots"] += 1
 	var number: int = stats["shots"]
 	solved.emit(shot, events)
 	for event: Dictionary in events:
-		_take(event, shot, number)
+		if not muted.has(event["kind"]):
+			_take(event, shot, number)
 	return events
 
 func _take(event: Dictionary, shot: Dictionary, number: int) -> void:
@@ -117,7 +122,7 @@ func _take(event: Dictionary, shot: Dictionary, number: int) -> void:
 	if event["kind"] in ["muzzle", "echo", "tail"] and compress * (level - BaRender.REF_DB) + trim_db < AUDIBLE_DB:
 		stats["culled"] += 1
 		return
-	var lod := 0 if dist < MID_M else (1 if dist < FAR_M else 2)
+	var lod: int = event.get("lod", 0)
 	if event["kind"] == "muzzle":
 		stats[["near", "mid", "far"][lod]] += 1
 	if event["kind"] == "muzzle" and dist > MERGE_M and _merge(event, level):
@@ -125,6 +130,7 @@ func _take(event: Dictionary, shot: Dictionary, number: int) -> void:
 	stats["events"] += 1
 	var job := {"event": event, "due": _clock + float(event["delay"]), "shot": number, "shooter": shot.get("shooter", number), "made": {}, "task": -1, "lod": lod, "extra": []}
 	if event["kind"] == "muzzle" and dist > MERGE_M:
+		stats["clusters"] += 1
 		_clusters[_cluster_of(event)] = job
 	var key := _key(event, lod, shot)
 	job["key"] = key
@@ -167,17 +173,12 @@ func _shared(job: Dictionary) -> Dictionary:
 
 func _work(job: Dictionary, settings: Dictionary, key: String) -> void:
 	var began := Time.get_ticks_usec()
-	var cracks: bool = job["event"]["kind"] in ["shock", "whiz"]
-	if cracks:
-		_crack_lock.lock()
 	var made := BaRender.render(job["event"], settings)
-	if cracks:
-		_crack_lock.unlock()
 	made["off_db"] = float(made["gain_db"]) - settings["compress"] * (float(job["event"].get("level", BaRender.REF_DB)) - BaRender.REF_DB) - settings["trim_db"]
 	made["stream"] = BaDsp.wav(made["samples"])
 	job["made"] = made
+	made["ms"] = (Time.get_ticks_usec() - began) / 1000.0 # the main thread keeps the statistics
 	_mutex.lock()
-	stats["render_ms"] = lerpf(stats["render_ms"], (Time.get_ticks_usec() - began) / 1000.0, 0.1)
 	if key != "":
 		var shared: Array = _cache.get(key, [])
 		if shared.size() < VARIANTS:
@@ -196,6 +197,13 @@ func _key(event: Dictionary, lod: int, shot: Dictionary) -> String:
 		return ""
 	var w: Dictionary = event["weapon"]
 	var out := "%s %s %d %d %d %d" % [kind, w["name"], roundi(float(w["speed"]) / 10.0), int(w.get("suppressed", false)), int(event.get("own", false)), int(event.get("blocked", false))]
+	# what air, walls, leaves and ground take, to the nearest CACHE_DB
+	for db: float in event.get("bands", PackedFloat32Array()):
+		out += " %d" % roundi(maxf(-90.0, db) / CACHE_DB)
+	var ground: Dictionary = event.get("ground", {})
+	if not ground.is_empty():
+		out += " g%d %d" % [roundi(float(ground["late"]) * 2000.0), int(ground["lp_hz"])]
+	out += " t%d s%d" % [roundi(float(event.get("turbulence", 0.0)) * 4.0), roundi(float(event.get("smear", 0.0)) * 5.0)]
 	if kind in ["shock", "whiz"]:
 		return out + " %d %d %d %s" % [roundi(log(maxf(0.5, event["miss"])) * 3.0), roundi(float(event["mach"]) * 5.0), int(event.get("cracks", false)), (listener().origin / 4.0).round()]
 	out += " %d %d %d %d" % [roundi(log(maxf(1.0, event["dist"])) * 6.0), roundi(float(event.get("angle", 0.0)) / 30.0),
@@ -209,13 +217,16 @@ func _key(event: Dictionary, lod: int, shot: Dictionary) -> String:
 func _cluster_of(event: Dictionary) -> String:
 	var off: Vector3 = (event["at"] as Vector3) - listener().origin
 	var sector := roundi(rad_to_deg(atan2(off.x, off.z)) / SECTOR_DEG)
-	return "%d %d" % [sector, int((_clock + float(event["delay"])) / MERGE_SEC)]
+	return "%d %d %s" % [sector, int((_clock + float(event["delay"])) / MERGE_SEC), event["weapon"]["name"]]
 
 ## Joins a far shot to one already on its way from that quarter at that moment.
 func _merge(event: Dictionary, level: float) -> bool:
 	var job: Dictionary = _clusters.get(_cluster_of(event), {})
-	if job.is_empty() or (job["extra"] as Array).size() >= 12:
-		return job.size() > 0
+	if job.is_empty():
+		return false
+	if (job["extra"] as Array).size() >= 12: # a dozen of one weapon from one quarter already: one more changes nothing
+		stats["culled"] += 1
+		return true
 	var late := _clock + float(event["delay"]) - float(job["due"])
 	(job["extra"] as Array).append([maxf(0.0, late), db_to_linear(compress * (level - float(job["event"]["level"])))])
 	stats["merged"] += 1
@@ -260,6 +271,7 @@ func _sound(job: Dictionary) -> void:
 	var made: Dictionary = job["made"]
 	if (made["samples"] as PackedFloat32Array).is_empty():
 		return
+	stats["render_ms"] = lerpf(stats["render_ms"], float(made.get("ms", stats["render_ms"])), 0.1)
 	var stream: AudioStreamWAV = made["stream"]
 	var gain: float = made["gain_db"]
 	if not (job["extra"] as Array).is_empty():

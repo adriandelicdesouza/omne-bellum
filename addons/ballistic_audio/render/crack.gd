@@ -108,11 +108,12 @@ static func shape(x: PackedFloat32Array, part: String) -> PackedFloat32Array:
 static var types: Dictionary = TYPES.duplicate(true)
 const TAKES: int = 4 ## Of the snap, made once; of each kind of pass, made as they are first heard.
 static var _snaps: Array = []
+static var _lock := Mutex.new() ## The takes below are shared; cracks are made on several threads.
 static var _passes: Dictionary = {}
 
 ## `miss` and `length` come from GunshotAcoustics.crack. `ground_late` is how long after the wave itself its
 ## reflection off the ground arrives, `backs` are [seconds late, strength against the wave, miss] per object.
-static func make(miss: float, length: float, ground_late: float, backs: Array, rng: RandomNumberGenerator, type: String = "rifle", mach: float = 0.0,
+static func _make(miss: float, length: float, ground_late: float, backs: Array, rng: RandomNumberGenerator, type: String = "rifle", mach: float = 0.0,
 		bore: float = 5.56) -> AudioStreamWAV:
 	var t: Dictionary = types[type]
 	var x := PackedFloat32Array()
@@ -143,8 +144,7 @@ static func make(miss: float, length: float, ground_late: float, backs: Array, r
 static func tail_of(bore: float) -> String:
 	return "whine" if bore >= float(tune["heavy_mm"]) else "whiz"
 
-## The pass with no crack: a bullet slower than sound, or heard from outside its cone.
-static func whiz(miss: float, mach: float, bore: float, rng: RandomNumberGenerator) -> AudioStreamWAV:
+static func _whiz_alone(miss: float, mach: float, bore: float, rng: RandomNumberGenerator) -> AudioStreamWAV:
 	var x := _pass(miss, mach, bore, rng)
 	return _wav(shape(x, tail_of(bore)).duplicate(), [], _peak(x))
 
@@ -154,13 +154,11 @@ static func _peak(x: PackedFloat32Array) -> float:
 		top = maxf(top, absf(s))
 	return top
 
-## Drops what was made ahead, after `tune` or `layers` was changed.
-static func retune() -> void:
+static func _retune() -> void:
 	_snaps.clear()
 	_passes.clear()
 
-## Makes the snaps ahead of the first shot.
-static func warm() -> void:
+static func _warm() -> void:
 	if not _snaps.is_empty():
 		return
 	var rng := RandomNumberGenerator.new()
@@ -329,3 +327,30 @@ static func _wav(x: PackedFloat32Array, add: Array, top: float) -> AudioStreamWA
 	w.mix_rate = int(RATE)
 	w.data = data
 	return w
+
+static func make(miss: float, length: float, ground_late: float, backs: Array, rng: RandomNumberGenerator, type: String = "rifle", mach: float = 0.0,
+		bore: float = 5.56) -> AudioStreamWAV:
+	_lock.lock()
+	var out := _make(miss, length, ground_late, backs, rng, type, mach, bore)
+	_lock.unlock()
+	return out
+
+## The pass with no crack: a bullet slower than sound, or heard from outside its cone.
+static func whiz(miss: float, mach: float, bore: float, rng: RandomNumberGenerator) -> AudioStreamWAV:
+	_lock.lock()
+	var out := _whiz_alone(miss, mach, bore, rng)
+	_lock.unlock()
+	return out
+
+## Drops what was made ahead, after `tune` or `layers` was changed.
+static func retune() -> void:
+	_lock.lock()
+	_snaps.clear()
+	_passes.clear()
+	_lock.unlock()
+
+## Makes the snaps ahead of the first shot.
+static func warm() -> void:
+	_lock.lock()
+	_warm()
+	_lock.unlock()
