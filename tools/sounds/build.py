@@ -227,34 +227,11 @@ def lift(x: np.ndarray, db: float) -> np.ndarray:
     return np.sign(x) * np.where(a < 0.7, a, 0.7 + 0.3 * np.tanh((a - 0.7) / 0.3))
 
 
-def weigh(x: np.ndarray) -> tuple:
-    """(weight below 200 Hz, sharpness) of the first twelfth of a second, as the game's tests measure them."""
-    y = resample_poly(mono(x)[:int(0.09 * HI)], RATE, HI)[:4000]
-    k = 1.0 - np.exp(-2.0 * np.pi * 200.0 / RATE)
-    under = np.empty_like(y)
-    now = 0.0
-    for i, v in enumerate(y):
-        now += k * (v - now)
-        under[i] = now
-    rest = y - under
-    middle = float((rest ** 2).sum()) + 1e-12
-    return float((under ** 2).sum()) / middle, float((np.diff(rest, prepend=0.0) ** 2).sum()) / middle
-
-
 def tone(x: np.ndarray) -> np.ndarray:
-    """A plain tone control and level: filters and nothing else, so each gun stays itself. It is turned only as
-    far as this gun needs to have the weight and edge the game asks of every shot."""
-    squared = lift(x, 8.0)
-    low, high = 1.0, 0.0
-    for _ in range(14):
-        y = squared + low * band(squared, 0.0, 200.0, 1) + high * band(squared, 3000.0, 0.0, 1)  # after the lift, so that nothing clips it away
-        y = fade(y / np.abs(y).max() * 0.98, 0.0002, 0.5)
-        deep, sharp = weigh(y)
-        if deep >= 0.46 and sharp >= 0.075:  # a margin over the tests, which hear it packed and at 44.1 kHz
-            break
-        low *= 1.35 if deep < 0.46 else 1.0
-        high = high * 1.4 + 0.4 if sharp < 0.075 else high
-    return y
+    """A plain tone control and level, the same for every gun and picked by ear on the two rifles: a little
+    more below 200 Hz and above 3 kHz, then only the sharpest points rounded off. Do not turn the bass further
+    up to satisfy a measurement: it makes the shots sound muffled."""
+    return fade(lift(x + 2.4 * band(x, 0.0, 200.0, 1) + 1.5 * band(x, 3000.0, 0.0, 1), 8.0), 0.0002, 0.5)
 
 
 def natural(name: str, folder: str, behind: list, front: list) -> None:
