@@ -206,8 +206,63 @@ def split(x: np.ndarray) -> tuple:
     return (x * w)[:int(BODY * HI)], fade(x * (1.0 - w), 0.001, 0.8)
 
 
+# The guns kept as they were recorded, with their own working parts in each shot: what makes one gun sound
+# unlike another is its timbre, and a shared shape, drive and thump flatten it. name: [working-part takes]
+NATURAL = {
+    "rifle_west": [("AR-15/D_12", .29), ("AR-15/D_13", .33), ("AR-15/D_13", 1.18), ("AR-15/D_11", .39)],
+    "rifle_east": [("AK-47/C_13", .13), ("AK-47/C_1", .26), ("AK-47/C_1", .87)],
+}
+
+
+def lift(x: np.ndarray, db: float) -> np.ndarray:
+    """Louder by `db`, only the sharpest points rounded off. Below 0.7 of full nothing is touched."""
+    x = x / np.abs(x).max() * 10.0 ** (db / 20.0)
+    a = np.abs(x)
+    return np.sign(x) * np.where(a < 0.7, a, 0.7 + 0.3 * np.tanh((a - 0.7) / 0.3))
+
+
+def tone(x: np.ndarray) -> np.ndarray:
+    """A plain tone control, the same for every gun: more below 200 Hz, which the microphones hardly catch,
+    and a little more at the top. It filters and nothing else, so each gun stays itself."""
+    return x + 2.4 * band(x, 0.0, 200.0, 1) + 1.5 * band(x, 3000.0, 0.0, 1)
+
+
+def natural(name: str, folder: str, behind: list, front: list) -> None:
+    own, own_echo, bangs, near_echo, far = [], [], [], [], []
+    works = [pick(f"{GUNS}{t}.wav", 0.22, 150.0, 0.0, at) for t, at in NATURAL[name]]
+    for i, x in enumerate(shots(folder, behind, LONG)):
+        x = fade(lift(tone(band(x, 30.0)), 8.0), 0.0002, 0.5)
+        add(x, works[i % len(works)][:, None].repeat(2, 1), 0.022, 0.30)  # assumption: the bolt, by ear
+        bang, echo = split(x)
+        own.append(bang)
+        own_echo.append(echo)
+    for f in shots(folder, front, LONG):
+        x = fade(lift(tone(band(mono(f), 30.0)), 8.0), 0.0002, 0.5)
+        bang, echo = split(x)
+        bangs.append(bang)
+        near_echo.append(echo)
+        far.append(fade(band(x, 40.0, 8000.0, 1), 0.004, 0.9))
+    scale = max(np.abs(x).max() for x in own)
+    save(f"{name}_own", own)
+    save(f"{name}_own_echo", own_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in own_echo])) / scale)
+    save(f"{name}_near_echo", near_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in near_echo])))
+    save(f"{name}_near", bangs)
+    save(f"{name}_far", far[:3], 0.9)
+    parts = [[], [], []]
+    for x in bangs:
+        x = x / np.abs(x).max() * 1.15
+        under = [sosfiltfilt(butter(2, f, "lowpass", fs=HI, output="sos"), x) for f in (160.0, 1800.0)]
+        for into, y in zip(parts, (under[0], under[1] - under[0], x - under[1])):
+            into.append(y)
+    for part_name, takes in zip(("low", "mid", "high"), parts):
+        save(f"{name}_{part_name}", takes, 0.0)
+
+
 def small_arms() -> None:
     for name, (folder, behind, beside, front) in ARMS.items():
+        if name in NATURAL:
+            natural(name, folder, behind, front)
+            continue
         own, own_echo, bangs, near_echo, far = [], [], [], [], []
         seconds = LONG
         for b, m in zip(shots(folder, behind, seconds), shots(folder, beside, seconds)):
