@@ -1,0 +1,33 @@
+{
+  "sources": {
+    "spl_db": "Peak level 1 m to the side. An M16A4 measured 162 dB at 15 degrees and 153 at 90 further out: https://stacks.cdc.gov/view/cdc/221680/cdc_221680_DS1.pdf. Every figure here is an assumption built on that order of size, set so that calibres and barrels stand in a plausible order.",
+    "speed": "Muzzle velocity, as in Omne Bellum's schemas/small_arms/arms.json.",
+    "barrel_mm": "Published barrel lengths of the usual weapon of each kind. assumption: from general knowledge. A barrel shorter than its cartridge's ref_barrel_mm is louder and deeper.",
+    "body_hz": "Where the blast's spectrum peaks. 650 Hz is measured 90 degrees off an M16A4 (Rasband et al.); the others are an assumption, lower for more powder.",
+    "bore_bullet_g7": "assumption: general knowledge; G7 coefficients as in the game.",
+    "everything_else": "assumption: chosen by ear or by plausibility."
+  },
+  "cartridges": {
+    "5.56": {"g7": 0.151, "bore_mm": 5.7, "bullet_mm": 23.0, "mass_g": 4.02, "ref_barrel_mm": 508},
+    "5.45": {"g7": 0.168, "bore_mm": 5.6, "bullet_mm": 25.5, "mass_g": 3.43, "ref_barrel_mm": 415},
+    "7.62n": {"g7": 0.243, "bore_mm": 7.8, "bullet_mm": 31.5, "mass_g": 11.3, "ref_barrel_mm": 559},
+    "7.62r": {"g7": 0.206, "bore_mm": 7.9, "bullet_mm": 32.3, "mass_g": 9.8, "ref_barrel_mm": 620},
+    "9x19": {"g7": 0.075, "bore_mm": 9.0, "bullet_mm": 15.5, "mass_g": 8.0, "ref_barrel_mm": 125},
+    "9x19_subsonic": {"g7": 0.085, "bore_mm": 9.0, "bullet_mm": 16.5, "mass_g": 9.5, "ref_barrel_mm": 125, "speed": 295},
+    "9x18": {"g7": 0.055, "bore_mm": 9.3, "bullet_mm": 11.5, "mass_g": 6.1, "ref_barrel_mm": 93},
+    "12.7": {"g7": 0.34, "bore_mm": 13.0, "bullet_mm": 59.0, "mass_g": 42.0, "ref_barrel_mm": 1143}
+  },
+  "weapons": {
+    "rifle_west": {"action": "rifle_west", "name": "Rifle 5.56", "kind": "rifle", "cartridge": "5.56", "speed": 948, "barrel_mm": 508, "rpm": 800, "spl_db": 160.0, "rear_db": 17.5, "recording": "rifle_west", "body_hz": 650, "body_ms": 32, "synth": 0.30, "thump": 0.20, "action_gain": 0.45, "action_reach_m": 25},
+    "carbine_west": {"extends": "rifle_west", "name": "Carbine 5.56 (370 mm)", "speed": 884, "barrel_mm": 370},
+    "rifle_east": {"action": "rifle_east", "name": "Assault rifle 5.45", "kind": "rifle", "cartridge": "5.45", "speed": 880, "barrel_mm": 415, "rpm": 650, "spl_db": 161.0, "rear_db": 17.5, "recording": "rifle_east", "body_hz": 560, "body_ms": 38, "synth": 0.30, "thump": 0.28, "action_gain": 0.55, "action_reach_m": 30},
+    "gun_west": {"recording": "lmg_west", "action": "lmg_west", "extends": "rifle_west", "name": "Light machine gun 5.56", "kind": "machine_gun", "speed": 915, "barrel_mm": 465, "rpm": 800, "body_hz": 600, "body_ms": 42, "thump": 0.30, "action_gain": 0.7, "action_reach_m": 40},
+    "gun_east": {"recording": "lmg_east", "action": "lmg_east", "extends": "rifle_east", "name": "Light machine gun 5.45", "kind": "machine_gun", "speed": 960, "barrel_mm": 590, "rpm": 600, "body_hz": 530, "body_ms": 44, "action_gain": 0.7, "action_reach_m": 40},
+    "marksman_west": {"action": "marksman_west", "name": "Marksman rifle 7.62x51", "kind": "marksman", "cartridge": "7.62n", "speed": 795, "barrel_mm": 508, "rpm": 400, "spl_db": 165.0, "rear_db": 17.5, "recording": "marksman_west", "body_hz": 450, "body_ms": 55, "synth": 0.35, "thump": 0.45, "action_gain": 0.3, "action_reach_m": 20},
+    "marksman_east": {"action": "marksman_east", "name": "Marksman rifle 7.62x54R", "kind": "marksman", "cartridge": "7.62r", "speed": 830, "barrel_mm": 620, "rpm": 350, "spl_db": 164.0, "rear_db": 17.5, "recording": "marksman_east", "body_hz": 480, "body_ms": 60, "synth": 0.35, "thump": 0.40, "action_gain": 0.35, "action_reach_m": 20},
+    "pistol_west": {"action": "pistol_west", "name": "Pistol 9x19", "kind": "pistol", "cartridge": "9x19", "speed": 381, "barrel_mm": 125, "rpm": 420, "spl_db": 157.0, "rear_db": 15.0, "recording": "pistol_west", "body_hz": 900, "body_ms": 18, "synth": 0.25, "thump": 0.10, "action_gain": 0.25, "action_reach_m": 10},
+    "pistol_east": {"action": "pistol_east", "name": "Pistol 9x18", "kind": "pistol", "cartridge": "9x18", "speed": 315, "barrel_mm": 93, "rpm": 420, "spl_db": 155.0, "rear_db": 15.0, "recording": "pistol_east", "body_hz": 1000, "body_ms": 16, "synth": 0.25, "thump": 0.08, "action_gain": 0.25, "action_reach_m": 10},
+    "hmg_west": {"action": "lmg_west", "name": "Heavy machine gun 12.7", "kind": "autocannon", "cartridge": "12.7", "speed": 890, "barrel_mm": 1143, "rpm": 550, "spl_db": 172.0, "rear_db": 17.5, "recording": "marksman_west", "body_hz": 260, "body_ms": 90, "synth": 0.60, "thump": 0.80, "action_gain": 0.8, "action_reach_m": 50}
+  },
+  "suppressor": {"spl_db": -28.0, "body_hz_times": 0.7, "synth": 0.15, "top_db": -12.0, "speed_times": 1.01}
+}
