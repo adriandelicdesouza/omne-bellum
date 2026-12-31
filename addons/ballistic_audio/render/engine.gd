@@ -32,6 +32,7 @@ var quality: int = -1 ## Forces a level of detail (0 near, 1 mid, 2 far) on ever
 var stats := {"shots": 0, "events": 0, "culled": 0, "dropped": 0, "stale": 0, "reused": 0, "shed": 0, "merged": 0, "clusters": 0, "cache_hits": 0, "solve_ms": 0.0, "render_ms": 0.0, "late_ms": 0.0, "near": 0, "mid": 0, "far": 0}
 
 var _clock: float = 0.0
+var _mix_in: float = 1.0
 var _waiting: Array[Dictionary] = []
 var _voices: Array[AudioStreamPlayer3D] = []
 var _cache: Dictionary = {}
@@ -55,6 +56,7 @@ func _ready() -> void:
 		v.max_db = 12.0
 		add_child(v)
 		_voices.append(v)
+	BaMix.refresh()
 	BaCrack.warm()
 	preload_sources()
 
@@ -123,6 +125,33 @@ func fire(shot: Dictionary) -> Array:
 		if not muted.has(event["kind"]):
 			_take(event, shot, number)
 	return events
+
+## Any other sound of the place (a step, a hit, a case on the ground, a blast), heard from `at` as the way
+## there leaves it: what air and walls take, the direction it comes from, the listener's stunned ear and the
+## mix. `gain_db` is how loud the game wants it, spreading included; the delay is the caller's. `made` is
+## used instead of the recording of that name.
+func emit(sound: String, at: Vector3, gain_db: float, pitch: float = 1.0, made: PackedFloat32Array = PackedFloat32Array()) -> void:
+	var group := BaMix.group(sound)
+	if gain_db + BaMix.db(group) + trim_db < AUDIBLE_DB:
+		stats["culled"] += 1
+		return
+	if _under_way.size() >= budget * 3:
+		stats["shed"] += 1
+		return
+	var x := made if not made.is_empty() else BaDsp.take(sound, _rng.randi()).duplicate()
+	if x.is_empty():
+		return
+	var way := BaSolver.path(at, listener().origin, scene, air)
+	var event := {"kind": "world", "group": group, "sound": sound, "samples": x, "bands": way["bands"], "dist": way["dist"], "at": way["at"], "level": BaRender.REF_DB + gain_db / compress, "pitch": pitch}
+	var settings := {"compress": compress, "trim_db": trim_db, "lod": 0, "seed": _rng.randi()}
+	var job := {"event": event, "due": _clock, "shot": 0, "shooter": -1, "made": {}, "task": -1, "lod": 0, "extra": [], "key": "", "settings": settings}
+	stats["events"] += 1
+	if threaded:
+		job["task"] = WorkerThreadPool.add_task(_work.bind(job, settings, ""))
+		_under_way.append(job["task"])
+	else:
+		_work(job, settings, "")
+	_waiting.append(job)
 
 func _take(event: Dictionary, shot: Dictionary, number: int) -> void:
 	var dist: float = event.get("dist", 0.0)
@@ -288,6 +317,14 @@ func _process(delta: float) -> void:
 		if WorkerThreadPool.is_task_completed(_under_way[i]):
 			WorkerThreadPool.wait_for_task_completion(_under_way[i])
 			_under_way.remove_at(i)
+	_mix_in -= delta
+	if _mix_in <= 0.0: # the player may have saved a change to the mix
+		_mix_in = 1.0
+		if BaMix.refresh():
+			_mutex.lock()
+			_cache.clear()
+			_like.clear()
+			_mutex.unlock()
 	if paused:
 		return
 	_clock += delta
@@ -324,7 +361,7 @@ func _sound(job: Dictionary) -> void:
 		return
 	stats["render_ms"] = lerpf(stats["render_ms"], float(made.get("ms", stats["render_ms"])), 0.1)
 	var stream: AudioStreamWAV = made["stream"]
-	var gain: float = made["gain_db"]
+	var gain: float = float(made["gain_db"]) + BaMix.db(String(event.get("group", event["kind"])))
 	if not (job["extra"] as Array).is_empty():
 		var x: PackedFloat32Array = (made["samples"] as PackedFloat32Array).duplicate()
 		var one := x.duplicate()
@@ -340,6 +377,7 @@ func _sound(job: Dictionary) -> void:
 	# near the ear, for direction only: distance is in the sound already
 	voice.global_position = ear.origin + (off.normalized() * 5.0 if off.length() > 1.5 and not event.get("own", false) else -ear.basis.z * 0.3)
 	voice.stream = stream
+	voice.pitch_scale = event.get("pitch", 1.0)
 	voice.bus = bus
 	voice.volume_db = gain
 	voice.attenuation_filter_cutoff_hz = muffle_hz

@@ -1,0 +1,5 @@
+{
+	"_how": "How loud each sort of sound is against the rest, in dB (-6 is half as strong, +6 twice). 'whizz' sets the sound of a passing bullet: whiz_peak and whine_peak (strength), wake_hz (pitch of the hiss), whiz_note and whine_note (times that pitch), whiz_m (how near it must pass).",
+	"levels_db": {"muzzle": 0, "shock": 0, "whiz": -7, "echo": 0, "tail": 0, "mech": 0, "weapon": 0, "kit": 0, "step": 0, "casing": 0, "hit": 0, "debris": 0, "blast": 0, "ricochet": 0, "fragment": 0, "ringing": 0, "other": 0},
+	"whizz": {"wake_hz": 4200.0}
+}
