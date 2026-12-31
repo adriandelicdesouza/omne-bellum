@@ -137,28 +137,23 @@ godot --headless --path . --script res://tools/weapons/pack.gd -- /tmp/w
 
 ## Sound
 
-`fight_sound.gd` plays recordings of real rifles and pistols (the machine guns use the rifles' recordings, weighted
-towards the low end). `report` in `arms.json` names the recording of a weapon and `sound` its weight. A shot is a bang and an echo, apart, so that a
-burst has many bangs and one echo. Your own shot is played as recorded. Somebody else's bang is cut into a low, a middle and a high part, and
-for every shot the three are weighed by distance, aim, the air, soft ground and a little chance; the biggest tree or wall about throws it back
-once a burst. Nothing about a shot is pitched. The magazine goes out, in, and the bolt closes at the moments the hands show it. Steps follow
-the ground, hits follow the material, and indoors there is a short room echo.
+Gunfire is worked out, not played back: the ballistic audio engine in `addons/ballistic_audio` takes each shot, the listener, the ground of the
+fight and the air, solves what reaches the ear and when (muzzle report by distance, angle and atmosphere; the bullet's shock wave from its real
+trajectory, only inside its cone; the whiz of a near pass; reflections off walls, trees and high ground; the answer of the place; the action of a
+near weapon), and renders it from the CC0 recordings plus made parts. The engine is developed in the `ballistic-acoustics-sandbox` repository,
+where it can be heard and drawn one shot at a time; change it there and run `tools/sync_to_game.sh`, which a test checks. Weapon profiles are in
+`addons/ballistic_audio/data/weapons.json`.
 
-The bullet's crack is built sample by sample for every shot (`crack_synth.gd`) from `gunshot_acoustics.gd`: an N-shaped wave whose length grows
-with the distance from the path, the ground's reflection when the geometry puts it, returns from the trees and walls around the listener, and
-small returns off the ground. Handguns, rifles (machine guns included), sniper rifles, autocannon and tank guns each have their own crack
-(`CrackSynth.TYPES`); nothing on the soldier level fires the last two yet. It is heard only ahead of the muzzle, inside the bullet's cone, until it stops or falls below the speed of sound.
-In front of a rifle you hear crack, then blast; beside it only a boom; behind it a thin, fainter shot. A round that glances off whines away along its new path, built for it like a crack (`ricochet_synth.gd`); one that comes out of a wall or trunk
-brings chips, splinters or earth with it. A grenade sends fragments whirring and earth falling, and near it, or with another man's muzzle by
-your head, the ears ring: a short tone that dies away within five seconds. The weapon in the player's hands is
-heard too: brought up, let down, rested, shaken by a quick turn or a run, its bolt, belts, pouches and the empty cases on a hard floor.
-Godot dulls every quiet 3D sound by itself, so `SoundBank.OPEN_HZ` switches that off; only distance, walls and stunned ears take high notes away. Over the map, `country_sound.gd` sounds only where there is fighting. To rebuild the files:
+`fight_sound.gd` hands the engine every shot and the ground (rebuilt when something is built during the fight) and plays the rest itself: hits,
+bursts, fragments, ricochets (`ricochet_synth.gd`), footsteps, and the weapon in your own hands (brought up, let down, rested, shaken, reloaded,
+the empty cases on a hard floor). Near a grenade, or with another man's muzzle by your head, the ears ring with a short tone that dies away, and the
+gunfire comes through dulled. Godot dulls every quiet 3D sound by itself, so `SoundBank.OPEN_HZ` switches that off. Over the map, `country_sound.gd` sounds only where there is fighting. To rebuild the files:
 
 ```bash
 python tools/sounds/build.py SOURCES /tmp/w
 godot --headless --path . --script res://tools/sounds/pack.gd -- /tmp/w
 ```
-A near crack is played turned up 8 dB (`CRACK_UP_DB`).
+A near crack is played turned up 8 dB (`crack_up_db` in the engine's `crack.gd`).
 
 ## Not there yet
 

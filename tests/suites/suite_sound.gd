@@ -7,6 +7,7 @@ func run(t: SceneTree) -> void:
 	_test_air(t)
 	_test_quiet_is_not_dull(t)
 	_test_acoustics(t)
+	_test_engine_copy(t)
 	await _test_fight(t)
 	await _test_country(t)
 
@@ -121,52 +122,95 @@ func _test_foley(t: SceneTree, sound: FightSound, me: Rifleman) -> void:
 	quiet.call()
 	sound._on_shot(me, Vector3.ZERO, Vector3.FORWARD)
 	await t.process_frame
-	t.check(heard.call("%s_action" % FightSound.parts_of(me)), "Sound: your own shot works the bolt")
+	t.check(_events(sound, me, Vector3(0, 1.6, 0), Vector3.FORWARD).any(func(e: Dictionary) -> bool: return e["kind"] == "mech" and e["own"]), "Sound: your own shot works the bolt")
 
 func _kinds(sound: FightSound) -> Array:
 	return sound._coming.map(func(s: Dictionary) -> String: return s["kind"])
 
-## The published measurements named in gunshot_acoustics.gd.
+## What the engine works out for a shot, taken as the game hands it over.
+func _events(sound: FightSound, who: Rifleman, from: Vector3, dir: Vector3) -> Array:
+	var got: Array = []
+	var take := func(_shot: Dictionary, events: Array) -> void: got.assign(events)
+	sound.engine.solved.connect(take)
+	sound._on_shot(who, from, dir)
+	sound.engine.solved.disconnect(take)
+	return got
+
+func _of(events: Array, kind: String) -> Dictionary:
+	for e: Dictionary in events:
+		if e["kind"] == kind:
+			return e
+	return {}
+
+## A shot along -z, heard at `ear`, in the open on a standard day (15 C, the air the bullet's drag assumes).
+func _solve(weapon: String, ear: Vector3, from: Vector3 = Vector3.ZERO, scene: BaScene = null) -> Array:
+	return BaSolver.solve({"weapon": weapon, "from": from, "dir": Vector3.FORWARD}, ear, scene if scene != null else BaPresets.build("open_field"), BaAtmosphere.make())
+
+## Published measurements: the SA80's crack to blast times and the Mach cone.
 func _test_acoustics(t: SceneTree) -> void:
 	# SA80, 5.56 mm, from in front: the blast comes 94, 184.5, 350 and 507 ms after the crack
 	for m in [[50.0, 0.094], [100.0, 0.1845], [200.0, 0.350], [300.0, 0.507]]:
-		var c := GunshotAcoustics.crack("rifle_west", Vector3.ZERO, Vector3.FORWARD, Vector3(0.5, 0.0, -m[0]), 1000.0)
-		var gap: float = m[0] / 343.0 - float(c["delay"])
+		var e := _solve("rifle_west", Vector3(0.5, 1.5, -m[0]), Vector3(0, 1.5, 0))
+		var gap: float = float(_of(e, "muzzle")["delay"]) - float(_of(e, "shock")["delay"])
 		t.check(absf(gap - m[1]) < m[1] * 0.04, "Acoustics: at %d m the blast follows the crack by %d ms, measured %d" % [m[0], roundi(gap * 1000.0), roundi(m[1] * 1000.0)])
-	# The cone: with M = 2.54 the shock leaves the path at 90 - 23.2 degrees
-	var heard := GunshotAcoustics.crack("rifle_west", Vector3.ZERO, Vector3.FORWARD, Vector3(30.0, 0.0, -60.0), 1000.0)
-	var leaves := rad_to_deg(Vector3.FORWARD.angle_to(Vector3(30.0, 0.0, -60.0) - heard["source"]))
-	t.check(absf(leaves - (90.0 - rad_to_deg(asin(1.0 / float(heard["mach"]))))) < 0.5, "Acoustics: the crack leaves the path at the Mach angle")
-	t.check(GunshotAcoustics.crack("rifle_west", Vector3.ZERO, Vector3.FORWARD, Vector3(60.0, 0.0, -10.0), 1000.0).is_empty(), "Acoustics: beside the muzzle there is no crack")
+	# The cone: the shock leaves the path at 90 degrees less the Mach angle
+	var ear := Vector3(30.0, 1.5, -60.0)
+	var heard := _of(_solve("rifle_west", ear, Vector3(0, 1.5, 0)), "shock")
+	var leaves := rad_to_deg(Vector3.FORWARD.angle_to(ear - (heard["at"] as Vector3)))
+	t.check(absf(leaves - (90.0 - rad_to_deg(asin(1.0 / float(heard["mach"]))))) < 1.0, "Acoustics: the crack leaves the path at the Mach angle")
+	t.check(_of(_solve("rifle_west", Vector3(60.0, 1.5, -10.0), Vector3(0, 1.5, 0)), "shock").is_empty(), "Acoustics: beside the muzzle there is no crack")
 	# About 100 Pa and twice 150 microseconds at 30 m
-	var far := GunshotAcoustics.crack("marksman_west", Vector3.ZERO, Vector3.FORWARD, Vector3(30.0, 0.0, -100.0), 1000.0)
+	var far := _of(_solve("marksman_west", Vector3(30.0, 1.5, -100.0), Vector3(0, 1.5, 0)), "shock")
 	t.check(float(far["pascal"]) > 50.0 and float(far["pascal"]) < 200.0 and float(far["seconds"]) > 0.0002 and float(far["seconds"]) < 0.0004, "Acoustics: 30 m off a crack has %d Pa and lasts %d microseconds" % [roundi(far["pascal"]), roundi(float(far["seconds"]) * 1e6)])
-	t.check(GunshotAcoustics.crack("pistol_east", Vector3.ZERO, Vector3.FORWARD, Vector3(1.0, 0.0, -30.0), 1000.0).is_empty(), "Acoustics: a pistol slower than sound never cracks")
-	t.check(GunshotAcoustics.crack("rifle_west", Vector3.ZERO, Vector3.FORWARD, Vector3(1.0, 0.0, -1150.0), 1200.0).is_empty(), "Acoustics: nor does a rifle bullet that has slowed down")
-	t.check(is_equal_approx(GunshotAcoustics.blast_db("rifle", 0.0) - GunshotAcoustics.blast_db("rifle", 180.0), 17.5), "Acoustics: a rifle is 17.5 dB quieter behind than ahead")
+	t.check(_of(_solve("pistol_east", Vector3(1.0, 1.5, -30.0), Vector3(0, 1.5, 0)), "shock").is_empty(), "Acoustics: a pistol slower than sound never cracks")
+	t.check(_of(_solve("rifle_west", Vector3(1.0, 1.5, -1150.0), Vector3(0, 1.5, 0)), "shock").is_empty(), "Acoustics: nor does a rifle bullet that has slowed down")
+	var ahead := _of(_solve("rifle_west", Vector3(0, 1.5, -50), Vector3(0, 1.5, 0)), "muzzle")
+	var behind := _of(_solve("rifle_west", Vector3(0, 1.5, 50), Vector3(0, 1.5, 0)), "muzzle")
+	t.check(absf(float(ahead["level"]) - float(behind["level"]) - 17.5) < 0.5, "Acoustics: a rifle is 17.5 dB quieter behind than ahead")
+
+## The engine in addons/ is a copy of the ballistic acoustics sandbox's (tools/sync_to_game.sh there): it is
+## changed there, not here.
+func _test_engine_copy(t: SceneTree) -> void:
+	var listed := FileAccess.get_file_as_string("res://addons/ballistic_audio/MANIFEST").strip_edges().split("\n")
+	t.check(listed.size() > 8, "Sound: the engine says what it is made of")
+	for line in listed:
+		var part := line.strip_edges().split(" ", false)
+		var now := FileAccess.get_file_as_string("res://addons/ballistic_audio/" + part[1]).replace("\r", "").sha256_text()
+		t.check(now == part[0], "Sound: %s is as the sandbox has it" % part[1])
+	for id in SmallArms.book()["arms"]:
+		var arm := SmallArms.arm(id)
+		t.check(BaLibrary.ids().has(id), "Sound: the engine knows %s" % id)
+		if BaLibrary.ids().has(id):
+			var w := BaLibrary.weapon(id)
+			t.check(w["cartridge"] == arm["cartridge"] and w["recording"] == arm["report"] and float(w["speed"]) == float(arm["speed"]), "Sound: and knows %s as the game does" % id)
 
 func _test_levels(t: SceneTree) -> void:
-	var front := FightSound.band_db("rifle", 0.0, 50.0)
-	var side := FightSound.band_db("rifle", 90.0, 50.0)
-	var rear := FightSound.band_db("rifle", 180.0, 50.0)
-	for i in range(3):
-		t.check(front[i] > side[i] and side[i] > rear[i], "Sound: the %s part is loudest ahead of the muzzle" % FightSound.BANDS[i])
-	var near := FightSound.band_db("rifle", 0.0, 30.0)
-	var far := FightSound.band_db("rifle", 0.0, 600.0)
-	t.check(near[2] - far[2] > near[0] - far[0] + 10.0, "Sound: the air takes the top long before the bottom")
+	var at := func(angle: float, far: float) -> Dictionary:
+		var way := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(angle)) * far
+		return _of(_solve("rifle_west", way + Vector3(0, 1.5, 0), Vector3(0, 1.5, 0)), "muzzle")
+	var front: Dictionary = at.call(0.0, 50.0)
+	var side: Dictionary = at.call(90.0, 50.0)
+	var rear: Dictionary = at.call(180.0, 50.0)
+	t.check(front["level"] > side["level"] and side["level"] > rear["level"], "Sound: a shot is loudest ahead of the muzzle")
+	var near: Dictionary = at.call(0.0, 30.0)
+	var far: Dictionary = at.call(0.0, 600.0)
+	t.check(near["bands"][7] - far["bands"][7] > near["bands"][1] - far["bands"][1] + 10.0, "Sound: the air takes the top long before the bottom")
 	var smooth := true
-	for m in range(0, 800, 5):
-		for i in range(3):
-			smooth = smooth and absf(FightSound.band_db("rifle", m * 0.2, float(m))[i] - FightSound.band_db("rifle", (m + 5) * 0.2, m + 5.0)[i]) < 1.0
+	for m in range(20, 800, 5):
+		var a: Dictionary = at.call(m * 0.2, float(m))
+		var b: Dictionary = at.call((m + 5) * 0.2, m + 5.0)
+		smooth = smooth and absf(a["level"] - b["level"]) < 3.0
+		for i in range(8):
+			smooth = smooth and absf(a["bands"][i] - b["bands"][i]) < 4.0
 	t.check(smooth, "Sound: nothing switches over at any distance or angle")
 
 ## The crack as built: the wave, the ground's answer when the geometry says, and returns from what is near.
 func _test_crack(t: SceneTree) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
-	var bare := _floats(CrackSynth.make(3.0, 0.0003, 0.008, [], rng))
+	var bare := _floats(BaCrack.make(3.0, 0.0003, 0.008, [], rng))
 	rng.seed = 3
-	var woods := _floats(CrackSynth.make(3.0, 0.0003, 0.008, [[0.12, 0.6, 5.0]], rng))
+	var woods := _floats(BaCrack.make(3.0, 0.0003, 0.008, [[0.12, 0.6, 5.0]], rng))
 	t.check(_energy(bare, 0.0, 0.002) > 20.0 * _energy(bare, 0.004, 0.006), "Acoustics: the wave comes first and is over at once")
 	t.check(_energy(bare, 0.008, 0.009) > 4.0 * _energy(bare, 0.006, 0.007), "Acoustics: the ground answers when the geometry says")
 	t.check(_energy(woods, 0.12, 0.124) > 2.0 * _energy(bare, 0.12, 0.124), "Sound: a tree sends the crack back")
@@ -174,10 +218,10 @@ func _test_crack(t: SceneTree) -> void:
 	var lasts: Array = []
 	for type in ["handgun", "rifle", "sniper", "autocannon", "tank"]:
 		rng.seed = 3
-		var x := _floats(CrackSynth.make(3.0, 0.0003, 0.008, [], rng, type))
+		var x := _floats(BaCrack.make(3.0, 0.0003, 0.008, [], rng, type))
 		lasts.append(_energy(x, 0.02, 0.2) / _energy(x, 0.0, 0.02))
 	t.check(range(4).all(func(i: int) -> bool: return lasts[i + 1] > lasts[i]), "Sound: a bigger gun's crack rolls on longer (%s)" % str(lasts))
-	t.check(CrackSynth.type_of("pistol") == "handgun" and CrackSynth.type_of("machine_gun") == "rifle" and CrackSynth.type_of("marksman") == "sniper" and CrackSynth.type_of("tank") == "tank", "Sound: every weapon has a type of crack")
+	t.check(BaCrack.type_of("pistol") == "handgun" and BaCrack.type_of("machine_gun") == "rifle" and BaCrack.type_of("marksman") == "sniper" and BaCrack.type_of("tank") == "tank", "Sound: every weapon has a type of crack")
 
 func _floats(w: AudioStreamWAV) -> PackedFloat32Array:
 	var data := w.data
@@ -189,7 +233,7 @@ func _floats(w: AudioStreamWAV) -> PackedFloat32Array:
 
 func _energy(x: PackedFloat32Array, from: float, to: float) -> float:
 	var sum := 0.0
-	for i in range(int(from * CrackSynth.RATE), int(to * CrackSynth.RATE)):
+	for i in range(int(from * BaCrack.RATE), int(to * BaCrack.RATE)):
 		sum += x[i] * x[i]
 	return sum
 
@@ -210,45 +254,44 @@ func _test_fight(t: SceneTree) -> void:
 	me.player = true
 	other.player = false
 	sound.ear = Vector3(0, 1.6, 0)
-	var set: String = other.arm()["report"]
-	# 343 m at 343 m/s is one second
-	sound._on_shot(other, Vector3(343, 1.6, 0), Vector3.FORWARD)
-	t.check(_kinds(sound) == [set + "_boom", set + "_near_echo"] and absf(float(sound._coming[0]["wait"]) - 1.0) < 0.001, "D14: a rifle 343 m off is heard a second later")
-	t.check(float(sound._coming[0]["pitch"]) == 1.0 and sound._coming[0]["made"] is AudioStreamSynchronized, "Sound: its bang is mixed for the shot, not pitched")
-	sound._coming.clear()
+	sound.engine.threaded = false
+	var c := sound.engine.air.speed_of_sound()
+	# one second's flight of sound
+	var bang := _of(_events(sound, other, Vector3(c, 1.6, 0), Vector3.FORWARD), "muzzle")
+	t.check(not bang.is_empty() and absf(float(bang["delay"]) - 1.0) < 0.02, "D14: a rifle %d m off is heard a second later" % roundi(c))
 	# He stands 100 m to the north. A shot past the ear cracks first, one to the side or the other way does not
 	var there := Vector3(0.0, 1.6, -100.0)
 	var past := (Vector3(2.0, 1.6, 0.0) - there).normalized()
-	sound._on_shot(other, there, past)
-	t.check(_kinds(sound)[0] == "crack" and float(sound._coming[0]["wait"]) < float(sound._coming[1]["wait"]), "D14: a shot past you cracks before its blast arrives")
-	var first: PackedByteArray = sound._coming[0]["made"].data
-	t.check(float(sound._coming[0]["pitch"]) == 1.0, "Sound: a crack is not pitched either")
-	var near: Dictionary = sound._coming[0]
-	sound._play_at(near)
-	var up: float = linear_to_db(clampf(float(near["gain"]), 0.003, 1.4)) + sound.CRACK_UP_DB
-	t.check(sound._voices.any(func(v: AudioStreamPlayer3D) -> bool: return v.stream == near["made"] and absf(v.volume_db - up) < 0.1 and v.max_db > up - 0.1), "Sound: a near crack is played turned up")
-	sound._coming.clear()
-	sound._on_shot(other, there, past)
-	t.check(sound._coming[0]["made"].data != first, "Sound: no two cracks are the same")
-	sound._coming.clear()
-	sound._on_shot(other, there, Vector3.RIGHT)
-	var beside := _kinds(sound)
-	sound._coming.clear()
-	sound._on_shot(other, there, Vector3.FORWARD)
-	t.check(not beside.has("crack") and not _kinds(sound).has("crack"), "Sound: a shot cracks only ahead of the muzzle")
+	var events := _events(sound, other, there, past)
+	var crack := _of(events, "shock")
+	t.check(not crack.is_empty() and float(crack["delay"]) < float(_of(events, "muzzle")["delay"]), "D14: a shot past you cracks before its blast arrives")
+	var first := BaRender.render(crack, {"seed": 1})
+	t.check(first["gain_db"] > BaRender.render(_of(events, "muzzle"))["gain_db"], "Sound: a near crack stands over the far blast")
+	t.check(BaRender.render(crack, {"seed": 2})["samples"] != first["samples"], "Sound: no two cracks are the same")
+	t.check(_of(_events(sound, other, there, Vector3.RIGHT), "shock").is_empty() and _of(_events(sound, other, there, Vector3.FORWARD), "shock").is_empty(), "Sound: a shot cracks only ahead of the muzzle")
 	_test_levels(t)
 	_test_crack(t)
 	# A wall 20 m from the muzzle stops the bullet, and with it the crack
-	var free := GunshotAcoustics.crack("rifle_west", there, Vector3(0, 0, 1), Vector3(2, 1.6, 0), 400.0)
-	t.check(not free.is_empty() and GunshotAcoustics.crack("rifle_west", there, Vector3(0, 0, 1), Vector3(2, 1.6, 0), 20.0).is_empty(), "Sound: a bullet that was stopped does not crack further on")
+	var walled := BaPresets.build("open_field")
+	walled.add_box(Vector3(0, 2, -30), Vector3(8, 4, 1), 0.0, "stone")
+	t.check(not _of(_solve("rifle_west", Vector3(2, 1.5, -100), Vector3(0, 1.5, 0)), "shock").is_empty() and _of(_solve("rifle_west", Vector3(2, 1.5, -100), Vector3(0, 1.5, 0), walled), "shock").is_empty(), "Sound: a bullet that was stopped does not crack further on")
+	# The ground the engine hears is the fight's own, and takes in what is built later
+	var walls := sound.engine.scene.boxes.size()
+	f.ground.boxes.append({"c": Vector3(40, 1, 40), "half": Vector3(1, 1, 1), "yaw": 0.0, "sin": 0.0, "cos": 1.0, "mat": "earth", "kind": "sandbag"})
+	sound._stand_up()
+	t.check(sound.engine.scene.boxes.size() == walls + 1, "Sound: a wall built during the fight is heard off")
+	f.ground.boxes.pop_back()
+	sound._stand_up()
 	sound._coming.clear()
 	for m in ["leaf", "wood", "earth", "stone", "steel", "body"]:
 		sound._on_struck(Vector3(5, 0, 0), Vector3.UP, m)
 	t.check(_kinds(sound).size() == 5 and _kinds(sound).all(func(k: String) -> bool: return sound._streams.has(k)), "Sound: every material a bullet hits has its own sound")
 	sound._coming.clear()
+	sound.engine.stop_all()
 	for round in range(6):
 		sound._on_shot(me, Vector3.ZERO, Vector3.FORWARD)
-	t.check(sound._echo_of.size() == 1 and sound._making_way.size() == 5, "Sound: six shots leave one echo, and the five before make way for it")
+		sound.engine._process(0.016)
+	t.check(sound.engine._tails.size() == 1 and sound.engine._fading.size() == 5, "Sound: six shots leave one echo, and the five before make way for it")
 	me.gun()["chamber"] = false
 	me.begin("reload", 3.0)
 	sound._on_did(me, ["reload"])

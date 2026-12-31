@@ -1,0 +1,67 @@
+class_name BaAtmosphere
+extends RefCounted
+## The air sound travels through. Uniform: one temperature, humidity, pressure and wind everywhere.
+##
+## Sources:
+## ISO 9613-1:1993, attenuation of sound by atmospheric absorption (the formulas below, as given in
+## https://en.wikibooks.org/wiki/Engineering_Acoustics/Outdoor_Sound_Propagation).
+## Speed of sound in dry air, 331.3 sqrt(1 + t / 273.15): 343.2 m/s at 20 C.
+
+## Centres of the octave bands every loss is worked out in, Hz.
+const BANDS: Array[float] = [63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
+
+var temperature_c: float = 15.0
+var humidity: float = 0.7 ## Relative, 0 to 1.
+var pressure_kpa: float = 101.325
+var wind := Vector3.ZERO ## m/s, the way the air is going.
+
+var _alpha := PackedFloat32Array()
+var _alpha_for := Vector3.INF
+
+static func make(p_temperature_c: float = 15.0, p_humidity: float = 0.7, p_wind: Vector3 = Vector3.ZERO, p_pressure_kpa: float = 101.325) -> BaAtmosphere:
+	var a := BaAtmosphere.new()
+	a.temperature_c = p_temperature_c
+	a.humidity = p_humidity
+	a.wind = p_wind
+	a.pressure_kpa = p_pressure_kpa
+	return a
+
+func speed_of_sound() -> float:
+	return 331.3 * sqrt(1.0 + temperature_c / 273.15)
+
+## The speed a sound gets on with in this direction: the air carries it.
+func speed_towards(direction: Vector3) -> float:
+	return speed_of_sound() + wind.dot(direction.normalized())
+
+## Decibels lost a metre at one frequency (ISO 9613-1).
+func absorption(hz: float) -> float:
+	var t := temperature_c + 273.15
+	var rel := t / 293.15
+	var pr := pressure_kpa / 101.325
+	var psat := pow(10.0, -6.8346 * pow(273.16 / t, 1.261) + 4.6151)
+	var h := humidity * 100.0 * psat / pr
+	var oxygen := pr * (24.0 + 4.04e4 * h * (0.02 + h) / (0.391 + h))
+	var nitrogen := pr * pow(rel, -0.5) * (9.0 + 280.0 * h * exp(-4.17 * (pow(rel, -1.0 / 3.0) - 1.0)))
+	var f2 := hz * hz
+	return 8.686 * f2 * (1.84e-11 / pr * sqrt(rel) + pow(rel, -2.5) * (
+		0.01275 * exp(-2239.1 / t) / (oxygen + f2 / oxygen) + 0.1068 * exp(-3352.0 / t) / (nitrogen + f2 / nitrogen)))
+
+## Decibels a metre in each of BANDS.
+func band_absorption() -> PackedFloat32Array:
+	var key := Vector3(temperature_c, humidity, pressure_kpa)
+	if key != _alpha_for:
+		_alpha_for = key
+		_alpha.resize(BANDS.size())
+		for i in range(BANDS.size()):
+			_alpha[i] = absorption(BANDS[i])
+	return _alpha
+
+## Extra loss against the wind, far off: sound is bent up and passes over the listener.
+## assumption: up to 10 dB at 5 m/s upwind, coming in between 60 and 400 m. Downwind changes nothing.
+func shadow_db(from: Vector3, to: Vector3) -> float:
+	var way := to - from
+	var far := way.length()
+	if far < 1.0:
+		return 0.0
+	var against := clampf(-wind.dot(way / far) / 5.0, 0.0, 1.0)
+	return 10.0 * against * smoothstep(60.0, 400.0, far)

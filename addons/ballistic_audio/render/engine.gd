@@ -1,0 +1,311 @@
+class_name BaEngine
+extends Node
+## Plays the battle: solves each shot, renders each event (far ones off the main thread and cached) and
+## sounds it when it gets to the listener. Voices are pooled; what cannot be heard is culled and counted.
+
+signal solved(shot: Dictionary, events: Array) ## For anything that wants to draw what was worked out.
+signal sounded(event: Dictionary)
+
+const VOICES: int = 64
+const MID_M: float = 120.0 ## Beyond: fewer reflections.
+const FAR_M: float = 450.0 ## Beyond: renders are shared by weapon, distance and angle.
+const MERGE_M: float = 600.0 ## Beyond: fire from one quarter at one moment is one sound.
+const MERGE_SEC: float = 0.35
+const SECTOR_DEG: float = 30.0
+const AUDIBLE_DB: float = -52.0
+const VARIANTS: int = 4
+
+var scene: BaScene = BaScene.new()
+var air: BaAtmosphere = BaAtmosphere.make()
+var listener_of: Callable = Callable() ## () -> Transform3D; the camera without one.
+var compress: float = BaRender.COMPRESS
+var trim_db: float = 0.0
+var muffle_hz: float = 20500.0 ## A game turns this down for a stunned ear.
+var bus: StringName = &"Master"
+var paused: bool = false: set = set_paused
+var threaded: bool = true
+
+var stats := {"shots": 0, "events": 0, "culled": 0, "dropped": 0, "merged": 0, "cache_hits": 0, "solve_ms": 0.0, "render_ms": 0.0, "late_ms": 0.0, "near": 0, "mid": 0, "far": 0}
+
+var _clock: float = 0.0
+var _waiting: Array[Dictionary] = []
+var _voices: Array[AudioStreamPlayer3D] = []
+var _cache: Dictionary = {}
+var _tails: Dictionary = {} ## shooter -> voice with its last tail
+var _fading: Array[AudioStreamPlayer3D] = []
+var _rng := RandomNumberGenerator.new()
+var _crack_lock := Mutex.new() ## The crack maker keeps takes of its own.
+var _clusters: Dictionary = {}
+var _mutex := Mutex.new()
+var _making: Dictionary = {} ## key -> renders of it under way
+
+func _ready() -> void:
+	for i in range(VOICES):
+		var v := AudioStreamPlayer3D.new()
+		v.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+		v.panning_strength = 0.8
+		v.attenuation_filter_cutoff_hz = 20500.0 # or Godot dulls whatever plays quietly
+		v.max_db = 12.0
+		add_child(v)
+		_voices.append(v)
+	BaCrack.warm()
+	preload_sources()
+
+## Every recording any weapon asks for, loaded before the first shot (and before any thread reads them).
+static func preload_sources() -> void:
+	for id in BaLibrary.ids():
+		var set_name: String = BaLibrary.weapon(id)["recording"]
+		for part in ["own", "low", "mid", "high", "own_echo", "near_echo", "action"]:
+			BaDsp.takes(set_name + "_" + part)
+
+func listener() -> Transform3D:
+	if listener_of.is_valid():
+		return listener_of.call()
+	var cam := get_viewport().get_camera_3d()
+	return cam.global_transform if cam != null else Transform3D.IDENTITY
+
+func active_voices() -> int:
+	return _voices.filter(func(v: AudioStreamPlayer3D) -> bool: return v.playing).size()
+
+func pending() -> int:
+	return _waiting.size()
+
+func projectiles() -> int:
+	var shots: Dictionary = {}
+	for job in _waiting:
+		if job["event"]["kind"] in ["shock", "whiz"]:
+			shots[job["shot"]] = true
+	return shots.size()
+
+func stop_all() -> void:
+	for job in _waiting:
+		_join(job)
+	_waiting.clear()
+	_clusters.clear()
+	for v in _voices:
+		v.stop()
+
+## Forgets the shared renders, after anything they depend on has changed.
+func flush() -> void:
+	_mutex.lock()
+	_cache.clear()
+	_mutex.unlock()
+	stats["late_ms"] = 0.0
+
+func set_paused(value: bool) -> void:
+	paused = value
+	for v in _voices:
+		v.stream_paused = value
+
+## `shot` as BaSolver.solve takes it, with `shooter` (any id) so that one man's burst shares one tail.
+## Returns the events worked out.
+func fire(shot: Dictionary) -> Array:
+	var ear := listener()
+	var began := Time.get_ticks_usec()
+	var events := BaSolver.solve(shot, ear.origin, scene, air)
+	stats["solve_ms"] = lerpf(stats["solve_ms"], (Time.get_ticks_usec() - began) / 1000.0, 0.2)
+	stats["shots"] += 1
+	var number: int = stats["shots"]
+	solved.emit(shot, events)
+	for event: Dictionary in events:
+		_take(event, shot, number)
+	return events
+
+func _take(event: Dictionary, shot: Dictionary, number: int) -> void:
+	var dist: float = event.get("dist", 0.0)
+	var level: float = event.get("level", BaRender.REF_DB)
+	if event["kind"] in ["muzzle", "echo", "tail"] and compress * (level - BaRender.REF_DB) + trim_db < AUDIBLE_DB:
+		stats["culled"] += 1
+		return
+	var lod := 0 if dist < MID_M else (1 if dist < FAR_M else 2)
+	if event["kind"] == "muzzle":
+		stats[["near", "mid", "far"][lod]] += 1
+	if event["kind"] == "muzzle" and dist > MERGE_M and _merge(event, level):
+		return
+	stats["events"] += 1
+	var job := {"event": event, "due": _clock + float(event["delay"]), "shot": number, "shooter": shot.get("shooter", number), "made": {}, "task": -1, "lod": lod, "extra": []}
+	if event["kind"] == "muzzle" and dist > MERGE_M:
+		_clusters[_cluster_of(event)] = job
+	var key := _key(event, lod, shot)
+	job["key"] = key
+	var settings := {"compress": compress, "trim_db": trim_db, "lod": lod, "seed": _rng.randi()}
+	job["settings"] = settings
+	if key != "":
+		_mutex.lock()
+		var ready: int = (_cache.get(key, []) as Array).size()
+		var coming: int = _making.get(key, 0)
+		if ready + coming >= VARIANTS: # enough of this one exist or are on their way: wait for one of those
+			_mutex.unlock()
+			stats["cache_hits"] += 1
+			_waiting.append(job)
+			return
+		_making[key] = coming + 1
+		_mutex.unlock()
+	# your own shot cannot wait for a thread; nothing else is due so soon
+	if threaded and not (event.get("own", false) and event["kind"] in ["muzzle", "mech"]):
+		job["task"] = WorkerThreadPool.add_task(_work.bind(job, settings, key))
+	else:
+		_work(job, settings, key)
+	_waiting.append(job)
+
+## One of the renders kept under this key, at this event's own loudness. Empty if there is none yet.
+func _shared(job: Dictionary) -> Dictionary:
+	_mutex.lock()
+	var shared: Array = _cache.get(job["key"], [])
+	var out: Dictionary = {} if shared.is_empty() else (shared[_rng.randi() % shared.size()] as Dictionary).duplicate()
+	var none_coming: bool = out.is_empty() and int(_making.get(job["key"], 0)) == 0
+	_mutex.unlock()
+	if none_coming: # it was forgotten: make it now
+		_work(job, job["settings"], job["key"])
+		return job["made"]
+	if not out.is_empty():
+		var level: float = job["event"].get("level", BaRender.REF_DB)
+		out["gain_db"] = compress * (level - BaRender.REF_DB) + trim_db + float(out["off_db"])
+		if (out["samples"] as PackedFloat32Array).is_empty():
+			out["gain_db"] = -80.0
+	return out
+
+func _work(job: Dictionary, settings: Dictionary, key: String) -> void:
+	var began := Time.get_ticks_usec()
+	var cracks: bool = job["event"]["kind"] in ["shock", "whiz"]
+	if cracks:
+		_crack_lock.lock()
+	var made := BaRender.render(job["event"], settings)
+	if cracks:
+		_crack_lock.unlock()
+	made["off_db"] = float(made["gain_db"]) - settings["compress"] * (float(job["event"].get("level", BaRender.REF_DB)) - BaRender.REF_DB) - settings["trim_db"]
+	made["stream"] = BaDsp.wav(made["samples"])
+	job["made"] = made
+	_mutex.lock()
+	stats["render_ms"] = lerpf(stats["render_ms"], (Time.get_ticks_usec() - began) / 1000.0, 0.1)
+	if key != "":
+		var shared: Array = _cache.get(key, [])
+		if shared.size() < VARIANTS:
+			shared.append(made)
+			_cache[key] = shared
+		_making[key] = maxi(0, int(_making.get(key, 0)) - 1)
+		if _cache.size() > 400:
+			_cache.erase(_cache.keys()[0])
+	_mutex.unlock()
+
+## The same weapon heard the same way sounds the same, so a few renders of it are enough: far off by weapon,
+## distance and angle; near by the places of both to a metre or so, which covers a burst.
+func _key(event: Dictionary, lod: int, shot: Dictionary) -> String:
+	var kind: String = event["kind"]
+	if kind == "mech":
+		return ""
+	var w: Dictionary = event["weapon"]
+	var out := "%s %s %d %d %d %d" % [kind, w["name"], roundi(float(w["speed"]) / 10.0), int(w.get("suppressed", false)), int(event.get("own", false)), int(event.get("blocked", false))]
+	if kind in ["shock", "whiz"]:
+		return out + " %d %d %d %s" % [roundi(log(maxf(0.5, event["miss"])) * 3.0), roundi(float(event["mach"]) * 5.0), int(event.get("cracks", false)), (listener().origin / 4.0).round()]
+	out += " %d %d %d %d" % [roundi(log(maxf(1.0, event["dist"])) * 6.0), roundi(float(event.get("angle", 0.0)) / 30.0),
+		roundi(float(event.get("rt60", 0.0)) * 4.0), roundi(float(event.get("open", 0.0)) * 4.0)]
+	if kind == "echo":
+		out += " %s" % (event["at"] as Vector3).round()
+	if lod == 0 and not event.get("own", false):
+		out += " %s %s" % [((shot["from"] as Vector3) / 2.0).round(), (listener().origin / 2.0).round()]
+	return out
+
+func _cluster_of(event: Dictionary) -> String:
+	var off: Vector3 = (event["at"] as Vector3) - listener().origin
+	var sector := roundi(rad_to_deg(atan2(off.x, off.z)) / SECTOR_DEG)
+	return "%d %d" % [sector, int((_clock + float(event["delay"])) / MERGE_SEC)]
+
+## Joins a far shot to one already on its way from that quarter at that moment.
+func _merge(event: Dictionary, level: float) -> bool:
+	var job: Dictionary = _clusters.get(_cluster_of(event), {})
+	if job.is_empty() or (job["extra"] as Array).size() >= 12:
+		return job.size() > 0
+	var late := _clock + float(event["delay"]) - float(job["due"])
+	(job["extra"] as Array).append([maxf(0.0, late), db_to_linear(compress * (level - float(job["event"]["level"])))])
+	stats["merged"] += 1
+	return true
+
+func _process(delta: float) -> void:
+	for v in _fading:
+		v.volume_db -= 420.0 * delta
+		if v.volume_db < -60.0:
+			v.stop()
+	_fading = _fading.filter(func(v: AudioStreamPlayer3D) -> bool: return v.playing)
+	if paused:
+		return
+	_clock += delta
+	var still: Array[Dictionary] = []
+	for job in _waiting:
+		var due: float = job["due"]
+		# a far cluster waits a moment longer to gather what else comes
+		if due > _clock or (job["task"] >= 0 and not WorkerThreadPool.is_task_completed(job["task"])):
+			still.append(job)
+			continue
+		_join(job)
+		if (job["made"] as Dictionary).is_empty():
+			job["made"] = _shared(job)
+			if (job["made"] as Dictionary).is_empty():
+				still.append(job)
+				continue
+		stats["late_ms"] = maxf(stats["late_ms"], (_clock - due) * 1000.0)
+		_sound(job)
+	_waiting = still
+	for key in _clusters.keys():
+		if float(_clusters[key]["due"]) <= _clock:
+			_clusters.erase(key)
+
+func _join(job: Dictionary) -> void:
+	if job["task"] >= 0:
+		WorkerThreadPool.wait_for_task_completion(job["task"])
+		job["task"] = -1
+
+func _sound(job: Dictionary) -> void:
+	var event: Dictionary = job["event"]
+	var made: Dictionary = job["made"]
+	if (made["samples"] as PackedFloat32Array).is_empty():
+		return
+	var stream: AudioStreamWAV = made["stream"]
+	var gain: float = made["gain_db"]
+	if not (job["extra"] as Array).is_empty():
+		var x: PackedFloat32Array = (made["samples"] as PackedFloat32Array).duplicate()
+		var one := x.duplicate()
+		for more: Array in job["extra"]:
+			x = BaDsp.add(x, one, minf(1.0, more[1]), int(float(more[0]) * BaDsp.RATE))
+		stream = BaDsp.wav(x)
+	var voice := _voice(gain)
+	if voice == null:
+		stats["dropped"] += 1
+		return
+	var ear := listener()
+	var off: Vector3 = (event["at"] as Vector3) - ear.origin
+	# near the ear, for direction only: distance is in the sound already
+	voice.global_position = ear.origin + (off.normalized() * 5.0 if off.length() > 1.5 and not event.get("own", false) else -ear.basis.z * 0.3)
+	voice.stream = stream
+	voice.bus = bus
+	voice.volume_db = gain
+	voice.attenuation_filter_cutoff_hz = muffle_hz
+	voice.play()
+	voice.stream_paused = paused
+	if event["kind"] == "tail":
+		var before: AudioStreamPlayer3D = _tails.get(job["shooter"])
+		if before != null and before != voice and before.playing:
+			_fading.append(before)
+		_tails[job["shooter"]] = voice
+	sounded.emit(event)
+
+## A silent voice, or else the quietest one if it is quieter than the newcomer.
+func _voice(gain: float) -> AudioStreamPlayer3D:
+	var quietest: AudioStreamPlayer3D = null
+	for v in _voices:
+		if not v.playing:
+			return _reuse(v)
+		if quietest == null or v.volume_db < quietest.volume_db:
+			quietest = v
+	return _reuse(quietest) if quietest.volume_db < gain else null
+
+func _reuse(v: AudioStreamPlayer3D) -> AudioStreamPlayer3D:
+	_fading.erase(v)
+	for id in _tails.keys():
+		if _tails[id] == v:
+			_tails.erase(id)
+	return v
+
+func _exit_tree() -> void:
+	for job in _waiting:
+		_join(job)

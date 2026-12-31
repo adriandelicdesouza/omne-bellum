@@ -1,34 +1,15 @@
 class_name FightSound
 extends SoundBank
-## The sound of a firefight. Reports travel at 343 m/s, a near bullet cracks before its rifle is heard
-## (D14), and walls, distance and a stunned ear take the edge off. There is no steady background noise.
-## A shot is two sounds, the bang and the land's answer: a burst bangs many times, but its echo is
-## started afresh with every round and rolls out once. Neither is pitched. Somebody else's bang is mixed for
-## each shot from its low, middle and high part by distance and aim; the crack is built by CrackSynth.
+## The sound of a firefight. Gunfire, the bullet's crack and whiz and the land's answer come from the
+## ballistic audio engine (addons/ballistic_audio, D14); this hands it each shot and the ground, and plays
+## everything else: hits, bursts, ricochets, footsteps and the handling of one's own weapon.
 
 const RICOCHET_M: float = 110.0 ## A glancing round or a fragment is heard this far.
 const DEBRIS_M: float = 45.0
 const RING_SHOT_M: float = 2.5 ## Another man's muzzle this near leaves the ears ringing.
 const RING_FRAG_M: float = 16.0
 const RING_LEAST: float = 0.12
-const BANDS: Array[String] = ["low", "mid", "high"] ## Below 160 Hz, up to 1800 Hz, and above.
-const REAR_DB: Array[float] = [14.0, 20.0, 10.0] ## Front to rear for a rifle, band by band: GunshotAcoustics [2], the lowest a guess.
-const AIR_DB_M: Array[float] = [0.0004, 0.005, 0.029] ## What the air takes a metre at about 100, 1000 and 4000 Hz, 20 C.
-const GROUND_DB: float = 6.0 ## assumption: soft ground swallows this much of the middle band by GROUND_M.
-const GROUND_M: float = 200.0
-const SPREAD_DB: float = 6.0 ## assumption: how much the bang loses against the land's answer by SPREAD_M.
-const SPREAD_M: float = 220.0
-const AROUND_M: float = 60.0 ## Trees and walls this near the listener send sounds back.
-const BACKS: int = 14 ## The strongest of them, for a crack.
 const HITS_HEARD_M: float = 70.0
-const TURN_SHARE: float = 0.7 ## assumption: how much of the real difference between front and rear is played, since distance is shown shortened too.
-const CRACK_M: float = 3.0 ## The distance from the path at which a 5.56 mm crack is as loud as LOUD_CRACK.
-const LOUD_CRACK: float = 1.0 ## assumption: it should cut through everything but your own rifle
-const CRACK_UP_DB: float = 8.0 ## assumption: at 1 m a rifle's crack then peaks about as high as your own shot.
-const BOOM: float = 1.25 ## assumption: set by measurement against your own rifle
-const CRACKS_A_FRAME: int = 2 ## Building one takes a few milliseconds; past this the last one is heard again.
-const CRACK_LEAST: float = 0.05 ## Fainter ones are left out.
-const FADE_DB_SEC: float = 420.0 ## How fast an echo makes way for the next.
 const GROUND: Array[String] = ["step_field", "step_road", "step_road", "step_mud"] ## By FightGround.mark.
 ## What a reload sounds like and when, as a share of its time. HeldWeapon shows the same moments.
 const RELOAD: Array = [["out", 0.13], ["pouch", 0.34], ["in", 0.60], ["bolt", 0.76]]
@@ -37,36 +18,35 @@ const FOLEY_DB: float = -14.0 ## assumption: clear in a quiet moment, gone under
 const HERE: Array[String] = ["cloth", "dig", "smoke", "weapon_up", "weapon_down", "weapon_rattle", "weapon_rest", "pouch", "get_down", "brass", "belt", "mag_drop", "ringing", "debris_earth", "debris_stone", "debris_wood", "grenade_impact", "hit_earth", "hit_stone", "hit_wood", "hit_body", "hit_steel", "step_field", "step_road", "step_mud"]
 
 var fight: Firefight
+var engine: BaEngine
 var ear := Vector3.ZERO
 var deafened: float = 0.0 ## Falls back to 0 by itself after a close blast.
 var indoors: bool = false ## A roof over the listener.
 var _coming: Array[Dictionary] = []
-var _echo_of: Dictionary = {} ## id of a man -> the player his last echo is on
-var _making_way: Array[Node] = []
 var _look_up: float = 0.0
 var _was: Dictionary = {} ## What the player's man was doing a moment ago.
 var _rattled: float = 0.0
-var _around: Array = [] ## [place, size] of what stands near the listener
-var _around_at := Vector3.INF
+var _built_from := Vector2i(-1, -1) ## Boxes and trees the engine's ground was made of.
 var ringing: float = 0.0 ## How loud the ears still ring, 0 to 1; dies with the recording.
 var _ring: AudioStreamPlayer
 var _rng := RandomNumberGenerator.new()
-var _built_in: int = -1
-var _built: int = 0
-var _last_crack: AudioStream
-var _bounced: Dictionary = {} ## id of a man -> when his bang last came back off something
 
 func _open() -> void:
 	for kind in HERE:
 		fetch(kind)
-	for id in SmallArms.book()["arms"]:
-		for part in ["own", "own_echo", "near_echo", "low", "mid", "high"]:
-			fetch("%s_%s" % [SmallArms.arm(id)["report"], part])
 	for set in ["rifle_west", "rifle_east", "pistol_west"]:
 		for part in ["out", "in", "bolt", "empty", "action"]:
 			fetch("%s_%s" % [set, part])
 	for set in ["rifle_west", "rifle_east"]:
 		fetch(set + "_switch")
+	BaDsp.sounds = SoundBank.FOLDER # the game keeps the recordings; the engine reads them from there
+	engine = BaEngine.new()
+	engine.listener_of = _ear_pose
+	add_child(engine)
+
+func _ear_pose() -> Transform3D:
+	var cam := get_viewport().get_camera_3d()
+	return Transform3D(cam.global_basis if cam != null else Basis.IDENTITY, ear)
 
 func watch(p_fight: Firefight) -> void:
 	fight = p_fight
@@ -76,6 +56,24 @@ func watch(p_fight: Firefight) -> void:
 	fight.pierced.connect(_on_pierced)
 	fight.burst.connect(_on_burst)
 	fight.did.connect(_on_did)
+	engine.air = BaAtmosphere.make(-5.0 if fight.ground.terrain == "snow" else 15.0, 0.7, fight.ground.air.wind) # assumption: the temperature
+	_built_from = Vector2i(-1, -1)
+	_stand_up()
+
+## Hands the engine the ground as it now stands: walls, sandbags, trunks, hedges and the lie of the land.
+func _stand_up() -> void:
+	var now := Vector2i(fight.ground.boxes.size(), fight.ground.trees.size())
+	if now == _built_from:
+		return
+	_built_from = now
+	var scene := BaScene.new()
+	scene.ground_mat = String({"snow": "snow", "desert": "sand"}.get(fight.ground.terrain, "grass"))
+	scene.height_of = fight.ground.height
+	for box in fight.ground.boxes:
+		scene.boxes.append(box)
+	for tree in fight.ground.trees:
+		scene.trees.append(tree)
+	engine.scene = scene
 
 func _process(delta: float) -> void:
 	deafened = maxf(0.0, deafened - delta * 0.28)
@@ -84,13 +82,13 @@ func _process(delta: float) -> void:
 	if _look_up <= 0.0 and fight != null:
 		_look_up = 0.25
 		indoors = not fight.ground.trace(ear, ear + Vector3.UP * 5.0).is_empty()
+		_stand_up()
 	if fight != null:
 		_handle(fight.player(), delta)
-	for p in _making_way:
-		p.volume_db -= FADE_DB_SEC * delta
-		if p.volume_db < -60.0:
-			p.stop()
-	_making_way = _making_way.filter(func(p: Node) -> bool: return p.playing)
+	var stunned := minf(1.0, deafened)
+	engine.trim_db = linear_to_db(1.0 - 0.6 * stunned)
+	engine.muffle_hz = OPEN_HZ * (1.0 - 0.85 * stunned)
+	engine.bus = &"Air1" if deafened > 0.55 else &"Master" # the engine works out rooms by itself
 	var waiting: Array[Dictionary] = []
 	for s in _coming:
 		s["wait"] = float(s["wait"]) - delta
@@ -100,9 +98,9 @@ func _process(delta: float) -> void:
 			_play_at(s)
 	_coming = waiting
 
-## Sends a sound off from a place; it is heard when it gets here. `echo_of` is whose shot this is the echo of.
-## A `made` sound was built for this one shot; what the air takes of it is in it already.
-func send(kind: String, at: Vector3, loud: float, pitch: float = 1.0, late: float = -1.0, echo_of: int = -1, made: AudioStream = null) -> void:
+## Sends a sound off from a place; it is heard when it gets here. A `made` sound was built for this once;
+## what the air takes of it is in it already.
+func send(kind: String, at: Vector3, loud: float, pitch: float = 1.0, late: float = -1.0, made: AudioStream = null) -> void:
 	if _coming.size() > 140 or loud < 0.004:
 		return
 	var far := ear.distance_to(at)
@@ -110,7 +108,7 @@ func send(kind: String, at: Vector3, loud: float, pitch: float = 1.0, late: floa
 	if far > 6.0 and fight != null and not fight.ground.trace(at, ear).is_empty():
 		hz = minf(hz, air_hz(far)) * 0.5
 		loud *= 0.72
-	_coming.append({"kind": kind, "at": at, "gain": loud, "hz": hz, "pitch": pitch, "echo_of": echo_of, "made": made, "wait": far / AudioAcoustics.SPEED_OF_SOUND_MPS if late < 0.0 else late})
+	_coming.append({"kind": kind, "at": at, "gain": loud, "hz": hz, "pitch": pitch, "made": made, "wait": far / AudioAcoustics.SPEED_OF_SOUND_MPS if late < 0.0 else late})
 
 static func air_hz(far: float) -> float:
 	return clampf(22000.0 / (1.0 + far * 0.006), 1200.0, 22000.0)
@@ -125,181 +123,25 @@ func _play_at(s: Dictionary) -> void:
 	var gain: float = s["gain"] * (1.0 - 0.6 * minf(1.0, deafened))
 	if gain < 0.004:
 		return
-	var v := _play_world(s["kind"], s["at"], gain, float(s["hz"]) * (1.0 - 0.7 * minf(1.0, deafened)), s["pitch"], s.get("made"))
-	if s["kind"] == "crack" and v != null: # the same sound, only turned up
-		v.max_db = 12.0
-		v.volume_db += CRACK_UP_DB
-	if int(s.get("echo_of", -1)) >= 0 and v != null:
-		_new_echo(s["echo_of"], v)
-
-func _new_echo(whose: int, now: Node) -> void:
-	var before: Node = _echo_of.get(whose)
-	if before != null and before.playing:
-		_making_way.append(before)
-	_echo_of[whose] = now
-
-func _free_voice() -> AudioStreamPlayer3D:
-	var v := super()
-	_let_go(v)
-	return v
-
-## A voice that was given to something else is nobody's echo any more.
-func _let_go(voice: Node) -> void:
-	_making_way.erase(voice)
-	for id in _echo_of.keys():
-		if _echo_of[id] == voice:
-			_echo_of.erase(id)
-
-func play_local(kind: String, volume_db: float = -8.0, pitch: float = 1.0, bus: StringName = &"Master") -> AudioStreamPlayer:
-	var p := super(kind, volume_db, pitch, bus)
-	if p != null:
-		_let_go(p)
-	return p
+	_play_world(s["kind"], s["at"], gain, float(s["hz"]) * (1.0 - 0.7 * minf(1.0, deafened)), s["pitch"], s.get("made"))
 
 func _here() -> StringName:
 	return &"Room" if indoors else (&"Air1" if deafened > 0.55 else &"Master")
 
 func _on_shot(who: Rifleman, from: Vector3, dir: Vector3) -> void:
-	var set: String = who.arm()["report"]
-	var tilt: float = (1.0 - float(who.arm()["sound"])) * 30.0 # a heavier gun on the same cartridge booms more
+	var arm := who.arm()
+	var round_id: String = who.gun()["id"]
+	var over := {"cartridge": arm["cartridge"], "speed": float(SmallArms.arm(round_id)["speed"])}
+	if not fight.bullets.is_empty() and fight.bullets.back()["by"] == who.id: # this very round's speed
+		over["speed"] = (fight.bullets.back()["vel"] as Vector3).length()
+	engine.fire({"weapon": round_id, "from": from, "dir": dir, "own": who.player, "over": over, "shooter": who.id})
 	if who.player:
-		var bang := play_local(set + "_own", 0.0, 1.0, _here())
-		if bang != null:
-			bang.pitch_scale = 1.0
-		var echo := play_local(set + "_own_echo", 0.0 if not indoors else -9.0)
-		if echo != null:
-			echo.pitch_scale = 1.0
-			_new_echo(who.id, echo)
-		play_local(parts_of(who) + "_action", -7.0, 1.0, _here())
 		if fight.ground.mark(who.pos.x, who.pos.z) in [1, 2]: # only a hard floor rings
 			_coming.append({"kind": "brass", "at": who.pos + Vector3(randf_range(0.4, 1.2), 0.0, 0.0).rotated(Vector3.UP, who.yaw), "gain": 0.09, "hz": 20000.0, "pitch": randf_range(0.92, 1.08), "wait": randf_range(0.45, 0.62)})
 		return
 	var far := ear.distance_to(from)
 	if far < RING_SHOT_M:
 		ring(0.45 * (1.0 - far / RING_SHOT_M) + 0.15)
-	_crack(who, from, dir)
-	var angle := GunshotAcoustics.off_axis(from, dir, ear)
-	var levels := band_db(who.arm()["kind"], angle, far)
-	levels[0] += tilt
-	levels[2] -= tilt
-	var land := others_gain(far) # the echo comes from all round, whichever way he shoots
-	var made := _mix(set, levels)
-	send(set + "_boom", from, land * BOOM, 1.0, -1.0, -1, made)
-	send(set + "_near_echo", from, land, 1.0, -1.0, who.id)
-	_bounce(who.id, set, from, land, made)
-
-## How loud the low, middle and high part of a bang are, in dB against what was recorded ahead of the muzzle:
-## the aim turns the middle most, the air takes the top, soft ground the middle, and distance the front of it.
-static func band_db(kind: String, angle: float, far: float) -> Array:
-	var out: Array = []
-	var turned := 1.0 if kind != "pistol" else 15.0 / 17.5 # GunshotAcoustics [1]
-	for i in range(BANDS.size()):
-		var db: float = REAR_DB[i] * turned * (0.5 - angle / 180.0) * TURN_SHARE
-		db -= AIR_DB_M[i] * far + SPREAD_DB * smoothstep(0.0, SPREAD_M, far)
-		if i == 1:
-			db -= GROUND_DB * smoothstep(15.0, GROUND_M, far)
-		out.append(db)
-	return out
-
-## One bang: a take's three parts, played together at these levels. The air is rough, so no two are alike.
-func _mix(set: String, levels: Array) -> AudioStream:
-	var parts: Array = BANDS.map(func(b: String) -> AudioStream: return _streams.get("%s_%s" % [set, b]))
-	if parts.has(null):
-		return null
-	var takes: int = (parts[0] as AudioStreamRandomizer).streams_count
-	var take := _rng.randi_range(0, takes - 1)
-	var out := AudioStreamSynchronized.new()
-	out.stream_count = BANDS.size()
-	for i in range(BANDS.size()):
-		out.set_sync_stream(i, (parts[i] as AudioStreamRandomizer).get_stream(take))
-		out.set_sync_stream_volume(i, float(levels[i]) + _rng.randf_range(-1.5, 1.5))
-	return out
-
-## The nearest trees and walls to the listener. Looked up again once he has moved.
-func _stands_around() -> Array:
-	if _around_at.distance_squared_to(ear) > 25.0:
-		_around_at = ear
-		_around = []
-		for tree in fight.ground.trees:
-			var at: Vector3 = tree["pos"] + Vector3.UP * float(tree["size"]) * 0.5
-			if at.distance_squared_to(ear) < AROUND_M * AROUND_M:
-				_around.append([at, float(tree["size"]) * 0.3])
-		for box in fight.ground.boxes:
-			var half: Vector3 = box["half"]
-			if box["mat"] != "leaf" and box["c"].distance_squared_to(ear) < AROUND_M * AROUND_M and half.y > 0.3:
-				_around.append([box["c"], maxf(half.x, half.z) * minf(half.y, 2.0)])
-	return _around
-
-## A bang thrown back by the biggest thing about: later by the longer way, from its direction, and weaker.
-## Once for a burst. assumption: the strength, size against the way from it to the ear.
-func _bounce(who: int, set: String, from: Vector3, loud: float, made: AudioStream) -> void:
-	if made == null or fight == null or float(_bounced.get(who, -10.0)) > Time.get_ticks_msec() * 0.001 - 0.4:
-		return
-	var best: Array = []
-	var most := 0.05
-	for thing in _stands_around():
-		var back: float = float(thing[1]) / (float(thing[1]) + (thing[0] as Vector3).distance_to(ear))
-		if back > most and (thing[0] as Vector3).distance_to(from) + (thing[0] as Vector3).distance_to(ear) - ear.distance_to(from) > 12.0:
-			most = back
-			best = thing
-	if best.is_empty():
-		return
-	_bounced[who] = Time.get_ticks_msec() * 0.001
-	var way: float = from.distance_to(best[0]) + (best[0] as Vector3).distance_to(ear)
-	send(set + "_bounce", best[0], loud * most * 1.5, 1.0, way / AudioAcoustics.SPEED_OF_SOUND_MPS, -1, made)
-
-## Your own rifle is by far the loudest thing in your ears, so everybody else's starts well below it.
-## assumption: by ear a real one 30 m off is some 25 dB down; 9 dB keeps far fights audible on speakers.
-static func others_gain(far: float) -> float:
-	return 0.55 / pow(1.0 + far / 40.0, 0.8)
-
-## The bullet's own crack. Only those ahead of the muzzle get it, whoever it was meant for.
-func _crack(who: Rifleman, from: Vector3, dir: Vector3) -> void:
-	if dir.dot(ear - from) <= 0.0:
-		return
-	var stop := fight.ground.trace(from, from + dir * 400.0) # the fields end before that
-	var c := GunshotAcoustics.crack(who.gun()["id"], from, dir, ear, from.distance_to(stop["pos"]) if not stop.is_empty() else 400.0)
-	if c.is_empty():
-		return
-	# assumption: half of the real fall-off in decibels, as with the blast
-	var loud := minf(1.4, LOUD_CRACK * sqrt(float(c["pascal"]) / _usual_crack()))
-	loud *= float(CrackSynth.TYPES[CrackSynth.type_of(who.arm()["kind"])]["level"])
-	if loud > CRACK_LEAST:
-		if _built_in != Engine.get_process_frames():
-			_built_in = Engine.get_process_frames()
-			_built = 0
-		if _built < CRACKS_A_FRAME or _last_crack == null:
-			_built += 1
-			_last_crack = _build_crack(who.gun()["id"], from, dir, c, stop)
-		send("crack", c["source"], loud, 1.0, float(c["delay"]), -1, _last_crack)
-
-## The crack of this bullet where the listener stands: the wave, the ground's answer to it, and what the
-## trees and walls about send back, each by the way the shock really takes to it and on to the ear.
-func _build_crack(arm_id: String, from: Vector3, dir: Vector3, c: Dictionary, stop: Dictionary) -> AudioStream:
-	var source: Vector3 = c["source"]
-	var high := maxf(0.2, source.y - fight.ground.height(source.x, source.z))
-	var mine := maxf(0.2, ear.y - fight.ground.height(ear.x, ear.z))
-	var flat := Vector2(source.x - ear.x, source.z - ear.z).length()
-	var ground_late := (Vector2(flat, high + mine).length() - Vector2(flat, high - mine).length()) / GunshotAcoustics.C
-	var reach := from.distance_to(stop["pos"]) if not stop.is_empty() else 400.0
-	var backs: Array = []
-	for thing in _stands_around():
-		var there := GunshotAcoustics.crack(arm_id, from, dir, thing[0], reach)
-		if there.is_empty():
-			continue
-		var on: float = (thing[0] as Vector3).distance_to(ear)
-		var late: float = float(there["delay"]) + on / GunshotAcoustics.C - float(c["delay"])
-		var much: float = float(there["pascal"]) / float(c["pascal"]) * float(thing[1]) / (float(thing[1]) + on)
-		if late > 0.001 and late < CrackSynth.SECONDS - 0.02 and much > 0.02:
-			backs.append([late, minf(much, 0.8), there["miss"]])
-	backs.sort_custom(func(a: Array, b: Array) -> bool: return a[1] > b[1])
-	return CrackSynth.make(c["miss"], c["seconds"], ground_late, backs.slice(0, BACKS), _rng, CrackSynth.type_of(SmallArms.arm(arm_id)["kind"]))
-
-## The pressure of a 5.56 mm crack at the muzzle's speed, CRACK_M from the path.
-static func _usual_crack() -> float:
-	var b: Dictionary = SmallArms.cartridge("rifle_west")
-	var mach := float(SmallArms.arm("rifle_west")["speed"]) / GunshotAcoustics.C
-	return GunshotAcoustics.peak(mach, CRACK_M, float(b["bore_mm"]) * 0.001, float(b["bullet_mm"]) * 0.001)
 
 func _on_struck(at: Vector3, _normal: Vector3, material: String) -> void:
 	var far := ear.distance_to(at)
@@ -337,7 +179,7 @@ func _shrapnel(at: Vector3, far: float) -> void:
 		for i in range(5):
 			var way := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(0.05, 0.7), _rng.randf_range(-1.0, 1.0)).normalized()
 			var passes := at + way * _rng.randf_range(3.0, 14.0)
-			send("fragment", passes, 0.5 / (1.0 + ear.distance_to(passes) * 0.06), 1.0, far / AudioAcoustics.SPEED_OF_SOUND_MPS + _rng.randf_range(0.02, 0.18), -1, RicochetSynth.make(_rng.randf_range(250.0, 600.0), true, _rng))
+			send("fragment", passes, 0.5 / (1.0 + ear.distance_to(passes) * 0.06), 1.0, far / AudioAcoustics.SPEED_OF_SOUND_MPS + _rng.randf_range(0.02, 0.18), RicochetSynth.make(_rng.randf_range(250.0, 600.0), true, _rng))
 	if far < DEBRIS_M:
 		for i in range(2):
 			var lands := at + Vector3(_rng.randf_range(-4.0, 4.0), 0.0, _rng.randf_range(-4.0, 4.0))
@@ -349,7 +191,7 @@ func _on_skipped(at: Vector3, dir: Vector3, speed: float, _material: String) -> 
 		return
 	var on := at + dir * minf(6.0, ear.distance_to(at) * 0.5)
 	var loud := 0.7 * clampf(speed / 500.0, 0.3, 1.0) / (1.0 + ear.distance_to(on) * 0.05)
-	send("ricochet", on, loud, 1.0, at.distance_to(ear) / AudioAcoustics.SPEED_OF_SOUND_MPS, -1, RicochetSynth.make(speed, false, _rng))
+	send("ricochet", on, loud, 1.0, at.distance_to(ear) / AudioAcoustics.SPEED_OF_SOUND_MPS, RicochetSynth.make(speed, false, _rng))
 
 ## What a round knocks out of the far side of a wall or a trunk.
 func _on_pierced(at: Vector3, _dir: Vector3, _speed: float, material: String) -> void:
