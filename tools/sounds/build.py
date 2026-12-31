@@ -231,7 +231,7 @@ def tone(x: np.ndarray) -> np.ndarray:
     """A plain tone control and level, the same for every gun and picked by ear on the two rifles: a little
     more below 200 Hz and above 3 kHz, then only the sharpest points rounded off. Do not turn the bass further
     up to satisfy a measurement: it makes the shots sound muffled."""
-    return fade(lift(x + 2.4 * band(x, 0.0, 200.0, 1) + 1.5 * band(x, 3000.0, 0.0, 1), 8.0), 0.0002, 0.5)
+    return fade(lift(x + 2.4 * band(x, 0.0, 200.0, 1) + 1.5 * band(x, 3000.0, 0.0, 1), 19), 0.0002, 0.5)
 
 
 def natural(name: str, folder: str, behind: list, front: list) -> None:
