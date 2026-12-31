@@ -14,6 +14,7 @@ const MERGE_SEC: float = 0.35
 const SECTOR_DEG: float = 30.0
 const AUDIBLE_DB: float = -52.0
 const VARIANTS: int = 4
+const LATE_MAX: float = 0.3 ## A sound this overdue is left out: heard late, it would be a shot that never was.
 const CACHE_DB: float = 1.5 ## Renders are shared only between events whose losses agree this closely in every band.
 
 var scene: BaScene = BaScene.new()
@@ -28,7 +29,7 @@ var threaded: bool = true
 var muted: Array = [] ## Kinds of event left unplayed, to hear the rest alone.
 var quality: int = -1 ## Forces a level of detail (0 near, 1 mid, 2 far) on every shot; -1 goes by distance.
 
-var stats := {"shots": 0, "events": 0, "culled": 0, "dropped": 0, "merged": 0, "clusters": 0, "cache_hits": 0, "solve_ms": 0.0, "render_ms": 0.0, "late_ms": 0.0, "near": 0, "mid": 0, "far": 0}
+var stats := {"shots": 0, "events": 0, "culled": 0, "dropped": 0, "stale": 0, "reused": 0, "shed": 0, "merged": 0, "clusters": 0, "cache_hits": 0, "solve_ms": 0.0, "render_ms": 0.0, "late_ms": 0.0, "near": 0, "mid": 0, "far": 0}
 
 var _clock: float = 0.0
 var _waiting: Array[Dictionary] = []
@@ -40,6 +41,10 @@ var _rng := RandomNumberGenerator.new()
 var _clusters: Dictionary = {}
 var _mutex := Mutex.new()
 var _making: Dictionary = {} ## key -> renders of it under way
+var _like: Dictionary = {} ## "kind weapon lod" -> the latest render of that sort, to fall back on when busy
+var _under_way: Array[int] = [] ## Tasks handed to the pool and not yet seen finished.
+## Renders allowed under way at once before the engine starts to save work.
+var budget: int = maxi(4, OS.get_processor_count() - 2)
 
 func _ready() -> void:
 	for i in range(VOICES):
@@ -80,10 +85,11 @@ func projectiles() -> int:
 	return shots.size()
 
 func stop_all() -> void:
-	for job in _waiting:
-		_join(job)
 	_waiting.clear()
 	_clusters.clear()
+	for task in _under_way:
+		WorkerThreadPool.wait_for_task_completion(task)
+	_under_way.clear()
 	for v in _voices:
 		v.stop()
 
@@ -91,6 +97,7 @@ func stop_all() -> void:
 func flush() -> void:
 	_mutex.lock()
 	_cache.clear()
+	_like.clear()
 	_mutex.unlock()
 	stats["late_ms"] = 0.0
 
@@ -148,11 +155,51 @@ func _take(event: Dictionary, shot: Dictionary, number: int) -> void:
 		_making[key] = coming + 1
 		_mutex.unlock()
 	# your own shot cannot wait for a thread; nothing else is due so soon
-	if threaded and not (event.get("own", false) and event["kind"] in ["muzzle", "mech"]):
-		job["task"] = WorkerThreadPool.add_task(_work.bind(job, settings, key))
-	else:
+	if not threaded or (event.get("own", false) and event["kind"] in ["muzzle", "mech"]):
 		_work(job, settings, key)
+		_waiting.append(job)
+		return
+	if _under_way.size() >= budget: # busy: a like sound will do, or for the lesser parts none
+		var like := _borrow(job, _family(event, lod))
+		if like.is_empty() and (not (event["kind"] in ["muzzle", "shock"]) or _under_way.size() >= budget * 3):
+			stats["shed"] += 1
+			_give_up(key)
+			return
+		if not like.is_empty():
+			stats["reused"] += 1
+			_give_up(key)
+			job["key"] = ""
+			job["made"] = like
+			_waiting.append(job)
+			return
+	job["task"] = WorkerThreadPool.add_task(_work.bind(job, settings, key), dist < MID_M)
+	_under_way.append(job["task"])
 	_waiting.append(job)
+
+func _family(event: Dictionary, lod: int) -> String:
+	return "%s %s %d %d" % [event["kind"], (event.get("weapon", {}) as Dictionary).get("name", ""), lod, int(event.get("blocked", false))]
+
+## The render of this key will not be made after all.
+func _give_up(key: String) -> void:
+	if key == "":
+		return
+	_mutex.lock()
+	_making[key] = maxi(0, int(_making.get(key, 0)) - 1)
+	_mutex.unlock()
+
+## A finished render at this event's own loudness.
+func _borrow(job: Dictionary, family: String) -> Dictionary:
+	_mutex.lock()
+	var like: Dictionary = _like.get(family, {})
+	var out := {} if like.is_empty() else like.duplicate()
+	_mutex.unlock()
+	if not out.is_empty():
+		_fit(out, job["event"])
+	return out
+
+func _fit(made: Dictionary, event: Dictionary) -> void:
+	var level: float = event.get("level", BaRender.REF_DB)
+	made["gain_db"] = -80.0 if (made["samples"] as PackedFloat32Array).is_empty() else compress * (level - BaRender.REF_DB) + trim_db + float(made["off_db"])
 
 ## One of the renders kept under this key, at this event's own loudness. Empty if there is none yet.
 func _shared(job: Dictionary) -> Dictionary:
@@ -165,10 +212,7 @@ func _shared(job: Dictionary) -> Dictionary:
 		_work(job, job["settings"], job["key"])
 		return job["made"]
 	if not out.is_empty():
-		var level: float = job["event"].get("level", BaRender.REF_DB)
-		out["gain_db"] = compress * (level - BaRender.REF_DB) + trim_db + float(out["off_db"])
-		if (out["samples"] as PackedFloat32Array).is_empty():
-			out["gain_db"] = -80.0
+		_fit(out, job["event"])
 	return out
 
 func _work(job: Dictionary, settings: Dictionary, key: String) -> void:
@@ -179,6 +223,7 @@ func _work(job: Dictionary, settings: Dictionary, key: String) -> void:
 	job["made"] = made
 	made["ms"] = (Time.get_ticks_usec() - began) / 1000.0 # the main thread keeps the statistics
 	_mutex.lock()
+	_like[_family(job["event"], int(settings["lod"]))] = made
 	if key != "":
 		var shared: Array = _cache.get(key, [])
 		if shared.size() < VARIANTS:
@@ -238,6 +283,10 @@ func _process(delta: float) -> void:
 		if v.volume_db < -60.0:
 			v.stop()
 	_fading = _fading.filter(func(v: AudioStreamPlayer3D) -> bool: return v.playing)
+	for i in range(_under_way.size() - 1, -1, -1):
+		if WorkerThreadPool.is_task_completed(_under_way[i]):
+			WorkerThreadPool.wait_for_task_completion(_under_way[i])
+			_under_way.remove_at(i)
 	if paused:
 		return
 	_clock += delta
@@ -245,14 +294,20 @@ func _process(delta: float) -> void:
 	for job in _waiting:
 		var due: float = job["due"]
 		# a far cluster waits a moment longer to gather what else comes
-		if due > _clock or (job["task"] >= 0 and not WorkerThreadPool.is_task_completed(job["task"])):
+		var working: bool = job["task"] >= 0 and _under_way.has(job["task"])
+		if due > _clock or (working and _clock - due <= LATE_MAX):
 			still.append(job)
 			continue
-		_join(job)
+		if working: # too late to be of use; the render still goes into the cache
+			stats["stale"] += 1
+			continue
 		if (job["made"] as Dictionary).is_empty():
 			job["made"] = _shared(job)
 			if (job["made"] as Dictionary).is_empty():
-				still.append(job)
+				if _clock - due > LATE_MAX:
+					stats["stale"] += 1
+				else:
+					still.append(job)
 				continue
 		stats["late_ms"] = maxf(stats["late_ms"], (_clock - due) * 1000.0)
 		_sound(job)
@@ -260,11 +315,6 @@ func _process(delta: float) -> void:
 	for key in _clusters.keys():
 		if float(_clusters[key]["due"]) <= _clock:
 			_clusters.erase(key)
-
-func _join(job: Dictionary) -> void:
-	if job["task"] >= 0:
-		WorkerThreadPool.wait_for_task_completion(job["task"])
-		job["task"] = -1
 
 func _sound(job: Dictionary) -> void:
 	var event: Dictionary = job["event"]
@@ -319,5 +369,4 @@ func _reuse(v: AudioStreamPlayer3D) -> AudioStreamPlayer3D:
 	return v
 
 func _exit_tree() -> void:
-	for job in _waiting:
-		_join(job)
+	stop_all()
