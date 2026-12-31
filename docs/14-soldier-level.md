@@ -140,9 +140,14 @@ godot --headless --path . --script res://tools/weapons/pack.gd -- /tmp/w
 Gunfire is worked out, not played back: the ballistic audio engine in `addons/ballistic_audio` takes each shot, the listener, the ground of the
 fight and the air, solves what reaches the ear and when (muzzle report by distance, angle and atmosphere; the bullet's shock wave from its real
 trajectory, only inside its cone; the whiz of a near pass; reflections off walls, trees and high ground; the answer of the place; the action of a
-near weapon), and renders it from the CC0 recordings plus made parts. Every gun has its own report and working parts. No free recording of a light machine gun was found, so a Springfield 1917 stands in for the 5.56 mm gun and an SKS for the 5.45 mm one, and the small pistol's parts are the other pistol's played a little higher. The engine is developed in the `ballistic-acoustics-sandbox` repository,
+near weapon), and renders it from the CC0 recordings plus made parts. Every gun has its own report and working parts, kept close to how they were recorded. No free recording of a light machine gun was found, so a Springfield 1917 stands in for the 5.56 mm gun and an SKS for the 5.45 mm one. The engine is developed in the `ballistic-acoustics-sandbox` repository,
 where it can be heard and drawn one shot at a time; change it there and run `tools/sync_to_game.sh`, which a test checks. Weapon profiles are in
 `addons/ballistic_audio/data/weapons.json`.
+
+Every other sound of the place (hits, blasts, fragments, ricochets, footsteps, cases landing on road, soil, mud, snow or boards) is also played by
+the engine, which takes from it what air and walls on the way take. Your own hands and feet are at your ear and only take the mix. How loud each
+sort is, and how a passing bullet sounds, is in `addons/ballistic_audio/data/mix.json`; a player's `audio_mix.json` in the game's user folder is
+added on top and is read again when saved.
 
 `fight_sound.gd` hands the engine every shot and the ground (rebuilt when something is built during the fight) and plays the rest itself: hits,
 bursts, fragments, ricochets (`ricochet_synth.gd`), footsteps, and the weapon in your own hands (brought up, let down, rested, shaken, reloaded,

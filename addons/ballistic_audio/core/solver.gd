@@ -98,6 +98,19 @@ static func solve(shot: Dictionary, ear: Vector3, scene: BaScene, air: BaAtmosph
 		event["toward"] = ((event["at"] as Vector3) - ear).normalized()
 	return out
 
+## For a sound that is not a shot: what the way to the ear takes of it, and where it seems to come from.
+static func path(from: Vector3, ear: Vector3, scene: BaScene, air: BaAtmosphere) -> Dictionary:
+	var dist := from.distance_to(ear)
+	var bands := _travel_bands(from, ear, dist, scene, air)
+	var at := from
+	if dist > 2.0:
+		var blocked := scene.obstruction(from, ear, air.speed_of_sound())
+		for i in range(8):
+			bands[i] -= blocked["db"][i]
+		if blocked["blocked"]:
+			at = ear + ((blocked["edge"] as Vector3) - ear).normalized() * dist
+	return {"dist": dist, "bands": bands, "at": at}
+
 ## What air takes on the way, per band.
 static func _travel_bands(from: Vector3, ear: Vector3, dist: float, _scene: BaScene, air: BaAtmosphere) -> PackedFloat32Array:
 	var alpha := air.band_absorption()

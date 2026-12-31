@@ -18,6 +18,8 @@ static func render(event: Dictionary, settings: Dictionary = {}) -> Dictionary:
 	var lod: int = settings.get("lod", 0)
 	var gain := compress * (float(event.get("level", REF_DB)) - REF_DB) + trim
 	match event["kind"]:
+		"world": # any other sound of the place: a step, a hit, a case on the ground
+			return {"samples": BaDsp.eq(event["samples"], event["bands"]), "gain_db": gain}
 		"muzzle":
 			return {"samples": _muzzle(event, lod, rng), "gain_db": minf(3.0, gain)}
 		"echo":

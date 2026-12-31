@@ -295,7 +295,7 @@ func _test_fight(t: SceneTree) -> void:
 	me.gun()["chamber"] = false
 	me.begin("reload", 3.0)
 	sound._on_did(me, ["reload"])
-	t.check(_kinds(sound).filter(func(k: String) -> bool: return k != "brass").size() == 4, "Sound: an empty weapon is reloaded in four moves")
+	t.check(_kinds(sound).filter(func(k: String) -> bool: return not k.begins_with("brass")).size() == 4, "Sound: an empty weapon is reloaded in four moves")
 	me.action = {}
 	for p in sound._local:
 		p.stop()

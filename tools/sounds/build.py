@@ -206,8 +206,94 @@ def split(x: np.ndarray) -> tuple:
     return (x * w)[:int(BODY * HI)], fade(x * (1.0 - w), 0.001, 0.8)
 
 
+# The guns kept as they were recorded, with their own working parts in each shot: what makes one gun sound
+# unlike another is its timbre, and a shared shape, drive and thump flatten it. name: [working-part takes]
+NATURAL = {
+    "rifle_west": [("AR-15/D_12", .29), ("AR-15/D_13", .33), ("AR-15/D_13", 1.18), ("AR-15/D_11", .39)],
+    "rifle_east": [("AK-47/C_13", .13), ("AK-47/C_1", .26), ("AK-47/C_1", .87)],
+    "lmg_west": [("1917/B_5", .94), ("1917/B_14", 1.32)],
+    "lmg_east": [("SKS/U_4", 1.74), ("SKS/U_2", 3.30)],
+    "marksman_west": [("Tikka/W_12", .30), ("Tikka/W_10", .30)],
+    "marksman_east": [("SKS/U_5", 1.17), ("SKS/U_6", .88)],
+    "pistol_west": [("Walther PPQ/X_16", .89), ("Walther PPQ/X_17", 1.14)],
+    "pistol_east": [("Bersa/F_17", .98), ("Bersa/F_9", 1.89)],
+}
+
+
+def lift(x: np.ndarray, db: float) -> np.ndarray:
+    """Louder by `db`, only the sharpest points rounded off. Below 0.7 of full nothing is touched."""
+    x = x / np.abs(x).max() * 10.0 ** (db / 20.0)
+    a = np.abs(x)
+    return np.sign(x) * np.where(a < 0.7, a, 0.7 + 0.3 * np.tanh((a - 0.7) / 0.3))
+
+
+def weigh(x: np.ndarray) -> tuple:
+    """(weight below 200 Hz, sharpness) of the first twelfth of a second, as the game's tests measure them."""
+    y = resample_poly(mono(x)[:int(0.09 * HI)], RATE, HI)[:4000]
+    k = 1.0 - np.exp(-2.0 * np.pi * 200.0 / RATE)
+    under = np.empty_like(y)
+    now = 0.0
+    for i, v in enumerate(y):
+        now += k * (v - now)
+        under[i] = now
+    rest = y - under
+    middle = float((rest ** 2).sum()) + 1e-12
+    return float((under ** 2).sum()) / middle, float((np.diff(rest, prepend=0.0) ** 2).sum()) / middle
+
+
+def tone(x: np.ndarray) -> np.ndarray:
+    """A plain tone control and level: filters and nothing else, so each gun stays itself. It is turned only as
+    far as this gun needs to have the weight and edge the game asks of every shot."""
+    squared = lift(x, 8.0)
+    low, high = 1.0, 0.0
+    for _ in range(14):
+        y = squared + low * band(squared, 0.0, 200.0, 1) + high * band(squared, 3000.0, 0.0, 1)  # after the lift, so that nothing clips it away
+        y = fade(y / np.abs(y).max() * 0.98, 0.0002, 0.5)
+        deep, sharp = weigh(y)
+        if deep >= 0.46 and sharp >= 0.075:  # a margin over the tests, which hear it packed and at 44.1 kHz
+            break
+        low *= 1.35 if deep < 0.46 else 1.0
+        high = high * 1.4 + 0.4 if sharp < 0.075 else high
+    return y
+
+
+def natural(name: str, folder: str, behind: list, front: list) -> None:
+    own, own_echo, bangs, near_echo, far = [], [], [], [], []
+    works = [pick(f"{GUNS}{t}.wav", 0.22, 150.0, 0.0, at) for t, at in NATURAL[name]]
+    for i, x in enumerate(shots(folder, behind, LONG)):
+        x = tone(band(x, 30.0))
+        add(x, works[i % len(works)][:, None].repeat(2, 1), 0.022, 0.30)  # assumption: the bolt, by ear
+        bang, echo = split(x)
+        own.append(bang)
+        own_echo.append(echo)
+    for f in shots(folder, front, LONG):
+        x = tone(band(mono(f), 30.0))
+        bang, echo = split(x)
+        bangs.append(bang)
+        near_echo.append(echo)
+        far.append(fade(band(x, 40.0, 8000.0, 1), 0.004, 0.9))
+    scale = max(np.abs(x).max() for x in own)
+    save(f"{name}_own", own)
+    save(f"{name}_own_echo", own_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in own_echo])) / scale)
+    save(f"{name}_near_echo", near_echo[:3], 0.95 * float(np.mean([np.abs(x).max() for x in near_echo])))
+    if name.startswith("rifle"):  # the country map plays whole shots, near and far
+        save(f"{name}_near", bangs)
+        save(f"{name}_far", far[:3], 0.9)
+    parts = [[], [], []]
+    for x in bangs:
+        x = x / np.abs(x).max() * 1.15
+        under = [sosfiltfilt(butter(2, f, "lowpass", fs=HI, output="sos"), x) for f in (160.0, 1800.0)]
+        for into, y in zip(parts, (under[0], under[1] - under[0], x - under[1])):
+            into.append(y)
+    for part_name, takes in zip(("low", "mid", "high"), parts):
+        save(f"{name}_{part_name}", takes, 0.0)
+
+
 def small_arms() -> None:
     for name, (folder, behind, beside, front) in ARMS.items():
+        if name in NATURAL:
+            natural(name, folder, behind, front)
+            continue
         own, own_echo, bangs, near_echo, far = [], [], [], [], []
         seconds = LONG
         for b, m in zip(shots(folder, behind, seconds), shots(folder, beside, seconds)):
@@ -485,11 +571,11 @@ def handling_others() -> None:
     save("marksman_east_switch", [part("SKS/U_8", .98, .20)], 0.45)
     save("marksman_east_empty", [part("SKS/U_6", .88, .30)], 0.6)
     save("marksman_east_action", [works("SKS/U_4", 1.74), works("SKS/U_3", .49)], 0.8)
-    # The small pistol's parts are the other pistol's, a little quicker and higher: lighter metal
-    for name, tracks in (("out", [("X_5", 1.30, .40)]), ("in", [("X_4", .82, .30), ("X_4", 2.95, .32)]),
-                         ("bolt", [("X_21", .62, .42), ("X_21", 2.56, .42)]), ("empty", [("X_19", .82, .25), ("X_19", 2.90, .25)]),
-                         ("action", [("X_16", .89, .20), ("X_17", 1.14, .20)])):
-        save(f"pistol_east_{name}", [slow(part(f"Walther PPQ/{t}", at, secs), 0.88) for t, at, secs in tracks], 0.5 if name == "empty" else 0.9)
+    save("pistol_east_out", [part("Bersa/F_3", 1.06, .40)], 0.9)
+    save("pistol_east_in", [part("Bersa/F_2", .96, .32)], 0.9)
+    save("pistol_east_bolt", [part("Bersa/F_31", .85, .45), part("Bersa/F_31", 9.57, .45)], 0.9)
+    save("pistol_east_empty", [part("Bersa/F_23", .79, .25)], 0.5)
+    save("pistol_east_action", [works("Bersa/F_17", .98), works("Bersa/F_9", 1.89)], 0.8)
 
 
 def foley() -> None:

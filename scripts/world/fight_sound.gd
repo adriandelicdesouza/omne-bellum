@@ -14,8 +14,9 @@ const GROUND: Array[String] = ["step_field", "step_road", "step_road", "step_mud
 ## What a reload sounds like and when, as a share of its time. HeldWeapon shows the same moments.
 const RELOAD: Array = [["out", 0.13], ["pouch", 0.34], ["in", 0.60], ["bolt", 0.76]]
 const RELOAD_DB: float = 0.0 ## assumption: your own magazine and bolt, by your ear, are to be heard over a fight
+const CASES_HEARD_M: float = 8.0 ## assumption: another man's cases are heard from this close
 const FOLEY_DB: float = -26.0 ## assumption: the pack and the kit are only just heard, set by ear
-const HERE: Array[String] = ["cloth", "dig", "smoke", "weapon_up", "weapon_down", "weapon_rattle", "weapon_rest", "pouch", "get_down", "brass", "belt", "mag_drop", "ringing", "debris_earth", "debris_stone", "debris_wood", "grenade_impact", "hit_earth", "hit_stone", "hit_wood", "hit_body", "hit_steel", "step_field", "step_road", "step_mud"]
+const HERE: Array[String] = ["cloth", "dig", "smoke", "weapon_up", "weapon_down", "weapon_rattle", "weapon_rest", "pouch", "get_down", "brass", "brass_earth", "brass_mud", "brass_snow", "brass_wood", "belt", "mag_drop", "ringing", "debris_earth", "debris_stone", "debris_wood", "grenade_impact", "hit_earth", "hit_stone", "hit_wood", "hit_body", "hit_steel", "step_field", "step_road", "step_mud"]
 
 var fight: Firefight
 var engine: BaEngine
@@ -40,6 +41,11 @@ func _open() -> void:
 		if arm["kind"] != "pistol":
 			fetch(String(arm["parts"]) + "_switch")
 	BaDsp.sounds = SoundBank.FOLDER # the game keeps the recordings; the engine reads them from there
+	if DisplayServer.get_name() != "headless":
+		BaMix.offer()
+	for kind in HERE + ["ricochet", "fragment"]:
+		if ResourceLoader.exists("%s%s.res" % [SoundBank.FOLDER, kind]):
+			BaDsp.takes(kind) # decoded now, not at the first step
 	engine = BaEngine.new()
 	engine.listener_of = _ear_pose
 	add_child(engine)
@@ -98,17 +104,13 @@ func _process(delta: float) -> void:
 			_play_at(s)
 	_coming = waiting
 
-## Sends a sound off from a place; it is heard when it gets here. A `made` sound was built for this once;
-## what the air takes of it is in it already.
+## Sends a sound off from a place; it is heard when it gets here, through the engine, which takes from it
+## what the air and the walls on the way take. A `made` sound was built for this once.
 func send(kind: String, at: Vector3, loud: float, pitch: float = 1.0, late: float = -1.0, made: AudioStream = null) -> void:
 	if _coming.size() > 140 or loud < 0.004:
 		return
 	var far := ear.distance_to(at)
-	var hz := air_hz(far) if made == null else OPEN_HZ
-	if far > 6.0 and fight != null and not fight.ground.trace(at, ear).is_empty():
-		hz = minf(hz, air_hz(far)) * 0.5
-		loud *= 0.72
-	_coming.append({"kind": kind, "at": at, "gain": loud, "hz": hz, "pitch": pitch, "made": made, "wait": far / AudioAcoustics.SPEED_OF_SOUND_MPS if late < 0.0 else late})
+	_coming.append({"kind": kind, "at": at, "gain": loud, "pitch": pitch, "made": made, "wait": far / AudioAcoustics.SPEED_OF_SOUND_MPS if late < 0.0 else late})
 
 static func air_hz(far: float) -> float:
 	return clampf(22000.0 / (1.0 + far * 0.006), 1200.0, 22000.0)
@@ -123,7 +125,14 @@ func _play_at(s: Dictionary) -> void:
 	var gain: float = s["gain"] * (1.0 - 0.6 * minf(1.0, deafened))
 	if gain < 0.004:
 		return
-	_play_world(s["kind"], s["at"], gain, float(s["hz"]) * (1.0 - 0.7 * minf(1.0, deafened)), s["pitch"], s.get("made"))
+	var made: AudioStreamWAV = s.get("made")
+	var samples := PackedFloat32Array() if made == null else BaDsp.samples(made)
+	var pitch: float = s["pitch"] * (made.mix_rate / BaDsp.RATE if made != null else randf_range(0.97, 1.03))
+	engine.emit(s["kind"], s["at"], linear_to_db(clampf(gain, 0.003, 1.4)), pitch, samples)
+
+## Your own hands and feet are at your ear, so there is no way for them to travel; the mix still rules them.
+func play_local(kind: String, volume_db: float = -8.0, pitch: float = 1.0, bus: StringName = &"Master") -> AudioStreamPlayer:
+	return super(kind, volume_db + BaMix.db(BaMix.group(kind)), pitch, bus)
 
 func _here() -> StringName:
 	return &"Room" if indoors else (&"Air1" if deafened > 0.55 else &"Master")
@@ -135,13 +144,31 @@ func _on_shot(who: Rifleman, from: Vector3, dir: Vector3) -> void:
 	if not fight.bullets.is_empty() and fight.bullets.back()["by"] == who.id: # this very round's speed
 		over["speed"] = (fight.bullets.back()["vel"] as Vector3).length()
 	engine.fire({"weapon": round_id, "from": from, "dir": dir, "own": who.player, "over": over, "shooter": who.id})
+	if who.player or ear.distance_to(who.pos) < CASES_HEARD_M:
+		_case(who)
 	if who.player:
-		if fight.ground.mark(who.pos.x, who.pos.z) in [1, 2]: # only a hard floor rings
-			_coming.append({"kind": "brass", "at": who.pos + Vector3(randf_range(0.4, 1.2), 0.0, 0.0).rotated(Vector3.UP, who.yaw), "gain": 0.09, "hz": 20000.0, "pitch": randf_range(0.92, 1.08), "wait": randf_range(0.45, 0.62)})
 		return
 	var far := ear.distance_to(from)
 	if far < RING_SHOT_M:
 		ring(0.45 * (1.0 - far / RING_SHOT_M) + 0.15)
+
+## The empty case, thrown to the right, lands a moment later and sounds of what it lands on.
+func _case(who: Rifleman) -> void:
+	var at := who.pos + Vector3(randf_range(0.4, 1.2), 0.0, 0.0).rotated(Vector3.UP, who.yaw)
+	var far := ear.distance_to(at)
+	_coming.append({"kind": case_on(at), "at": at, "gain": (0.09 if who.player else 0.06 / (1.0 + far * 0.3)), "pitch": randf_range(0.92, 1.08), "wait": randf_range(0.45, 0.62)})
+
+## Which case sound belongs to the ground at a place: boards indoors, snow, the ring of a road or a yard,
+## the mud of a trench, else soil.
+func case_on(at: Vector3) -> String:
+	if not fight.ground.trace(at + Vector3.UP * 0.5, at + Vector3.UP * 5.0).is_empty():
+		return "brass_wood"
+	if fight.ground.terrain == "snow":
+		return "brass_snow"
+	match fight.ground.mark(at.x, at.z):
+		1, 2: return "brass"
+		3: return "brass_mud"
+	return "brass_earth"
 
 func _on_struck(at: Vector3, _normal: Vector3, material: String) -> void:
 	var far := ear.distance_to(at)
@@ -170,7 +197,7 @@ func ring(much: float) -> void:
 		_ring = AudioStreamPlayer.new()
 		add_child(_ring)
 	_ring.stream = _streams["ringing"]
-	_ring.volume_db = linear_to_db(0.35 * ringing) # assumption: plain in quiet, under the fight otherwise
+	_ring.volume_db = linear_to_db(0.35 * ringing) + BaMix.db("ringing") # assumption: plain in quiet, under the fight otherwise
 	_ring.play()
 
 ## Fragments that whirr past, and what the burst threw up coming down again.
