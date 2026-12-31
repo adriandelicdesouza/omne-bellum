@@ -61,9 +61,10 @@ func _ready() -> void:
 ## Every recording any weapon asks for, loaded before the first shot (and before any thread reads them).
 static func preload_sources() -> void:
 	for id in BaLibrary.ids():
-		var set_name: String = BaLibrary.weapon(id)["recording"]
-		for part in ["own", "low", "mid", "high", "own_echo", "near_echo", "action"]:
-			BaDsp.takes(set_name + "_" + part)
+		var w := BaLibrary.weapon(id)
+		for part in ["own", "low", "mid", "high", "own_echo", "near_echo"]:
+			BaDsp.takes(String(w["recording"]) + "_" + part)
+		BaDsp.takes(String(w["action"]) + "_action")
 
 func listener() -> Transform3D:
 	if listener_of.is_valid():

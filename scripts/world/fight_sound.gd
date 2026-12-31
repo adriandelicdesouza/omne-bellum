@@ -34,11 +34,11 @@ var _rng := RandomNumberGenerator.new()
 func _open() -> void:
 	for kind in HERE:
 		fetch(kind)
-	for set in ["rifle_west", "rifle_east", "pistol_west"]:
+	for arm: Dictionary in SmallArms.book()["arms"].values():
 		for part in ["out", "in", "bolt", "empty", "action"]:
-			fetch("%s_%s" % [set, part])
-	for set in ["rifle_west", "rifle_east"]:
-		fetch(set + "_switch")
+			fetch("%s_%s" % [arm["parts"], part])
+		if arm["kind"] != "pistol":
+			fetch(String(arm["parts"]) + "_switch")
 	BaDsp.sounds = SoundBank.FOLDER # the game keeps the recordings; the engine reads them from there
 	engine = BaEngine.new()
 	engine.listener_of = _ear_pose
@@ -204,8 +204,7 @@ static func debris_of(material: String) -> String:
 
 ## Which weapon's working parts to use.
 static func parts_of(who: Rifleman) -> String:
-	var a := who.arm()
-	return "pistol_west" if a["kind"] == "pistol" else ("rifle_east" if String(a["report"]).ends_with("east") else "rifle_west")
+	return who.arm()["parts"]
 
 func _reload(who: Rifleman) -> void:
 	var total := float(who.action["total"])

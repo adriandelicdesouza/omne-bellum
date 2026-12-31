@@ -140,7 +140,7 @@ godot --headless --path . --script res://tools/weapons/pack.gd -- /tmp/w
 Gunfire is worked out, not played back: the ballistic audio engine in `addons/ballistic_audio` takes each shot, the listener, the ground of the
 fight and the air, solves what reaches the ear and when (muzzle report by distance, angle and atmosphere; the bullet's shock wave from its real
 trajectory, only inside its cone; the whiz of a near pass; reflections off walls, trees and high ground; the answer of the place; the action of a
-near weapon), and renders it from the CC0 recordings plus made parts. The engine is developed in the `ballistic-acoustics-sandbox` repository,
+near weapon), and renders it from the CC0 recordings plus made parts. Every gun has its own report and working parts. No free recording of a light machine gun was found, so a Springfield 1917 stands in for the 5.56 mm gun and an SKS for the 5.45 mm one, and the small pistol's parts are the other pistol's played a little higher. The engine is developed in the `ballistic-acoustics-sandbox` repository,
 where it can be heard and drawn one shot at a time; change it there and run `tools/sync_to_game.sh`, which a test checks. Weapon profiles are in
 `addons/ballistic_audio/data/weapons.json`.
 

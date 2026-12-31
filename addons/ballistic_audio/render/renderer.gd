@@ -33,8 +33,7 @@ static func render(event: Dictionary, settings: Dictionary = {}) -> Dictionary:
 			var loud := 1.0 / (1.0 + 0.25 * float(event["miss"]))
 			return {"samples": BaDsp.samples(made), "gain_db": linear_to_db(loud) + trim}
 		"mech":
-			var set_name: String = event["weapon"]["recording"]
-			var x := BaDsp.take(("rifle_east" if set_name.ends_with("east") else "rifle_west") + "_action" if event["weapon"]["kind"] != "pistol" else "pistol_west_action", rng.randi() % 8).duplicate()
+			var x := BaDsp.take(String(event["weapon"]["action"]) + "_action", rng.randi() % 8).duplicate()
 			return {"samples": BaDsp.eq(x, event["bands"]), "gain_db": linear_to_db(maxf(0.0001, float(event["gain"]))) - 7.0 + trim}
 	return {"samples": PackedFloat32Array(), "gain_db": -80.0}
 

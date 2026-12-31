@@ -26,35 +26,35 @@
   "arms": {
     "rifle_west": {
       "name": "Rifle, 5.56 mm", "kind": "rifle", "press": [0.20, 6.0, 1.0], "cartridge": "5.56", "speed": 948, "rpm": 800, "modes": ["semi", "burst"], "magazine": 30, "pouches": 6,
-      "reload": 2.6, "reload_empty": 3.3, "kick": [0.62, 0.22], "mass": 3.99, "length": 1.0, "moa": 2.0, "zeros": [100, 200, 300, 400, 500, 600], "zero": 200, "model": "assault_rifle", "report": "rifle_west", "sound": 1.0
+      "reload": 2.6, "reload_empty": 3.3, "kick": [0.62, 0.22], "mass": 3.99, "length": 1.0, "moa": 2.0, "zeros": [100, 200, 300, 400, 500, 600], "zero": 200, "model": "assault_rifle", "report": "rifle_west", "parts": "rifle_west", "sound": 1.0
     },
     "rifle_east": {
       "name": "Assault rifle, 5.45 mm", "kind": "rifle", "press": [0.20, 6.0, 1.0], "cartridge": "5.45", "speed": 880, "rpm": 650, "modes": ["semi", "auto"], "magazine": 30, "pouches": 6,
-      "reload": 2.8, "reload_empty": 3.7, "kick": [0.52, 0.26], "mass": 3.6, "length": 0.94, "moa": 3.2, "zeros": [100, 200, 300, 400, 500, 600], "zero": 300, "model": "curved_rifle", "report": "rifle_east", "sound": 1.04
+      "reload": 2.8, "reload_empty": 3.7, "kick": [0.52, 0.26], "mass": 3.6, "length": 0.94, "moa": 3.2, "zeros": [100, 200, 300, 400, 500, 600], "zero": 300, "model": "curved_rifle", "report": "rifle_east", "parts": "rifle_east", "sound": 1.04
     },
     "gun_west": {
       "name": "Light machine gun, 5.56 mm", "kind": "machine_gun", "press": [0.24, 7.5, 1.6], "cartridge": "5.56", "speed": 915, "rpm": 800, "modes": ["auto"], "magazine": 200, "pouches": 3,
-      "reload": 6.8, "reload_empty": 7.4, "kick": [0.42, 0.34], "mass": 10.0, "length": 1.04, "moa": 4.0, "zeros": [300, 400, 500, 600, 700, 800], "zero": 300, "model": "belt_gun", "report": "rifle_west", "sound": 0.93, "bipod": true
+      "reload": 6.8, "reload_empty": 7.4, "kick": [0.42, 0.34], "mass": 10.0, "length": 1.04, "moa": 4.0, "zeros": [300, 400, 500, 600, 700, 800], "zero": 300, "model": "belt_gun", "report": "lmg_west", "parts": "lmg_west", "sound": 0.93, "bipod": true
     },
     "gun_east": {
       "name": "Light machine gun, 5.45 mm", "kind": "machine_gun", "press": [0.24, 7.5, 1.6], "cartridge": "5.45", "speed": 960, "rpm": 600, "modes": ["semi", "auto"], "magazine": 45, "pouches": 7,
-      "reload": 3.0, "reload_empty": 3.9, "kick": [0.44, 0.26], "mass": 5.46, "length": 1.06, "moa": 3.0, "zeros": [100, 200, 300, 400, 500, 600], "zero": 300, "model": "heavy_curved_rifle", "report": "rifle_east", "sound": 0.98, "bipod": true
+      "reload": 3.0, "reload_empty": 3.9, "kick": [0.44, 0.26], "mass": 5.46, "length": 1.06, "moa": 3.0, "zeros": [100, 200, 300, 400, 500, 600], "zero": 300, "model": "heavy_curved_rifle", "report": "lmg_east", "parts": "lmg_east", "sound": 0.98, "bipod": true
     },
     "marksman_west": {
       "name": "Marksman rifle, 7.62 mm", "kind": "marksman", "press": [0.30, 6.5, 1.3], "cartridge": "7.62n", "speed": 795, "rpm": 400, "modes": ["semi"], "magazine": 20, "pouches": 5,
-      "reload": 2.9, "reload_empty": 3.6, "kick": [1.75, 0.45], "mass": 5.3, "length": 1.12, "moa": 1.0, "zeros": [100, 200, 300, 400, 500, 600, 700, 800], "zero": 300, "model": "scoped_wood", "report": "marksman_west", "sound": 1.0, "zoom": 6.0
+      "reload": 2.9, "reload_empty": 3.6, "kick": [1.75, 0.45], "mass": 5.3, "length": 1.12, "moa": 1.0, "zeros": [100, 200, 300, 400, 500, 600, 700, 800], "zero": 300, "model": "scoped_wood", "report": "marksman_west", "parts": "marksman_west", "sound": 1.0, "zoom": 6.0
     },
     "marksman_east": {
       "name": "Marksman rifle, 7.62 mm", "kind": "marksman", "press": [0.30, 6.5, 1.3], "cartridge": "7.62r", "speed": 830, "rpm": 350, "modes": ["semi"], "magazine": 10, "pouches": 7,
-      "reload": 2.9, "reload_empty": 3.7, "kick": [1.65, 0.50], "mass": 4.7, "length": 1.22, "moa": 1.4, "zeros": [100, 200, 300, 400, 500, 600, 700, 800], "zero": 300, "model": "scoped_curved", "report": "marksman_east", "sound": 1.0, "zoom": 4.0
+      "reload": 2.9, "reload_empty": 3.7, "kick": [1.65, 0.50], "mass": 4.7, "length": 1.22, "moa": 1.4, "zeros": [100, 200, 300, 400, 500, 600, 700, 800], "zero": 300, "model": "scoped_curved", "report": "marksman_east", "parts": "marksman_east", "sound": 1.0, "zoom": 4.0
     },
     "pistol_west": {
       "name": "Pistol, 9 mm", "kind": "pistol", "press": [0.10, 3.0, 0.6], "cartridge": "9x19", "speed": 381, "rpm": 420, "modes": ["semi"], "magazine": 15, "pouches": 2,
-      "reload": 1.7, "reload_empty": 2.1, "kick": [1.9, 0.6], "mass": 0.95, "length": 0.22, "moa": 7.0, "zeros": [25], "zero": 25, "model": "pistol", "report": "pistol_west", "sound": 1.0
+      "reload": 1.7, "reload_empty": 2.1, "kick": [1.9, 0.6], "mass": 0.95, "length": 0.22, "moa": 7.0, "zeros": [25], "zero": 25, "model": "pistol", "report": "pistol_west", "parts": "pistol_west", "sound": 1.0
     },
     "pistol_east": {
       "name": "Pistol, 9 mm short", "kind": "pistol", "press": [0.10, 3.0, 0.6], "cartridge": "9x18", "speed": 315, "rpm": 420, "modes": ["semi"], "magazine": 8, "pouches": 2,
-      "reload": 1.7, "reload_empty": 2.1, "kick": [1.7, 0.6], "mass": 0.73, "length": 0.16, "moa": 8.0, "zeros": [25], "zero": 25, "model": "pistol_small", "report": "pistol_east", "sound": 1.0
+      "reload": 1.7, "reload_empty": 2.1, "kick": [1.7, 0.6], "mass": 0.73, "length": 0.16, "moa": 8.0, "zeros": [25], "zero": 25, "model": "pistol_small", "report": "pistol_east", "parts": "pistol_east", "sound": 1.0
     }
   },
   "grenades": {

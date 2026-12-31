@@ -172,6 +172,11 @@ ARMS = {
                     [("X_30", [1.38]), ("X_31", [1.08, 5.24]), ("X_33", [.93])]),
     "pistol_east": ("Bersa", [("F_44", [.53, 5.97]), ("F_45", [.48, 4.56])], [("F_46", [.47, 5.91]), ("F_47", [.33, 4.41])],
                     [("F_40", [.34, 6.88]), ("F_42", [.33, 6.86])]),
+    # assumption: no free recording of a light machine gun was found, so a rifle of its own stands in for each
+    "lmg_west": ("1917", [("B_17", [1.49, 6.31]), ("B_18", [2.42, 8.92])], [("B_23", [1.05, 4.64]), ("B_24", [1.31, 6.73])],
+                 [("B_15", [.56, 9.30]), ("B_16", [1.63])]),
+    "lmg_east": ("SKS", [("U_13", [2.36, 8.52, 17.01]), ("U_15", [1.72, 4.90, 8.35])], [("U_12", [2.39, 11.43, 17.56]), ("U_14", [3.58, 6.76, 10.21])],
+                 [("U_16", [1.93, 14.71, 20.61]), ("U_18", [12.84])]),
 }
 BODY, LONG = 0.42, 2.3  # seconds of bang and of echo
 
@@ -213,8 +218,8 @@ def small_arms() -> None:
             x[:len(weight)] += fade(weight, 0.0005, 0.12)[:, None] * 0.5
             x = bright(x + 0.4 * punch[:, None], 9.0)
             x = x / np.abs(x).max()
-            low = thump(m, 2.6 if "pistol" in name else 3.2)
-            x[:len(low)] += low[:, None] * (0.7 if "pistol" in name else 0.62)
+            low = thump(m, 2.6 if "pistol" in name else (3.6 if "lmg" in name else 3.2))
+            x[:len(low)] += low[:, None] * (0.7 if "pistol" in name else (0.8 if "lmg" in name else 0.62))
             x = drive(x, 5.0)
             bang, echo = split(x)
             own.append(bang)
@@ -446,6 +451,47 @@ def handling() -> None:
                   for order in ([("C_15", .50), ("C_16", 1.06), ("C_15", 1.87), ("C_16", 2.55), ("C_15", 1.14)], [("C_16", .48), ("C_15", 3.02), ("C_16", 1.89), ("C_15", 1.14), ("C_16", 3.39)])], 0.7)
 
 
+def handling_others() -> None:
+    """Working parts for the guns that had none of their own."""
+    def heavy(*pieces) -> np.ndarray:  # a cover and a box of belt: several parts, slower and so weightier
+        return mixed(*[[slow(part(t, at, secs), 1.18), when, gain] for t, at, secs, when, gain in pieces])
+    def works(track: str, at: float) -> np.ndarray:
+        return bright(pick(f"{GUNS}{track}.wav", 0.20, 300.0, 0.0, at), 3.0)
+
+    save("lmg_west_out", [heavy(("1917/B_2", .76, .45, 0.0, 1.0), ("1917/B_0", 8.44, .50, .30, .9))], 0.95)
+    save("lmg_west_in", [heavy(("1917/B_0", 4.16, .55, 0.0, 1.0), ("1917/B_6", .44, .35, .48, .8))], 0.95)
+    save("lmg_west_bolt", [heavy(("1917/B_10", 7.65, .60, 0.0, 1.0), ("1917/B_10", 12.55, .60, .45, .9))], 0.95)
+    save("lmg_west_switch", [part("1917/B_8", .58, .25)], 0.5)
+    save("lmg_west_empty", [heavy(("1917/B_6", .44, .35, 0.0, 1.0))], 0.6)
+    save("lmg_west_action", [mixed([works("1917/B_5", .94), 0.0, 1.0], [works("1917/B_1", .76), 0.035, 0.6]), mixed([works("1917/B_14", 1.32), 0.0, 1.0], [works("1917/B_5", .94), 0.04, 0.6])], 0.8)
+
+    save("lmg_east_out", [heavy(("SKS/U_1", .87, .45, 0.0, 1.0), ("SKS/U_0", 8.83, .55, .28, .9))], 0.95)
+    save("lmg_east_in", [heavy(("SKS/U_0", 13.00, .60, 0.0, 1.0), ("SKS/U_0", 5.55, .45, .50, .8))], 0.95)
+    save("lmg_east_bolt", [heavy(("SKS/U_5", 1.17, .60, 0.0, 1.0), ("SKS/U_2", .80, .50, .42, .9))], 0.95)
+    save("lmg_east_switch", [part("SKS/U_8", .98, .25)], 0.5)
+    save("lmg_east_empty", [heavy(("SKS/U_6", .88, .35, 0.0, 1.0))], 0.6)
+    save("lmg_east_action", [mixed([works("SKS/U_4", 1.74), 0.0, 1.0], [works("SKS/U_3", .49), 0.035, 0.6]), mixed([works("SKS/U_2", 3.30), 0.0, 1.0], [works("SKS/U_4", 1.74), 0.04, 0.6])], 0.8)
+
+    save("marksman_west_out", [part("1917/B_0", .70, .40), part("1917/B_0", 2.19, .40)], 0.95)
+    save("marksman_west_in", [part("1917/B_0", 13.82, .45), part("1917/B_0", 5.45, .45)], 0.95)
+    save("marksman_west_bolt", [mixed([part("1917/B_1", .76, .35), 0.0, 1.0], [part("1917/B_2", 2.92, .40), 0.20, 1.0], [part("1917/B_5", .94, .35), 0.46, 1.0], [part("1917/B_6", .44, .30), 0.68, 0.8])], 0.95)
+    save("marksman_west_switch", [part("1917/B_8", .58, .20)], 0.45)
+    save("marksman_west_empty", [part("1917/B_10", .31, .30)], 0.6)
+    save("marksman_west_action", [works("1917/B_5", .94), works("1917/B_2", .76)], 0.8)
+
+    save("marksman_east_out", [part("SKS/U_0", 1.40, .40)], 0.95)
+    save("marksman_east_in", [part("SKS/U_0", 15.89, .45)], 0.95)
+    save("marksman_east_bolt", [part("SKS/U_5", 1.17, .60), part("SKS/U_2", 3.30, .50)], 0.95)
+    save("marksman_east_switch", [part("SKS/U_8", .98, .20)], 0.45)
+    save("marksman_east_empty", [part("SKS/U_6", .88, .30)], 0.6)
+    save("marksman_east_action", [works("SKS/U_4", 1.74), works("SKS/U_3", .49)], 0.8)
+    # The small pistol's parts are the other pistol's, a little quicker and higher: lighter metal
+    for name, tracks in (("out", [("X_5", 1.30, .40)]), ("in", [("X_4", .82, .30), ("X_4", 2.95, .32)]),
+                         ("bolt", [("X_21", .62, .42), ("X_21", 2.56, .42)]), ("empty", [("X_19", .82, .25), ("X_19", 2.90, .25)]),
+                         ("action", [("X_16", .89, .20), ("X_17", 1.14, .20)])):
+        save(f"pistol_east_{name}", [slow(part(f"Walther PPQ/{t}", at, secs), 0.88) for t, at, secs in tracks], 0.5 if name == "empty" else 0.9)
+
+
 def foley() -> None:
     """The weapon and its sling against hands, sleeves and webbing."""
     wear = [bright(band(mono(cut(CLOTH % n, 0.0, 0.3)), 350.0, 0.0, 1), 8.0, 1800.0) for n in ("cloth1", "cloth2", "cloth3", "lth1", "lth2", "lth4")]
@@ -497,6 +543,6 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.wav"):
         old.unlink()
-    for job in (small_arms, older_game, cracks, blasts, impacts, ears_and_debris, boots, handling, foley, older_rifle, odds_and_ends):
+    for job in (small_arms, older_game, cracks, blasts, impacts, ears_and_debris, boots, handling, handling_others, foley, older_rifle, odds_and_ends):
         job()
     print(len(list(OUT.glob("*.wav"))), "sounds,", sum(p.stat().st_size for p in OUT.glob("*.wav")) // 1024, "KB")
