@@ -184,6 +184,12 @@ func _take(event: Dictionary, shot: Dictionary, number: int) -> void:
 	var key := _key(event, lod, shot)
 	job["key"] = key
 	var settings := {"compress": compress, "trim_db": trim_db, "lod": lod, "seed": _rng.randi()}
+	if lod == 0 and event["kind"] in ["muzzle", "shock"] and not bool(event.get("own", false)):
+		var ear := listener()
+		var off: Vector3 = (event["at"] as Vector3) - ear.origin
+		if off.length() > 1.5:
+			var local: Vector3 = ear.basis.inverse() * off
+			settings["az"] = atan2(local.x, -local.z)
 	job["settings"] = settings
 	if key != "":
 		_mutex.lock()
@@ -270,7 +276,13 @@ func _work(job: Dictionary, settings: Dictionary, key: String) -> void:
 	var began := Time.get_ticks_usec()
 	var made := BaRender.render(job["event"], settings)
 	made["off_db"] = float(made["gain_db"]) - BaRender.level_db(float(job["event"].get("level", BaRender.REF_DB)), settings["compress"], settings["trim_db"])
-	made["stream"] = BaDsp.wav(made["samples"])
+	if settings.has("az") and not (made["samples"] as PackedFloat32Array).is_empty():
+		var lr := BaDsp.binaural(made["samples"] as PackedFloat32Array, float(settings["az"]))
+		made["stream"] = BaDsp.wav_stereo(lr[0], lr[1])
+		made["binaural"] = true
+	else:
+		made["stream"] = BaDsp.wav(made["samples"])
+		made["binaural"] = false
 	job["made"] = made
 	made["ms"] = (Time.get_ticks_usec() - began) / 1000.0 # the main thread keeps the statistics
 	_mutex.lock()
@@ -301,13 +313,23 @@ func _key(event: Dictionary, lod: int, shot: Dictionary) -> String:
 		out += " g%d %d" % [roundi(float(ground["late"]) * 2000.0), int(ground["lp_hz"])]
 	out += " t%d s%d" % [roundi(float(event.get("turbulence", 0.0)) * 4.0), roundi(float(event.get("smear", 0.0)) * 5.0)]
 	if kind in ["shock", "whiz"]:
-		return out + " %d %d %d %s" % [roundi(log(maxf(0.5, event["miss"])) * 3.0), roundi(float(event["mach"]) * 5.0), int(event.get("cracks", false)), (listener().origin / 4.0).round()]
+		var az_key := ""
+		if lod == 0 and kind == "shock":
+			var ear := listener()
+			var local: Vector3 = ear.basis.inverse() * ((event["at"] as Vector3) - ear.origin)
+			az_key = " a%d" % roundi(rad_to_deg(atan2(local.x, -local.z)) / 15.0)
+		return out + " %d %d %d %s%s" % [roundi(log(maxf(0.5, event["miss"])) * 3.0), roundi(float(event["mach"]) * 5.0), int(event.get("cracks", false)), (listener().origin / 4.0).round(), az_key]
 	out += " %d %d %d %d" % [roundi(log(maxf(1.0, event["dist"])) * 6.0), roundi(float(event.get("angle", 0.0)) / 30.0),
 		roundi(float(event.get("rt60", 0.0)) * 4.0), roundi(float(event.get("open", 0.0)) * 4.0)]
 	if kind == "echo":
 		out += " %s" % (event["at"] as Vector3).round()
 	if lod == 0 and not event.get("own", false):
-		out += " %s %s" % [((shot["from"] as Vector3) / 2.0).round(), (listener().origin / 2.0).round()]
+		var az_key := ""
+		if kind == "muzzle":
+			var ear := listener()
+			var local: Vector3 = ear.basis.inverse() * ((event["at"] as Vector3) - ear.origin)
+			az_key = " a%d" % roundi(rad_to_deg(atan2(local.x, -local.z)) / 15.0)
+		out += " %s %s%s" % [((shot["from"] as Vector3) / 2.0).round(), (listener().origin / 2.0).round(), az_key]
 	return out
 
 func _cluster_of(event: Dictionary) -> String:
@@ -395,12 +417,7 @@ func _sound(job: Dictionary) -> void:
 		return
 	var ear := listener()
 	var off: Vector3 = (event["at"] as Vector3) - ear.origin
-	var use_binaural: bool = int(job.get("lod", 0)) == 0 and (job["extra"] as Array).is_empty() and off.length() > 1.5 and not bool(event.get("own", false))
-	if use_binaural:
-		var local: Vector3 = ear.basis.inverse() * off
-		var az := atan2(local.x, -local.z)
-		var lr := BaDsp.binaural(made["samples"] as PackedFloat32Array, az)
-		stream = BaDsp.wav_stereo(lr[0], lr[1])
+	if bool(made.get("binaural", false)) and (job["extra"] as Array).is_empty():
 		voice.panning_strength = 0.0
 		voice.global_position = ear.origin - ear.basis.z * 0.5
 	else:
