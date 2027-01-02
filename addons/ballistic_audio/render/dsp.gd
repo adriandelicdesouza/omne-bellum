@@ -158,14 +158,83 @@ static func smear(x: PackedFloat32Array, much: float, rng: RandomNumberGenerator
 		out = add(out, x, much * rng.randf_range(0.2, 0.4), int(rng.randf_range(0.003, 0.028) * RATE), 2500.0)
 	return out
 
+static func _soft_clip(v: float) -> float:
+	return v if absf(v) < 0.85 else signf(v) * (0.85 + 0.15 * tanh((absf(v) - 0.85) / 0.15))
+
+## Lightweight binaural stereo rendering for near-field events: ITD (up to 0.65 ms), far-ear head shadow,
+## and a subtle high-frequency pinna dip when the source is behind the listener.
+## `az_rad`: radians to the right of ahead (0 ahead, +PI/2 right, +-PI behind).
+static func binaural(x: PackedFloat32Array, az_rad: float) -> Array[PackedFloat32Array]:
+	var n := x.size()
+	var left := PackedFloat32Array()
+	var right := PackedFloat32Array()
+	left.resize(n)
+	right.resize(n)
+	if n == 0:
+		return [left, right]
+	var pan := sin(az_rad)
+	var rear := maxf(0.0, -cos(az_rad)) # 0 in front, 1 directly behind
+	var delay_f := absf(pan) * 0.00065 * RATE
+	var d0 := int(delay_f)
+	var df := delay_f - d0
+	var far_gain := lerpf(1.0, 0.72, absf(pan))
+	var shadow_a := 1.0 - exp(-TAU * lerpf(18000.0, 1800.0, absf(pan)) / RATE)
+	# Pinna shelf for rear sources: -3 dB high shelf above 3500 Hz
+	var pinna_g := db_to_linear(-3.0 * rear)
+	var pinna_w := tan(PI * 3500.0 / RATE) * sqrt(pinna_g)
+	var pb0 := (pinna_g + pinna_w) / (1.0 + pinna_w)
+	var pb1 := (pinna_w - pinna_g) / (1.0 + pinna_w)
+	var pa1 := (pinna_w - 1.0) / (1.0 + pinna_w)
+	var px1 := 0.0
+	var py1 := 0.0
+	var shadow_state := 0.0
+	for i in range(n):
+		var s := x[i]
+		if rear > 0.05:
+			var y := pb0 * s + pb1 * px1 - pa1 * py1
+			px1 = s
+			py1 = y
+			s = y
+		var delayed := 0.0
+		var idx := i - d0
+		if idx >= 1:
+			delayed = lerpf(x[idx - 1], x[idx], 1.0 - df)
+		elif idx == 0:
+			delayed = x[0] * (1.0 - df)
+		if rear > 0.05:
+			# apply same rear darkening to delayed ear approximately via gain
+			delayed *= lerpf(1.0, 0.85, rear)
+		shadow_state += shadow_a * (delayed - shadow_state)
+		var far_s := shadow_state * far_gain
+		if pan >= 0.0:
+			right[i] = s
+			left[i] = far_s
+		else:
+			left[i] = s
+			right[i] = far_s
+	return [left, right]
+
 static func wav(x: PackedFloat32Array) -> AudioStreamWAV:
 	var data := PackedByteArray()
 	data.resize(x.size() * 2)
 	for i in range(x.size()):
-		data.encode_s16(i * 2, clampi(int(x[i] * 32767.0), -32767, 32767))
+		data.encode_s16(i * 2, clampi(int(_soft_clip(x[i]) * 32767.0), -32767, 32767))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
 	w.mix_rate = int(RATE)
+	w.data = data
+	return w
+
+static func wav_stereo(left: PackedFloat32Array, right: PackedFloat32Array) -> AudioStreamWAV:
+	var data := PackedByteArray()
+	data.resize(left.size() * 4)
+	for i in range(left.size()):
+		data.encode_s16(i * 4, clampi(int(_soft_clip(left[i]) * 32767.0), -32767, 32767))
+		data.encode_s16(i * 4 + 2, clampi(int(_soft_clip(right[i]) * 32767.0), -32767, 32767))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = int(RATE)
+	w.stereo = true
 	w.data = data
 	return w
 

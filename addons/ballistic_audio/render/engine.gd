@@ -24,6 +24,8 @@ var compress: float = BaRender.COMPRESS
 var trim_db: float = 0.0
 var muffle_hz: float = 20500.0 ## A game turns this down for a stunned ear.
 var bus: StringName = &"Master"
+var shock_bus: StringName = &"BaCrack"
+var gun_bus: StringName = &"BaGun"
 var paused: bool = false: set = set_paused
 var threaded: bool = true
 var muted: Array = [] ## Kinds of event left unplayed, to hear the rest alone.
@@ -48,6 +50,8 @@ var _under_way: Array[int] = [] ## Tasks handed to the pool and not yet seen fin
 var budget: int = maxi(4, OS.get_processor_count() - 2)
 
 func _ready() -> void:
+	_ensure_bus(shock_bus)
+	_ensure_bus(gun_bus)
 	for i in range(VOICES):
 		var v := AudioStreamPlayer3D.new()
 		v.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
@@ -59,6 +63,14 @@ func _ready() -> void:
 	BaMix.refresh()
 	BaCrack.warm()
 	preload_sources()
+
+func _ensure_bus(name_of: StringName) -> void:
+	if name_of == &"" or AudioServer.get_bus_index(name_of) >= 0:
+		return
+	var idx := AudioServer.bus_count
+	AudioServer.add_bus(idx)
+	AudioServer.set_bus_name(idx, name_of)
+	AudioServer.set_bus_send(idx, bus)
 
 ## Every recording any weapon asks for, loaded before the first shot (and before any thread reads them).
 static func preload_sources() -> void:
@@ -156,7 +168,7 @@ func emit(sound: String, at: Vector3, gain_db: float, pitch: float = 1.0, made: 
 func _take(event: Dictionary, shot: Dictionary, number: int) -> void:
 	var dist: float = event.get("dist", 0.0)
 	var level: float = event.get("level", BaRender.REF_DB)
-	if event["kind"] in ["muzzle", "echo", "tail"] and compress * (level - BaRender.REF_DB) + trim_db < AUDIBLE_DB:
+	if event["kind"] in ["muzzle", "echo", "tail"] and BaRender.level_db(level, compress, trim_db) < AUDIBLE_DB:
 		stats["culled"] += 1
 		return
 	var lod: int = event.get("lod", 0)
@@ -228,8 +240,17 @@ func _borrow(job: Dictionary, family: String) -> Dictionary:
 	return out
 
 func _fit(made: Dictionary, event: Dictionary) -> void:
+	if (made["samples"] as PackedFloat32Array).is_empty():
+		made["gain_db"] = -80.0
+		return
+	if event["kind"] == "shock":
+		var type := BaCrack.type_of(event["weapon"]["kind"])
+		var usual := BaSolver.peak(948.0 / 343.0, BaRender.CRACK_M, 0.0057, 0.023)
+		var loud := minf(1.4, sqrt(float(event["pascal"]) / usual)) * float(BaCrack.types[type]["level"])
+		made["gain_db"] = -80.0 if loud <= 0.05 else minf(3.0, linear_to_db(loud) + float(BaCrack.tune["crack_up_db"])) + trim_db
+		return
 	var level: float = event.get("level", BaRender.REF_DB)
-	made["gain_db"] = -80.0 if (made["samples"] as PackedFloat32Array).is_empty() else compress * (level - BaRender.REF_DB) + trim_db + float(made["off_db"])
+	made["gain_db"] = BaRender.level_db(level, compress, trim_db) + float(made["off_db"])
 
 ## One of the renders kept under this key, at this event's own loudness. Empty if there is none yet.
 func _shared(job: Dictionary) -> Dictionary:
@@ -248,7 +269,7 @@ func _shared(job: Dictionary) -> Dictionary:
 func _work(job: Dictionary, settings: Dictionary, key: String) -> void:
 	var began := Time.get_ticks_usec()
 	var made := BaRender.render(job["event"], settings)
-	made["off_db"] = float(made["gain_db"]) - settings["compress"] * (float(job["event"].get("level", BaRender.REF_DB)) - BaRender.REF_DB) - settings["trim_db"]
+	made["off_db"] = float(made["gain_db"]) - BaRender.level_db(float(job["event"].get("level", BaRender.REF_DB)), settings["compress"], settings["trim_db"])
 	made["stream"] = BaDsp.wav(made["samples"])
 	job["made"] = made
 	made["ms"] = (Time.get_ticks_usec() - began) / 1000.0 # the main thread keeps the statistics
@@ -374,11 +395,22 @@ func _sound(job: Dictionary) -> void:
 		return
 	var ear := listener()
 	var off: Vector3 = (event["at"] as Vector3) - ear.origin
-	# near the ear, for direction only: distance is in the sound already
-	voice.global_position = ear.origin + (off.normalized() * 5.0 if off.length() > 1.5 and not event.get("own", false) else -ear.basis.z * 0.3)
+	var use_binaural: bool = int(job.get("lod", 0)) == 0 and (job["extra"] as Array).is_empty() and off.length() > 1.5 and not bool(event.get("own", false))
+	if use_binaural:
+		var local: Vector3 = ear.basis.inverse() * off
+		var az := atan2(local.x, -local.z)
+		var lr := BaDsp.binaural(made["samples"] as PackedFloat32Array, az)
+		stream = BaDsp.wav_stereo(lr[0], lr[1])
+		voice.panning_strength = 0.0
+		voice.global_position = ear.origin - ear.basis.z * 0.5
+	else:
+		voice.panning_strength = 0.8
+		# near the ear, for direction only: distance is in the sound already
+		voice.global_position = ear.origin + (off.normalized() * 5.0 if off.length() > 1.5 and not event.get("own", false) else -ear.basis.z * 0.3)
 	voice.stream = stream
 	voice.pitch_scale = event.get("pitch", 1.0)
-	voice.bus = bus
+	var target_bus := shock_bus if event["kind"] in ["shock", "whiz"] else gun_bus
+	voice.bus = target_bus if AudioServer.get_bus_index(target_bus) >= 0 else bus
 	voice.volume_db = gain
 	voice.attenuation_filter_cutoff_hz = muffle_hz
 	voice.play()

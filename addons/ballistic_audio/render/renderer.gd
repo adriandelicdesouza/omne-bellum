@@ -4,10 +4,18 @@ extends RefCounted
 ## of real difference is COMPRESS of one in playback, because no speaker gives 162 dB.
 
 const REF_DB: float = 152.0 ## The peak at your own ear from your own rifle, which plays at 0 dB.
-const COMPRESS: float = 0.45
+const COMPRESS: float = 0.25
+const KNEE_DB: float = 130.0 ## Below this (~80 m for a rifle), distance drop steepens so far fire recedes.
 ## A 5.56 mm crack at the muzzle's speed, 3 m from the path, is as loud as CrackSynth's own level: the mix
 ## the game's cracks were picked in (rc.6, 8 dB up).
 const CRACK_M: float = 3.0
+
+## Two-slope loudness mapping: keeps near-to-mid shots punchy while letting distant fire recede.
+static func level_db(level: float, compress: float = COMPRESS, trim: float = 0.0) -> float:
+	if level >= KNEE_DB:
+		return compress * (level - REF_DB) + trim
+	var far_slope := minf(0.75, compress * 2.2)
+	return compress * (KNEE_DB - REF_DB) + far_slope * (level - KNEE_DB) + trim
 
 ## Settings: {compress, trim_db, lod (0 near, 1 mid, 2 far), seed}
 static func render(event: Dictionary, settings: Dictionary = {}) -> Dictionary:
@@ -16,7 +24,7 @@ static func render(event: Dictionary, settings: Dictionary = {}) -> Dictionary:
 	var compress: float = settings.get("compress", COMPRESS)
 	var trim: float = settings.get("trim_db", 0.0)
 	var lod: int = settings.get("lod", 0)
-	var gain := compress * (float(event.get("level", REF_DB)) - REF_DB) + trim
+	var gain := level_db(float(event.get("level", REF_DB)), compress, trim)
 	match event["kind"]:
 		"world": # any other sound of the place: a step, a hit, a case on the ground
 			return {"samples": BaDsp.eq(event["samples"], event["bands"]), "gain_db": gain}
@@ -25,7 +33,7 @@ static func render(event: Dictionary, settings: Dictionary = {}) -> Dictionary:
 		"echo":
 			return {"samples": _echo(event, lod, rng), "gain_db": gain}
 		"tail": # your own rifle's answer off open ground plays as loud as it was recorded
-			return {"samples": _tail(event, rng), "gain_db": lerpf(gain + 6.0, trim, float(event["open"])) if event["own"] else gain + 6.0}
+			return {"samples": _tail(event, rng), "gain_db": lerpf(gain + 1.5, trim, float(event["open"])) if event["own"] else gain + 1.5}
 		"shock":
 			return _shock(event, settings, rng)
 		"whiz":
@@ -89,7 +97,10 @@ static func _tail(event: Dictionary, rng: RandomNumberGenerator) -> PackedFloat3
 	var x := BaDsp.add(PackedFloat32Array(), made, lerpf(1.0, 0.4, open))
 	if open > 0.05:
 		var name_of: String = event["weapon"]["recording"] + ("_own_echo" if event["own"] else "_near_echo")
-		var real := BaDsp.take(name_of, rng.randi() % 16)
+		var real := BaDsp.take(name_of, rng.randi() % 16).duplicate()
+		var fade_n := mini(real.size(), int(0.06 * BaDsp.RATE))
+		for i in range(fade_n):
+			real[i] *= i / float(fade_n)
 		x = BaDsp.add(x, real, open)
 	return BaDsp.eq(x, event["bands"])
 
@@ -107,4 +118,4 @@ static func _shock(event: Dictionary, settings: Dictionary, rng: RandomNumberGen
 	var loud := minf(1.4, sqrt(float(event["pascal"]) / usual)) * float(BaCrack.types[type]["level"])
 	if loud <= 0.05:
 		return {"samples": PackedFloat32Array(), "gain_db": -80.0}
-	return {"samples": x, "gain_db": linear_to_db(loud) + float(BaCrack.tune["crack_up_db"]) + float(settings.get("trim_db", 0.0))}
+	return {"samples": x, "gain_db": minf(3.0, linear_to_db(loud) + float(BaCrack.tune["crack_up_db"])) + float(settings.get("trim_db", 0.0))}

@@ -29,7 +29,7 @@ const OWN_M: float = 1.0 ## Your own muzzle, from behind.
 const MID_M: float = 120.0 ## Beyond: fewer reflections.
 const FAR_M: float = 450.0 ## Beyond: only what still carries, and renders are shared.
 const WHIZ_M: float = 8.0
-const DIRECTIVITY_BANDS: Array[float] = [0.8, 0.8, 0.85, 1.0, 1.1, 0.95, 0.7, 0.57] ## [2]
+const DIRECTIVITY_BANDS: Array[float] = [0.65, 0.72, 0.80, 0.92, 1.05, 1.15, 1.22, 1.25] ## [2]
 ## What soft ground takes near its surface, mostly of the middle notes. assumption, after ISO 9613-2.
 const GROUND_BANDS: Array[float] = [0.0, 0.0, 2.0, 7.0, 6.0, 2.0, 0.0, 0.0]
 
@@ -194,7 +194,7 @@ static func _add_passing(out: Array, shot: Dictionary, w: Dictionary, from: Vect
 		if cover["blocked"]:
 			extra = float(cover["delta"]) / c
 			seems = ear + ((cover["edge"] as Vector3) - ear).normalized() * source.distance_to(ear)
-		out.append({"kind": "shock", "delay": float(wave["delay"]) + extra, "source": source, "at": seems,
+		out.append({"kind": "shock", "delay": float(wave["delay"]) + extra, "source": source, "at": seems, "edge": cover.get("edge", source),
 			"loss": {"air": _travel_bands(source, ear, source.distance_to(ear), scene, air), "barrier": cover["db"]}, "bands": bands, "dist": source.distance_to(ear),
 			"level": 20.0 * _log10(pascal / 0.00002), "pascal": pascal, "mach": mach, "miss": miss, "seconds": length(mach, miss, wide, long, c),
 			"weapon": w, "blocked": cover["blocked"], "reach": path.length(),

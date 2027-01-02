@@ -26,9 +26,14 @@ static func mix(shots: Array, listener: Transform3D, scene: BaScene, air: BaAtmo
 				continue
 			var gain := db_to_linear(made["gain_db"])
 			var off: Vector3 = (event["at"] as Vector3) - listener.origin
-			var side := 0.0 if off.length() < 1.5 or event.get("own", false) else clampf(off.normalized().dot(listener.basis.x), -1.0, 1.0) * 0.8
 			var start := int((float(event["delay"]) + float(shot.get("at_s", 0.0))) * BaDsp.RATE)
-			parts.append([start, x, gain * sqrt(0.5 * (1.0 - side)), gain * sqrt(0.5 * (1.0 + side))])
+			if int(event["lod"]) == 0 and off.length() >= 1.5 and not event.get("own", false):
+				var local: Vector3 = listener.basis.inverse() * off
+				var lr := BaDsp.binaural(x, atan2(local.x, -local.z))
+				parts.append([start, lr[0], lr[1], gain])
+			else:
+				var side := 0.0 if off.length() < 1.5 or event.get("own", false) else clampf(off.normalized().dot(listener.basis.x), -1.0, 1.0) * 0.8
+				parts.append([start, x, x, gain * sqrt(0.5 * (1.0 - side)), gain * sqrt(0.5 * (1.0 + side))])
 			end = maxi(end, start + x.size())
 	if parts.is_empty():
 		return null
@@ -38,11 +43,14 @@ static func mix(shots: Array, listener: Transform3D, scene: BaScene, air: BaAtmo
 	right.resize(end)
 	var scale := 1.414 * float(settings.get("master", 0.9))
 	for p: Array in parts:
-		var x: PackedFloat32Array = p[1]
+		var xl: PackedFloat32Array = p[1]
+		var xr: PackedFloat32Array = p[2]
 		var start: int = p[0]
-		for i in range(x.size()):
-			left[start + i] += x[i] * p[2] * scale
-			right[start + i] += x[i] * p[3] * scale
+		var gl: float = p[3] * scale
+		var gr: float = (p[4] if p.size() > 4 else p[3]) * scale
+		for i in range(xl.size()):
+			left[start + i] += xl[i] * gl
+			right[start + i] += xr[i] * gr
 	return stereo(left, right)
 
 ## Soft-limits what goes over, as the game's limiter would.

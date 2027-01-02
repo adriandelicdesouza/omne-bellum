@@ -15,6 +15,8 @@ var temperature_c: float = 15.0
 var humidity: float = 0.7 ## Relative, 0 to 1.
 var pressure_kpa: float = 101.325
 var wind := Vector3.ZERO ## m/s, the way the air is going.
+var wind_shear := Vector3.ZERO ## m/s added per 100 m of height above ground.
+var lapse_c_per_km: float = 0.0 ## Temperature change per km of height (0 uniform; > 0 inversion).
 ## How unsteady the air is, 0 (still, early morning) to 1 (hot and gusty): how much a far sound is roughened
 ## and wavers from shot to shot. assumption: a single number, not a turbulence spectrum.
 var turbulence: float = 0.5
@@ -33,14 +35,26 @@ static func make(p_temperature_c: float = 15.0, p_humidity: float = 0.7, p_wind:
 func speed_of_sound() -> float:
 	return 331.3 * sqrt(1.0 + temperature_c / 273.15)
 
-## The speed a sound gets on with in this direction: the air carries it.
-func speed_towards(direction: Vector3) -> float:
-	return speed_of_sound() + wind.dot(direction.normalized())
+## The speed a sound gets on with in this direction at height `y`: the air carries it.
+func speed_towards(direction: Vector3, y: float = 0.0) -> float:
+	var t_here := temperature_c + lapse_c_per_km * (y * 0.001)
+	var c := 331.3 * sqrt(maxf(0.1, 1.0 + t_here / 273.15))
+	if direction.length_squared() < 0.000001:
+		return c
+	var w_here := wind + wind_shear * maxf(0.0, y) * 0.01
+	return c + w_here.dot(direction.normalized())
 
-## Seconds a sound takes from one place to another, carried or held back by the wind.
+## Seconds a sound takes from one place to another, carried or held back by the wind and temperature layers.
 func travel_time(from: Vector3, to: Vector3, way_m: float = -1.0) -> float:
 	var far := from.distance_to(to) if way_m < 0.0 else way_m
-	return far / maxf(1.0, speed_towards(to - from))
+	if wind_shear == Vector3.ZERO and lapse_c_per_km == 0.0:
+		return far / maxf(1.0, speed_towards(to - from))
+	var dir := to - from
+	var total := 0.0
+	for i in range(4):
+		var y := lerpf(from.y, to.y, (i + 0.5) / 4.0)
+		total += (far * 0.25) / maxf(1.0, speed_towards(dir, y))
+	return total
 
 ## kg/m3 of dry air (ideal gas). 1.225 at 15 C and sea-level pressure.
 func density() -> float:
@@ -77,4 +91,5 @@ func shadow_db(from: Vector3, to: Vector3) -> float:
 	if far < 1.0:
 		return 0.0
 	var against := clampf(-wind.dot(way / far) / 5.0, 0.0, 1.0)
-	return 10.0 * against * smoothstep(60.0, 400.0, far)
+	var inversion := clampf(1.0 - maxf(0.0, lapse_c_per_km) / 20.0, 0.2, 1.0)
+	return 10.0 * against * inversion * smoothstep(60.0, 400.0, far)
